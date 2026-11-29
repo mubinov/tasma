@@ -38,6 +38,8 @@ export {
   usePendingCollapsed,
 } from "./comments";
 export type { CommentWrite } from "./comments";
+export { defaultAgentOptions, usePendingDefaultAgent } from "./config";
+export type { DefaultAgentWrite } from "./config";
 export { bodyCorrection, failureKind, refusalPath, refusalWords, titleCorrection, WriteError } from "./notices";
 export type { FailureKind, WriteFailure } from "./notices";
 export {

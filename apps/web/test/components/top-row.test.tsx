@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { TopRow, TopRowTitle } from "../../src/components/top-row";
+import { TOP_ROW_TAB_CLASS, TOP_ROW_TAB_LIST_CLASS, TopRow, TopRowTitle } from "../../src/components/top-row";
 
 afterEach(() => {
   cleanup();
@@ -54,6 +54,15 @@ it("heads the page with an h1 of 18 px in the row", () => {
 
   expect(heading.id).toBe("list-title");
   expect([...heading.classList]).toEqual(["font-chrome", "text-lg", "font-semibold"]);
+});
+
+it("reaches a tab list to the line under the row, and keeps 5px above its tabs for the focus ring", () => {
+  expect(TOP_ROW_TAB_LIST_CLASS.split(" ")).toEqual(
+    expect.arrayContaining(["-mt-1.25", "-mb-[calc(--spacing(2.5)+1px)]", "self-stretch"]),
+  );
+  expect(TOP_ROW_TAB_CLASS.split(" ")).toEqual(
+    expect.arrayContaining(["pb-1.5", "data-[active]:border-b-2", "data-[active]:pb-1"]),
+  );
 });
 
 it("sets no id on a title without an id", () => {

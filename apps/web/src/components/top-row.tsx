@@ -8,6 +8,16 @@ const LINE_CLASS = "flex min-h-top-bar flex-wrap items-center gap-x-5 gap-y-2 px
 
 const WIDE_LINE_CLASS = "sticky left-(--sidebar-width) w-[min(100%,calc(100vw-var(--sidebar-width)))]";
 
+// The bottom margin cancels the bottom padding of LINE_CLASS and 1px more, so the border of the active tab covers the
+// line under the row. The top margin leaves 5px of the top padding, so the line under the band does not cover the
+// focus ring of a tab.
+export const TOP_ROW_TAB_LIST_CLASS = "-mt-1.25 -mb-[calc(--spacing(2.5)+1px)] ml-4 flex gap-6 self-stretch";
+
+// The bottom padding, with the border of the active tab, is the 5px above the tab plus the 1px below the row, so the
+// text is level with the title. Only the active tab has a border: forced-colors mode draws every border, also a
+// transparent one.
+export const TOP_ROW_TAB_CLASS = "flex items-center px-0.5 pb-1.5 font-chrome text-base text-subtle hover:text-text data-[active]:border-b-2 data-[active]:border-text data-[active]:pb-1 data-[active]:font-medium data-[active]:text-text";
+
 type TopRowProps = {
   children: ReactNode;
   /**

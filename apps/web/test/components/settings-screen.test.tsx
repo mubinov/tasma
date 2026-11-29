@@ -2,7 +2,7 @@ import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useUiStore } from "../../src/store/ui";
-import { renderWithRouter, stubShell } from "../helpers";
+import { FULL, renderWithRouter, setupStatus, stubShell, stubTransport, successReply } from "../helpers";
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -15,17 +15,109 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("holds the title in the top row as the one h1", async () => {
+async function renderIn(available: boolean, transport = stubTransport().transport) {
+  vi.doMock("../../src/api/app", () => ({ appAvailable: () => available }));
+  onTestFinished(() => {
+    vi.doUnmock("../../src/api/app");
+  });
+  vi.resetModules();
+  const shell = stubShell(() => Promise.resolve(Response.json([])));
+  const { renderWithRouter: render } = await import("../helpers");
+  await render("/settings", transport);
+
+  return shell;
+}
+
+function tabNames(): string[] {
+  return screen.getAllByRole("tab").map((tab) => tab.textContent);
+}
+
+it("holds the title and the tab list in the top row, with the title as the one h1", async () => {
   await renderWithRouter("/settings");
 
   const main = screen.getByRole("main");
   const heading = within(main).getByRole("heading", { level: 1, name: "Settings" });
   const row = heading.parentElement!;
 
-  expect(within(main).getAllByRole("heading", { level: 1 })).toEqual([heading]);
-  expect(row.children).toHaveLength(1);
+  expect(within(main).getAllByRole("heading")).toEqual([heading]);
+  expect(row.children).toHaveLength(2);
+  expect(row.lastElementChild).toBe(screen.getByRole("tablist"));
   expect(row.classList.contains("min-h-top-bar")).toBe(true);
-  expect(row.parentElement).toBe(main.firstElementChild);
+});
+
+describe("the tabs", () => {
+  it("are named by the h1", async () => {
+    await renderWithRouter("/settings");
+
+    const list = screen.getByRole("tablist", { name: "Settings" });
+
+    expect(document.getElementById(list.getAttribute("aria-labelledby")!)!.tagName).toBe("H1");
+  });
+
+  it("are Appearance, Chat and Agents in the macOS app, with Appearance active", async () => {
+    await renderIn(true);
+
+    expect(tabNames()).toEqual(["Appearance", "Chat", "Agents"]);
+    expect(screen.getByRole("tab", { selected: true }).textContent).toBe("Appearance");
+  });
+
+  it("are Appearance and Agents outside the macOS app, with Appearance active", async () => {
+    await renderIn(false);
+
+    expect(tabNames()).toEqual(["Appearance", "Agents"]);
+    expect(screen.getByRole("tab", { selected: true }).textContent).toBe("Appearance");
+  });
+
+  it("mark the active tab with a border that no other tab has", async () => {
+    const user = userEvent.setup();
+    await renderIn(true);
+
+    await user.click(screen.getByRole("tab", { name: "Chat" }));
+
+    const active = screen.getByRole("tab", { selected: true });
+    const rest = screen.getAllByRole("tab").filter((tab) => tab !== active);
+
+    expect(active.textContent).toBe("Chat");
+    expect(active.hasAttribute("data-active")).toBe(true);
+    expect(rest.every((tab) => !tab.hasAttribute("data-active"))).toBe(true);
+    expect(active.className).toContain("data-[active]:border-b-2");
+    expect(active.className).not.toMatch(/(^|\s)border-b-2/);
+  });
+
+  it("select a tab with the arrow keys", async () => {
+    const user = userEvent.setup();
+    await renderIn(false);
+
+    screen.getByRole("tab", { name: "Appearance" }).focus();
+    await user.keyboard("{ArrowRight}");
+
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Agents" }));
+    expect(screen.getByRole("tab", { selected: true }).textContent).toBe("Agents");
+    expect(screen.queryByRole("radiogroup", { name: "Theme" })).toBeNull();
+  });
+
+  it("start no setup read until Agents is selected", async () => {
+    const user = userEvent.setup();
+    const stub = stubTransport({ [FULL]: successReply(setupStatus({ defaultAgent: "claude" })) });
+    await renderIn(true, stub.transport);
+
+    await user.click(screen.getByRole("tab", { name: "Chat" }));
+
+    expect(stub.paths.filter((path) => path === FULL)).toEqual([]);
+
+    await user.click(screen.getByRole("tab", { name: "Agents" }));
+
+    await expect.poll(() => stub.paths.filter((path) => path === FULL)).toEqual([FULL]);
+    expect(await screen.findByRole("button", { name: "Default agent Claude" })).toBeDefined();
+  });
+});
+
+it("shows Theme in the Appearance panel", async () => {
+  await renderWithRouter("/settings");
+
+  const panel = screen.getByRole("tabpanel", { name: "Appearance" });
+
+  expect(within(panel).getByRole("radiogroup", { name: "Theme" })).toBeDefined();
 });
 
 // A label carried by aria-label alone is a group label only screen-reader users
@@ -87,36 +179,32 @@ it("switches the theme from the settings screen", async () => {
 });
 
 describe("the link groups", () => {
-  async function renderIn(available: boolean) {
-    vi.doMock("../../src/api/app", () => ({ appAvailable: () => available }));
-    onTestFinished(() => {
-      vi.doUnmock("../../src/api/app");
-    });
-    vi.resetModules();
-    const shell = stubShell(() => Promise.resolve(Response.json([])));
-    const { renderWithRouter: render } = await import("../helpers");
-    await render("/settings");
-
-    return shell;
-  }
-
   it("are not shown, and request no list, outside the macOS app", async () => {
+    const user = userEvent.setup();
     const shell = await renderIn(false);
+
+    await user.click(screen.getByRole("tab", { name: "Agents" }));
 
     expect(screen.queryByRole("group", { name: "Web links" })).toBeNull();
     expect(screen.queryByRole("group", { name: "File links" })).toBeNull();
     expect(shell.posted().filter((request) => /\/app\/(browsers|editors)$/.test(request))).toEqual([]);
   });
 
-  it("are shown below Theme in the macOS app", async () => {
+  it("are shown in the Chat panel in the macOS app, and request their lists only there", async () => {
+    const user = userEvent.setup();
     const shell = await renderIn(true);
 
-    const theme = screen.getByRole("radiogroup", { name: "Theme" });
-    const web = screen.getByRole("group", { name: "Web links" });
-    const files = screen.getByRole("group", { name: "File links" });
+    expect(screen.queryByRole("group", { name: "Web links" })).toBeNull();
+    expect(shell.posted().filter((request) => /\/app\/(browsers|editors)$/.test(request))).toEqual([]);
 
-    expect(theme.compareDocumentPosition(web) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Chat" }));
+
+    const panel = screen.getByRole("tabpanel", { name: "Chat" });
+    const web = within(panel).getByRole("group", { name: "Web links" });
+    const files = within(panel).getByRole("group", { name: "File links" });
+
     expect(web.compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("radiogroup", { name: "Theme" })).toBeNull();
     expect(await within(files).findByRole("button", { name: "Open files in macOS default app" })).toBeDefined();
     expect(shell.posted().filter((request) => /\/app\/(browsers|editors)$/.test(request)).toSorted())
       .toEqual(["GET /app/browsers", "GET /app/editors"]);

@@ -90,6 +90,13 @@ const SKILL_INSTALL_FAILURE_LINES: Record<Exclude<FailureKind, "unanswered" | "a
   unsent: "Tasma could not send the request to the daemon.",
 };
 
+const DEFAULT_AGENT_FAILURE_LINES: Record<FailureKind, string> = {
+  refused: "The daemon refused the change, so the default agent did not change. Its own words are below.",
+  unanswered: "No daemon answered. If the daemon saved the change, the Agents tab shows it after the next check.",
+  address: "The daemon did not answer through the address below. Start the daemon there if it is not running.",
+  unsent: "The request did not start, so nothing changed.",
+};
+
 function chatName({ tag, task, chat }: ChatPlace): string {
   return `chat ${String(chat)} of ${task ?? tag}`;
 }
@@ -233,6 +240,16 @@ export function skillAgentFailure(agent: ChatAgent, installed: readonly ChatAgen
     words: [],
   };
 }
+
+export function defaultAgentFailure(agent: ChatAgent): WriteFailure {
+  return {
+    title: `Cannot make ${chatAgentName(agent)} the default agent`,
+    line: (error) => DEFAULT_AGENT_FAILURE_LINES[failureKind(error.cause)],
+  };
+}
+
+/** The write of the default agent succeeded, and the read of the setup status that it started failed. */
+export const DEFAULT_AGENT_UNCHECKED_WORDS = "The default agent is saved, but Tasma cannot check it now.";
 
 /** A failure that a setup step shows in its row, above the button that tries again. */
 export type SetupFailure = {

@@ -16,35 +16,38 @@ const STATE_TEXT = { loading: "Loading…", failed: "Not loaded" } as const;
 
 type AppSelectProps = {
   label: string;
-  /** The text of the item that saves `""`. */
-  emptyLabel: string;
+  /** The text of the item that saves `""`. Without it, the list has no such item. */
+  emptyLabel?: string;
   hint?: string;
   apps: readonly { id: string; name: string }[] | undefined;
   state: AppListState;
   /** The id of the failure line of the group, while the group shows it. */
   failureId?: string;
-  /** The saved bundle id. */
+  /** The saved id. */
   value: string;
   onChange: (id: string) => void;
+  /** The trigger refuses to open and shows no caret. */
+  disabled?: boolean;
   ref?: Ref<HTMLButtonElement>;
 };
 
 /**
- * The dropdown of one app setting. A saved id that is not in `apps` shows as
- * the empty item and is not written back, so the app is used again after a new
- * install.
+ * The dropdown of one setting. With `emptyLabel`, a saved id that is not in
+ * `apps` shows as the empty item and is not written back, so a saved app is
+ * used again after a new install. Without it, `value` must be in `apps`.
  *
- * While the list is not ready, the trigger refuses to open but stays enabled:
- * Base UI's menu trigger has no `focusableWhenDisabled`, and focus has to stay
- * on it and be able to move to it.
+ * While the list is not ready or `disabled` is set, the trigger refuses to open
+ * but stays enabled: Base UI's menu trigger has no `focusableWhenDisabled`, and
+ * focus has to stay on it and be able to move to it.
  */
 export function AppSelect(props: AppSelectProps): ReactNode {
-  const { label, emptyLabel, hint, apps, state, failureId, value, onChange, ref } = props;
+  const { label, emptyLabel, hint, apps, state, failureId, value, onChange, disabled = false, ref } = props;
   const labelId = useId();
   const triggerId = useId();
   const hintId = useId();
   const [open, setOpen] = useState(false);
   const ready = state === "ready";
+  const blocked = !ready || disabled;
   const list = apps ?? [];
   const current = list.find((app) => app.id === value);
   const shown = current?.id ?? "";
@@ -59,7 +62,7 @@ export function AppSelect(props: AppSelectProps): ReactNode {
         highlightItemOnHover={false}
         open={open}
         onOpenChange={(next) => {
-          setOpen(next && ready);
+          setOpen(next && !blocked);
         }}
       >
         <Menu.Trigger
@@ -67,13 +70,13 @@ export function AppSelect(props: AppSelectProps): ReactNode {
           id={triggerId}
           aria-labelledby={`${labelId} ${triggerId}`}
           aria-describedby={describedBy === "" ? undefined : describedBy}
-          aria-disabled={ready ? undefined : true}
+          aria-disabled={blocked ? true : undefined}
           className={`mt-1.5 ${FIELD_TRIGGER_CLASS} aria-disabled:hover:border-line`}
         >
           <span className={`min-w-0 wrap-anywhere ${ready ? "" : "text-dim"}`}>
             {ready ? (current?.name ?? emptyLabel) : STATE_TEXT[state]}
           </span>
-          <CaretDownIcon size={14} aria-hidden="true" className="shrink-0 text-dim" />
+          {!disabled && <CaretDownIcon size={14} aria-hidden="true" className="shrink-0 text-dim" />}
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Positioner align="start" sideOffset={4} className={POSITIONER_CLASS}>
@@ -89,11 +92,15 @@ export function AppSelect(props: AppSelectProps): ReactNode {
                   }
                 }}
               >
-                <Menu.RadioItem value="" closeOnClick className={MENU_RADIO_ITEM_CLASS}>
-                  <RadioIndicator />
-                  {emptyLabel}
-                </Menu.RadioItem>
-                {list.length > 0 && <Menu.Separator className="my-1.5 h-px bg-line" />}
+                {emptyLabel !== undefined && (
+                  <>
+                    <Menu.RadioItem value="" closeOnClick className={MENU_RADIO_ITEM_CLASS}>
+                      <RadioIndicator />
+                      {emptyLabel}
+                    </Menu.RadioItem>
+                    {list.length > 0 && <Menu.Separator className="my-1.5 h-px bg-line" />}
+                  </>
+                )}
                 {list.map((app) => (
                   <Menu.RadioItem key={app.id} value={app.id} closeOnClick className={MENU_RADIO_ITEM_CLASS}>
                     <RadioIndicator />

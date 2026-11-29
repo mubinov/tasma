@@ -17,6 +17,8 @@ import {
   chatStartFailure,
   COPY_FAILURE_KEY,
   copyFailure,
+  DEFAULT_AGENT_UNCHECKED_WORDS,
+  defaultAgentFailure,
   FILE_REVEAL_FAILURE_KEY,
   fileRevealFailure,
   FOLDER_DIALOG_FAILURE,
@@ -276,6 +278,29 @@ describe("skillAgentFailure", () => {
       words: [],
     });
     expect(skillAgentFailureKey("codex")).not.toBe(skillAgentFailureKey("claude"));
+  });
+});
+
+describe("defaultAgentFailure", () => {
+  const LINES: Record<FailureKind, string> = {
+    refused: "The daemon refused the change, so the default agent did not change. Its own words are below.",
+    unanswered: "No daemon answered. If the daemon saved the change, the Agents tab shows it after the next check.",
+    address: "The daemon did not answer through the address below. Start the daemon there if it is not running.",
+    unsent: "The request did not start, so nothing changed.",
+  };
+  const CASES = KINDS.map((kind) => ({ ...CAUSES[kind], line: LINES[kind] }));
+
+  it("names the agent in the title", () => {
+    expect(defaultAgentFailure("codex").title).toBe("Cannot make Codex the default agent");
+    expect(defaultAgentFailure("claude").title).toBe("Cannot make Claude the default agent");
+  });
+
+  it.each(CASES)("says what happened to the change for $label", ({ cause, line }) => {
+    expect(defaultAgentFailure("codex").line(new WriteError(cause))).toBe(line);
+  });
+
+  it("has the words of a saved change whose check failed", () => {
+    expect(DEFAULT_AGENT_UNCHECKED_WORDS).toBe("The default agent is saved, but Tasma cannot check it now.");
   });
 });
 

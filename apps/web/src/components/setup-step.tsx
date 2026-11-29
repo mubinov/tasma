@@ -328,10 +328,10 @@ function SkillContent({ install, onStop }: { install: SkillInstallRun; onStop: (
   );
 }
 
-/** The "Check again" of a step that cannot be checked. */
-type CheckAgainProps = { checking: boolean; onCheckAgain: () => void };
+/** The "Check again" block of a setup read that failed. */
+export type CheckAgainProps = { checking: boolean; onCheckAgain: () => void };
 
-function CheckAgain({ checking, onCheckAgain }: CheckAgainProps): ReactNode {
+export function CheckAgain({ checking, onCheckAgain }: CheckAgainProps): ReactNode {
   return (
     <>
       <p className={WHY_CLASS}>Tasma cannot check this now.</p>
