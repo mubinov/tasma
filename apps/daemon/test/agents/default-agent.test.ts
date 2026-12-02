@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { ChatAgent } from "@tasma/protocol";
 import { effectiveAgent } from "../../src/agents/default-agent.js";
 
+const BOTH: readonly ChatAgent[] = ["claude", "codex"];
+
 /** A resolver whose `stored` and `ready` answer as given and record each call. */
-function resolver(stored: string | undefined, readyAgents: readonly ChatAgent[], offered: readonly ChatAgent[]) {
+function resolver(stored: string | undefined, readyAgents: readonly ChatAgent[]) {
   const calls: string[] = [];
   const resolve = () => effectiveAgent({
-    offered,
+    offered: BOTH,
     stored: () => {
       calls.push("stored");
       return Promise.resolve(stored);
@@ -19,20 +21,11 @@ function resolver(stored: string | undefined, readyAgents: readonly ChatAgent[],
   return { calls, resolve };
 }
 
-const BOTH: readonly ChatAgent[] = ["claude", "codex"];
-
 describe("effectiveAgent", () => {
-  it("gives Claude when only Claude is offered, and reads no stored value and runs no check", async () => {
-    const { calls, resolve } = resolver("codex", [], ["claude"]);
-
-    await expect(resolve()).resolves.toBe("claude");
-    expect(calls).toEqual([]);
-  });
-
   it.each<ChatAgent>(["codex", "claude"])(
     "gives the stored %s when the daemon offers it, and runs no check",
     async (stored) => {
-      const { calls, resolve } = resolver(stored, [], BOTH);
+      const { calls, resolve } = resolver(stored, []);
 
       await expect(resolve()).resolves.toBe(stored);
       expect(calls).toEqual(["stored"]);
@@ -40,27 +33,27 @@ describe("effectiveAgent", () => {
   );
 
   it("gives a ready Claude with no stored value, and runs no check of another agent", async () => {
-    const { calls, resolve } = resolver(undefined, BOTH, BOTH);
+    const { calls, resolve } = resolver(undefined, BOTH);
 
     await expect(resolve()).resolves.toBe("claude");
     expect(calls).toEqual(["stored", "ready claude"]);
   });
 
   it("passes over a stored agent that the daemon does not offer", async () => {
-    const { resolve } = resolver("gemini", ["codex"], BOTH);
+    const { resolve } = resolver("gemini", ["codex"]);
 
     await expect(resolve()).resolves.toBe("codex");
   });
 
   it("gives the only ready agent when Claude is not ready", async () => {
-    const { calls, resolve } = resolver(undefined, ["codex"], BOTH);
+    const { calls, resolve } = resolver(undefined, ["codex"]);
 
     await expect(resolve()).resolves.toBe("codex");
     expect(calls).toEqual(["stored", "ready claude", "ready codex"]);
   });
 
   it("gives Claude when no agent is ready", async () => {
-    const { resolve } = resolver(undefined, [], BOTH);
+    const { resolve } = resolver(undefined, []);
 
     await expect(resolve()).resolves.toBe("claude");
   });

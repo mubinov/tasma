@@ -231,6 +231,6 @@ describe("config edit", () => {
       expect(out, flag).toContain(`${flag} <`);
     }
     expect(out).toContain("Remove a field: statuses, default_status, final_statuses, priorities, workflows_path, default_agent");
-    expect(out).toContain("--default-agent <agent>  The agent of a new chat: claude\n");
+    expect(out).toContain("--default-agent <agent>  The agent of a new chat: claude or codex\n");
   });
 });

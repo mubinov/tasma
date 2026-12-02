@@ -2,11 +2,6 @@
 
 import type { ChatAgent } from "@tasma/protocol";
 
-/** With only Claude offered, the agent of a new chat is Claude, and nothing is read or checked. */
-export function offersOnlyClaude(offered: readonly ChatAgent[]): boolean {
-  return offered.every((agent) => agent === "claude");
-}
-
 /**
  * The stored agent when the daemon offers it; else the only ready agent; else
  * Claude. Claude is always offered, and a ready Claude is the answer whatever
@@ -18,8 +13,6 @@ export async function effectiveAgent(options: {
   ready: (agent: ChatAgent) => Promise<boolean>;
 }): Promise<ChatAgent> {
   const { offered, stored, ready } = options;
-  if (offersOnlyClaude(offered)) return "claude";
-
   const value = await stored();
   const chosen = offered.find((agent) => agent === value);
   if (chosen !== undefined) return chosen;

@@ -488,14 +488,6 @@ describe("the default agent of GET /setup", () => {
     ];
   }
 
-  it("gives Claude when only Claude is offered, and reads no user file", async () => {
-    const root = await readyRoot();
-    await plant(userConfig(root), "default_agent: [\n");
-    const { server } = await serving(root);
-
-    expect((await statusOf(server, "/setup?mode=full")).defaultAgent).toBe("claude");
-  });
-
   it("gives none in start mode", async () => {
     const root = await readyRoot();
     await plant(userConfig(root), "default_agent: codex\n");

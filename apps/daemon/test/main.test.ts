@@ -39,7 +39,7 @@ it("hands argv to the daemon and reports the code it returns", async () => {
 it.each([
   ["claude", [1, 0]],
   ["codex", [0, 1]],
-])("serves the agent that --agent %s names with no switch, and starts no daemon", async (agent, calls) => {
+])("serves the agent that --agent %s names, and starts no daemon", async (agent, calls) => {
   const written = vi.spyOn(stderr, "write").mockReturnValue(true);
 
   const served = await main("--agent", agent);

@@ -112,7 +112,7 @@ A relative `--workflows-path` starts at the working directory, and `~/` starts a
 - Each key of the file must be valid, also a key that the change does not write.
 - The change must not break a project that resolves today. The error names the project.
 - Each workflow that a project lists must load from a new `workflows_path`. The error names the project and the workflow.
-- `default_agent` must be an agent that Tasma runs: `claude`.
+- `default_agent` must be an agent that Tasma runs: `claude` or `codex`.
 
 A change that fails the check writes nothing. Tasks are not checked. Prints the path of the file.
 

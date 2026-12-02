@@ -14,7 +14,7 @@ More at **[tasma.dev](https://tasma.dev)**.
 
 Tasma is a macOS app for macOS 14.5 or later.
 
-It runs your own Claude Code, installed and logged in, on the plan you already have. No API key.
+It runs your own Claude Code or Codex, installed and logged in, on the plan you already have. No API key.
 
 1. Download the DMG for your Mac:
    - [Apple Silicon (M1 and later)](https://github.com/mubinov/tasma/releases/latest/download/Tasma-arm64.dmg)
@@ -37,6 +37,6 @@ It works with Claude Code and Codex. Install it once for each machine:
 npx skills add mubinov/tasma-skill -g
 ```
 
-The setup screen of the app can run this command for you. It installs the skill for Claude Code only.
+The setup screen of the app can run this command for you.
 
 For other install methods, see [tasma-skill](https://github.com/mubinov/tasma-skill).

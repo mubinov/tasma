@@ -1,20 +1,27 @@
 # Agents
 
-A chat in Tasma runs an AI agent in the folder of a project. The agent is Claude Code.
+A chat in Tasma runs an AI agent in the folder of a project. The agent is Claude Code or Codex. Select the default agent in Settings → Agents.
 
 ## Requirements
 
-Tasma runs your own install of Claude Code. Tasma does not include Claude Code, and it stores no credentials.
+Tasma runs your own install of the agent. Tasma does not include an agent, and it stores no credentials.
+
+For Claude Code:
 
 1. Install Claude Code. See [Set up Claude Code](https://code.claude.com/docs/en/setup).
 2. In a terminal, run `claude` one time and log in.
 
-## How Tasma finds `claude`
+For Codex:
 
-The Tasma daemon starts the agent of each chat. The daemon looks for an executable file named `claude` in the folders of `PATH`:
+1. Install the Codex CLI. See [Codex CLI](https://learn.chatgpt.com/docs/codex/cli).
+2. In a terminal, run `codex login`.
+
+## How Tasma finds the agent
+
+The Tasma daemon starts the agent of each chat. The daemon looks for an executable file named `claude` or `codex` in the folders of `PATH`:
 
 1. The `PATH` of the daemon. A daemon that the `tasma` command starts from a terminal has the environment of that terminal.
-2. If `claude` is not there, the daemon reads the environment of your login shell one time, and looks on the `PATH` of that environment. This is the usual case when Tasma starts from Finder or the Dock: the daemon then has only the `PATH` of macOS, `/usr/bin:/bin:/usr/sbin:/sbin`.
+2. If the file is not there, the daemon reads the environment of your login shell one time, and looks on the `PATH` of that environment. This is the usual case when Tasma starts from Finder or the Dock: the daemon then has only the `PATH` of macOS, `/usr/bin:/bin:/usr/sbin:/sbin`.
 
 To read the environment, the daemon runs your login shell (`$SHELL`) in your home folder, with these flags:
 
@@ -32,7 +39,7 @@ With these flags, most shells read the same init files as in a terminal. These s
 
 The read stops after 10 seconds.
 
-The agent gets the full environment in which Tasma found `claude`. Thus the tools of the agent find the same programs as in a terminal.
+The agent gets the full environment in which Tasma found the agent. Thus the tools of the agent find the same programs as in a terminal.
 
 The daemon keeps that environment until it stops. After you change `PATH` in a shell init file, run `tasma daemon stop`. The next daemon reads the environment again.
 
@@ -48,8 +55,9 @@ fi
 
 ## When the agent runs
 
-- A new chat starts in the Auto permission mode, also when your Claude Code settings set `permissions.defaultMode` to `default`, `manual` or `dontAsk`. Two things change this: a mode that you pick in a chat is the start mode of your next chats, except Bypass permissions, and a `permissions.defaultMode` of `acceptEdits`, `plan` or `bypassPermissions` applies while you have not picked a mode. On a model that does not support Auto, Claude Code uses Accept edits.
-- Tasma keeps the list of modes and models that Claude Code sent at its last new chat. When the app reads this list and it is missing or older than 7 days, Tasma starts Claude Code in a new empty folder under `~/Library/Caches`, gets the list, stops Claude Code and removes the folder. Your `SessionStart` hooks run at that start. Tasma does not save that session, so `claude --resume` does not show it. After a failure, Tasma tries again after 10 minutes at the earliest.
+- A new Claude Code chat starts in the Auto permission mode, also when your Claude Code settings set `permissions.defaultMode` to `default`, `manual` or `dontAsk`. Two things change this: a mode that you pick in a chat is the start mode of your next chats, except Bypass permissions, and a `permissions.defaultMode` of `acceptEdits`, `plan` or `bypassPermissions` applies while you have not picked a mode. On a model that does not support Auto, Claude Code uses Accept edits.
+- A new Codex chat starts in the permission profile that `default_permissions` of your Codex config selects, when you defined that profile. Else it starts in Auto review: Tasma does not use a built-in profile, for example `:read-only`, or the `sandbox_mode` of your Codex config. Tasma uses the `approval_policy` of your Codex config only in a profile that you defined. A mode that you pick in a chat is the start mode of your next chats, except Full access.
+- For each agent, Tasma keeps the list of modes and models that the agent sent at its last new chat. When the app reads this list and it is missing or older than 7 days, Tasma starts the agent in a new empty folder under `~/Library/Caches`, gets the list, stops the agent and removes the folder. For Claude Code, your `SessionStart` hooks run at that start, and Tasma does not save that session, so `claude --resume` does not show it. After a failure, Tasma tries again after 10 minutes at the earliest.
 - Tasma stops the agent of a chat 10 minutes after its last answer, or 1 hour after it in a step whose owner is `human` or in a chat with no task. Commands that the agent started in the background stop with it. A program that runs as a daemon, for example a Docker container, keeps running.
 - Tasma tells Claude to start the description of each command that it runs in the background with a mark: `[job]` for a command that ends by itself, for example tests or a build, and `[service]` for a command that runs until something stops it, for example a dev server. While a `[job]` runs, Tasma does not stop the agent, so that the agent can report the result of the job. After the job ends, the agent gets one more period of 10 minutes, or 1 hour. A `[service]` and a command with no mark stop with the agent.
 - A `[job]` keeps the agent for at most 2 hours after the last activity in the chat, and the time that the Mac sleeps does not count. Then the chat fails.
@@ -62,9 +70,12 @@ A chat that cannot run its agent, or whose agent Tasma stops after a long job, f
 
 | Text | What to do |
 |---|---|
-| `Claude Code is not installed` | Install Claude Code. `claude` must be an executable file on the `PATH` that Tasma reads. To see it, run `<shell> <flags> '/usr/bin/which claude'` with the flags of your shell from the table in [How Tasma finds `claude`](#how-tasma-finds-claude), for example `zsh -l -i -c '/usr/bin/which claude'`. Tasma does not find a shell alias or a shell function, for example the alias of an old local install in `~/.claude/local`. |
+| `Claude Code is not installed` | Install Claude Code. `claude` must be an executable file on the `PATH` that Tasma reads. To see it, run `<shell> <flags> '/usr/bin/which claude'` with the flags of your shell from the table in [How Tasma finds the agent](#how-tasma-finds-the-agent), for example `zsh -l -i -c '/usr/bin/which claude'`. Tasma does not find a shell alias or a shell function, for example the alias of an old local install in `~/.claude/local`. |
+| `Codex is not installed` | Install the Codex CLI. `codex` must be an executable file on the `PATH` that Tasma reads. To see it, run `<shell> <flags> '/usr/bin/which codex'` with the flags of your shell from the table in [How Tasma finds the agent](#how-tasma-finds-the-agent). |
 | `Claude is not logged in. Run "claude /login" in a terminal.` | Run `claude /login` in a terminal, then send a message in the chat. |
-| `Tasma could not read the environment of your login shell (<shell>): <cause>` | Make sure that `<shell> <flags> true` ends in less than 10 seconds and asks no questions. Use the flags of your shell from the table in [How Tasma finds `claude`](#how-tasma-finds-claude), for example `zsh -l -i -c true` or `tcsh -i -c true`. Use `TASMA_RESOLVING_ENVIRONMENT` to skip slow parts of your init files. As an alternative, run `tasma daemon stop` and then `tasma daemon start` in a terminal: that daemon has the environment of the terminal. |
+| `Codex is not logged in. Run "codex login" in a terminal.` | Run `codex login` in a terminal, then send a message in the chat. |
+| `Tasma could not read the environment of your login shell (<shell>): <cause>` | Make sure that `<shell> <flags> true` ends in less than 10 seconds and asks no questions. Use the flags of your shell from the table in [How Tasma finds the agent](#how-tasma-finds-the-agent), for example `zsh -l -i -c true` or `tcsh -i -c true`. Use `TASMA_RESOLVING_ENVIRONMENT` to skip slow parts of your init files. As an alternative, run `tasma daemon stop` and then `tasma daemon start` in a terminal: that daemon has the environment of the terminal. |
 | `Claude no longer has the conversation of this chat. Start a new chat for this step.` | Claude Code deletes old conversations: see the setting `cleanupPeriodDays`, 30 days by default. Start a new chat for the step. |
+| `Codex no longer has the conversation of this chat. Start a new chat for this step.` | Start a new chat for the step. |
 | `The folder of this chat no longer exists: <folder>. Start a new chat for this step.` | The folder of the project moved or was deleted. Start a new chat for the step. The new chat starts in the current folder of the project. |
 | `The background command "<name>" ran for 2 hours with no update from the agent, so Tasma stopped the agent. Send a message to continue.` | Find why the command did not end, for example a test that waits for input or a child process that it left running. Then send a message in the chat. |

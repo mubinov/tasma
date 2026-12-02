@@ -53,13 +53,8 @@ const TOKEN_BYTES = 32;
 /** The signals a shutdown answers. A closed terminal sends `SIGHUP`, whose default ends the process outright. */
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
-/** All the agents. The agent mode of `main.ts` serves the ones with `serve`. */
+/** The agents that a chat can run. The agent mode of `main.ts` serves the ones with `serve`. */
 export const AGENT_ADAPTERS: readonly AgentAdapter[] = [claudeAdapter, codexAdapter];
-
-/** The agents a chat can run. Codex is offered only in development, with `TASMA_DEV_CODEX=1`. */
-export function offeredAdapters(env: AgentEnv): readonly AgentAdapter[] {
-  return env.TASMA_DEV_CODEX === "1" ? AGENT_ADAPTERS : [claudeAdapter];
-}
 
 /**
  * What a start came to. The started arm carries the host as well as the stop
@@ -256,7 +251,7 @@ export async function startDaemon(options: {
   const chats = createChatRegistry({ root, host, writes, publish, stderr });
   const defaults = openAgentDefaults(root);
   const agentOptions = openAgentOptions(root);
-  const adapters = offeredAdapters(env);
+  const adapters = AGENT_ADAPTERS;
   const runner = createChatRunner({
     root,
     chats,

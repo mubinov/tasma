@@ -21,7 +21,7 @@ import type {
 import type { AgentEnv } from "../../src/agents/adapter.js";
 import { probeDaemon } from "../../src/lifecycle/probe.js";
 import { readRecord, recordPath } from "../../src/lifecycle/record.js";
-import { holdsTree, offeredAdapters, runDaemon, startDaemon } from "../../src/lifecycle/run.js";
+import { holdsTree, runDaemon, startDaemon } from "../../src/lifecycle/run.js";
 import type { DaemonIo, Start } from "../../src/lifecycle/run.js";
 import {
   alive,
@@ -497,12 +497,24 @@ describe("a chat that an earlier daemon left in a turn", () => {
 });
 
 describe("the start of a chat", () => {
+  /**
+   * The environment of a daemon on which no agent is ready: no agent is on PATH
+   * and the login shell fails.
+   */
+  async function noAgentEnv(): Promise<AgentEnv> {
+    const home = await target();
+    const shell = join(home, "shell");
+    await writeFile(shell, "#!/bin/sh\nexit 1\n");
+    await chmod(shell, 0o755);
+    return { SHELL: shell, HOME: home, PATH: "" };
+  }
+
   it("is served, and refuses a project with no folder before any agent starts", async () => {
     const root = await projectsRoot("ONE");
     await plantSteps(root, "flow", "build");
     await plant(projectConfig(root, "ONE"), "workflows: [flow]\n");
     await plant(taskFile(root, "ONE", "ONE-1"), onWorkflow("ONE-1", "flow"));
-    const start = await daemonOn(root);
+    const start = await daemonOn(root, { env: await noAgentEnv() });
     const server: TestServer = { url: start.url, token: await tokenOf(root), close: start.stop };
 
     const response = await send(server, "POST", "/projects/ONE/tasks/ONE-1/chats", { client: "cli" });
@@ -513,64 +525,36 @@ describe("the start of a chat", () => {
 
   /**
    * A daemon over project ONE, whose task ONE-1 follows a workflow, with the
-   * user file `config` and the switch `TASMA_DEV_CODEX=<codex>`. No agent is on
-   * PATH and the login shell fails: a chat fails before any agent starts, and
-   * no agent is ready.
+   * user file `config`. No agent is ready: a chat fails before any agent starts.
    */
-  async function noAgentReady(
-    config: string | undefined,
-    codex: string | undefined,
-  ): Promise<TestServer & { root: string }> {
+  async function noAgentReady(config: string | undefined): Promise<TestServer & { root: string }> {
     const root = await projectsRoot("ONE");
-    const home = await target();
     await plantSteps(root, "flow", "build");
     await plant(projectConfig(root, "ONE"), `path: ${await target()}\nworkflows: [flow]\n`);
     await plant(taskFile(root, "ONE", "ONE-1"), onWorkflow("ONE-1", "flow"));
     if (config !== undefined) await plant(userConfig(root), config);
-    const shell = join(home, "shell");
-    await writeFile(shell, "#!/bin/sh\nexit 1\n");
-    await chmod(shell, 0o755);
-    const start = await daemonOn(root, { env: { TASMA_DEV_CODEX: codex, SHELL: shell, HOME: home, PATH: "" } });
+    const start = await daemonOn(root, { env: await noAgentEnv() });
     return { url: start.url, token: await tokenOf(root), close: start.stop, root };
   }
 
   it.each([
-    ["Codex with TASMA_DEV_CODEX=1 and default_agent: codex", "default_agent: codex\n", "1", "codex"],
-    ["Claude with TASMA_DEV_CODEX=1, no default_agent and no agent ready", undefined, "1", "claude"],
-    ["Claude without TASMA_DEV_CODEX and with default_agent: codex", "default_agent: codex\n", undefined, "claude"],
-  ])("starts with %s", async (_name, config, codex, agent) => {
-    const server = await noAgentReady(config, codex);
+    ["Codex with default_agent: codex", "default_agent: codex\n", "codex"],
+    ["Claude with no default_agent and no agent ready", undefined, "claude"],
+  ])("starts with %s", async (_name, config, agent) => {
+    const server = await noAgentReady(config);
 
     const response = await send(server, "POST", "/projects/ONE/tasks/ONE-1/chats", { client: "cli" });
 
     expect((await success<ChatStart>(response)).data).toMatchObject({ started: true, chat: { task: "ONE-1", agent } });
   });
 
-  it("refuses a start with TASMA_DEV_CODEX=1 and a default_agent the reader refuses, naming the file", async () => {
-    const server = await noAgentReady("default_agent: 5\n", "1");
+  it("refuses a start with a default_agent the reader refuses, naming the file", async () => {
+    const server = await noAgentReady("default_agent: 5\n");
 
     const response = await send(server, "POST", "/projects/ONE/tasks/ONE-1/chats", { client: "cli" });
 
     expect(response.status).toBe(422);
     await expect(failure(response)).resolves.toMatchObject({ kind: "store", code: "config-invalid", path: userConfig(server.root) });
-  });
-
-  it("starts with Claude without TASMA_DEV_CODEX, whatever the user file holds", async () => {
-    const server = await noAgentReady("default_agent: 5\n", undefined);
-
-    const response = await send(server, "POST", "/projects/ONE/tasks/ONE-1/chats", { client: "cli" });
-
-    expect((await success<ChatStart>(response)).data).toMatchObject({ started: true, chat: { agent: "claude" } });
-  });
-});
-
-describe("the agents a daemon offers", () => {
-  it.each([undefined, "0", "true", ""])("are Claude alone for TASMA_DEV_CODEX=%s", (value) => {
-    expect(offeredAdapters({ TASMA_DEV_CODEX: value }).map((adapter) => adapter.agent)).toEqual(["claude"]);
-  });
-
-  it("are Claude and Codex for TASMA_DEV_CODEX=1", () => {
-    expect(offeredAdapters({ TASMA_DEV_CODEX: "1" }).map((adapter) => adapter.agent)).toEqual(["claude", "codex"]);
   });
 });
 
@@ -832,10 +816,12 @@ describe("the daemon as a process", () => {
 });
 
 describe("the setup route", () => {
-  it("answers with the checks of the tree and of every agent", async () => {
+  it("answers with the checks of the tree and of Claude and Codex", async () => {
     const root = await projectsRoot();
     const home = await target();
+    // A skill file for each agent, so that no check reads the login shell.
     await plant(join(home, ".claude", "skills", "tasma", "SKILL.md"), "");
+    await plant(join(home, ".agents", "skills", "tasma", "SKILL.md"), "");
     const start = await daemonOn(root, { env: { HOME: home, PATH: "" } });
 
     const response = await fetch(`${start.url}/setup`, { headers: bearer(await tokenOf(root)) });
@@ -845,24 +831,11 @@ describe("the setup route", () => {
       project: "fail",
       workflow: "fail",
       cli: "not-run",
-      agents: [{ agent: "claude", installed: "not-run", loggedIn: "not-run", skill: "pass" }],
+      agents: [
+        { agent: "claude", installed: "not-run", loggedIn: "not-run", skill: "pass" },
+        { agent: "codex", installed: "not-run", loggedIn: "not-run", skill: "pass" },
+      ],
     });
-  });
-
-  it("answers with the checks of Claude and Codex with TASMA_DEV_CODEX=1", async () => {
-    const root = await projectsRoot();
-    const home = await target();
-    // A skill file for each agent, so that no check reads the login shell.
-    await plant(join(home, ".claude", "skills", "tasma", "SKILL.md"), "");
-    await plant(join(home, ".agents", "skills", "tasma", "SKILL.md"), "");
-    const start = await daemonOn(root, { env: { TASMA_DEV_CODEX: "1", HOME: home, PATH: "" } });
-
-    const response = await fetch(`${start.url}/setup`, { headers: bearer(await tokenOf(root)) });
-
-    expect((await success<SetupStatus>(response)).data.agents).toEqual([
-      { agent: "claude", installed: "not-run", loggedIn: "not-run", skill: "pass" },
-      { agent: "codex", installed: "not-run", loggedIn: "not-run", skill: "pass" },
-    ]);
   });
 
   it("does not hold a stop with a full request that waits for the login shell", async () => {

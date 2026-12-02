@@ -113,7 +113,7 @@ The skill's procedure to end a step applies. This flow sets the headers:
 
 A review subagent runs at the level that its step names. Only review subagents have a level.
 
-- **Top level**: a strong model, for example Opus level. Not a more expensive model above it, for example Fable level.
-- **Standard level**: a faster model, for example Sonnet level.
+- **Top level**: a strong model (Claude Opus, Codex Astra), not a more expensive one (Claude Fable).
+- **Standard level**: a faster model (Claude Sonnet, Codex Sol).
 
 When the agent cannot choose the model of a subagent, the subagent uses the default model of the agent.
