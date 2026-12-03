@@ -15,7 +15,7 @@ import { chatBusy, turnRuns, type Chat, type ChatStatus, type Client, type Proje
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useChatLog } from "../api/chat-log";
 import { chatQuery, type ChatPlace } from "../api/queries";
-import { chatOpenRequests, chatRequestOf } from "../lib/chat-approval";
+import { chatOpenRequests, chatRequestOf, type RequestPanelInput } from "../lib/chat-approval";
 import type { ChatMessage } from "../lib/chat-fold";
 import { chatAgentName, chatRequestEnd, chatStateText, chatThreadMessage, isChatMissing, messageText } from "../lib/chat-messages";
 import { WarningIcon, XIcon } from "../lib/icons";
@@ -30,8 +30,9 @@ import { focusDropped, useFocusLost } from "../lib/use-focus-lost";
 import { chatDraft, subscribeChatDraft, useChatDraftStore, type ChatDraftPlace } from "../store/chat-drafts";
 import { useUiStore } from "../store/ui";
 import { ChatOptionMenu, ChatPickerRow } from "./chat-option-menu";
-import { ChatRequestPanel, type RequestPanelInput } from "./chat-request-panel";
+import { ChatRequestPanel } from "./chat-request-panel";
 import { ChatDataViews, ChatEmpty, ChatToolGroup, ChatToolView } from "./chat-tool";
+import { ChatWorkingLine } from "./chat-working-line";
 import { BUTTON_CLASS, ICON_BUTTON_CLASS } from "./control-classes";
 import { Tooltip } from "./tooltip";
 
@@ -140,6 +141,7 @@ const THREAD_COMPONENTS: ThreadComponents = {
   Welcome: ChatEmpty,
   ComposerStart: ChatComposerStart,
   ComposerAbove: ChatRequestPanel,
+  Indicator: ChatWorkingLine,
 };
 
 const NO_MESSAGES: readonly ChatMessage[] = [];

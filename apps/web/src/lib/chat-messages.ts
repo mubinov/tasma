@@ -1,6 +1,7 @@
 import type { AppendMessage, ThreadMessageLike, ToolCallMessagePartStatus } from "@assistant-ui/react";
 import { agentActive, ProtocolError, turnRuns, type ChatAgent, type ChatOutside, type ChatStatus } from "@tasma/protocol";
 import { diffLines } from "diff";
+import type { ChatActivity } from "./chat-activity";
 import type { ChatRequest } from "./chat-approval";
 import type {
   ChatAgentMessage,
@@ -29,6 +30,14 @@ export type ChatTerminalView
 type MessageStatus = NonNullable<ThreadMessageLike["status"]>;
 
 type ThreadPart = Exclude<ThreadMessageLike["content"], string>[number];
+
+/** The `metadata.custom` of an agent message in the thread. */
+type ThreadMessageCustom = {
+  /** The agent text resolves a relative file link against it. */
+  folder: string;
+  /** Only while the message runs. */
+  activity?: ChatActivity;
+};
 
 /** The longest tool title or reason that an announcement keeps whole. */
 const SPOKEN_LIMIT = 120;
@@ -135,8 +144,28 @@ export function chatThreadMessage(message: ChatMessage, folder: string): ThreadM
     createdAt,
     content: message.parts.map((part) => threadPart(part, folder)),
     status: messageStatus(message),
-    // The agent text resolves a relative file link against it.
-    metadata: { custom: { folder } },
+    metadata: {
+      custom: { folder, ...(message.running ? { activity: chatActivity(message) } : {}) } satisfies ThreadMessageCustom,
+    },
+  };
+}
+
+/** The activity that `chatThreadMessage` gives a running agent message, from its `metadata.custom`. */
+export function chatMessageActivity(custom: Readonly<Record<string, unknown>>): ChatActivity | undefined {
+  return (custom as Partial<ThreadMessageCustom>).activity;
+}
+
+export function chatActivity({ parts, lastAt }: ChatAgentMessage): ChatActivity {
+  const running = parts.flatMap((part) => (
+    part.type === "tool" && chatToolStatus(part.tool).type === "running" ? [part.tool] : []
+  ));
+  const newest = running.at(-1);
+  const tools = newest && { count: running.length, title: chatToolName(newest), startedAt: newest.startedAt };
+
+  return {
+    tools,
+    lastAt,
+    reasoning: parts.at(-1)?.type === "reasoning",
   };
 }
 

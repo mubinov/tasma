@@ -32,6 +32,7 @@ import {
 } from "../chat-daemon";
 import {
   agentUpdate,
+  atSeq,
   background,
   BASH_OPTIONS,
   chatEntries,
@@ -1267,6 +1268,147 @@ describe("the working mark", () => {
     log.answer(2, { cursor: 3, entries: chatEntries([turnEnd()], 3) });
 
     await waitFor(() => expect(marks()).toEqual([]));
+    expect(within(screen.getByRole("log")).queryByText("Agent works")).toBeNull();
+  });
+
+  /** The line of the mark. */
+  function line(): HTMLElement {
+    return marks()[0]!.parentElement!;
+  }
+
+  /** The text of the line next to the mark. */
+  function lineText(): HTMLElement {
+    return line().lastElementChild as HTMLElement;
+  }
+
+  async function tick(ms: number): Promise<void> {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  /** The panel with the entries of the log, on a fake clock at the time of the entry `seq`. */
+  async function renderAt(entries: readonly ChatEntry[], seq: number): Promise<ChatLogStub> {
+    const log = stubChatLog({ [chatPath()]: successReply(chatRecord({ seq: entries.length })) });
+    await renderPanel(log);
+    await readStarted(log, eventsPath(0));
+    vi.useFakeTimers({ now: Date.parse(atSeq(seq)) });
+    log.answer(0, { cursor: entries.length, entries: [...entries] });
+    await tick(0);
+    return log;
+  }
+
+  const RUNNING_TOOL = chatEntries([
+    userMessage("Run the tests."),
+    toolCall({ toolCallId: "t1", title: "pnpm test", kind: "execute", status: "in_progress" }),
+  ]);
+
+  it("names a running tool, and from 5 s after its start counts its time each second", async () => {
+    await renderAt(RUNNING_TOOL, 2);
+
+    expect(lineText().textContent).toBe("Running: pnpm test");
+    await tick(4_999);
+    expect(lineText().textContent).toBe("Running: pnpm test");
+    await tick(1);
+    expect(lineText().textContent).toBe("Running: pnpm test · 5s");
+    await tick(1_000);
+    expect(lineText().textContent).toBe("Running: pnpm test · 6s");
+  });
+
+  it("clamps only the title of running tools, so the count and the time stay visible", async () => {
+    await renderAt(chatEntries([
+      userMessage("Run the checks."),
+      toolCall({ toolCallId: "t1", title: "pnpm lint", kind: "execute", status: "in_progress" }),
+      toolCall({ toolCallId: "t2", title: "pnpm test", kind: "execute", status: "in_progress" }),
+    ]), 8);
+
+    expect(lineText().textContent).toBe("Running 2 tools: pnpm test and 1 more · 5s");
+    const clamped = [...lineText().querySelectorAll(".line-clamp-2")].map((element) => element.textContent);
+    expect(clamped).toEqual(["pnpm test"]);
+  });
+
+  it("wraps the words after the title before the title gets narrower than its basis", async () => {
+    await renderAt(RUNNING_TOOL, 8);
+
+    expect(lineText().classList).toContain("flex-wrap");
+    const title = lineText().querySelector(".line-clamp-2")!;
+    expect(title.textContent).toBe("pnpm test");
+    expect([...title.classList]).toEqual(expect.arrayContaining(["basis-24", "grow", "max-w-max"]));
+    expect(lineText().querySelector(".shrink-0")).toBeNull();
+  });
+
+  it("shows a tool that has run for 75 s in whole minutes", async () => {
+    await renderAt(RUNNING_TOOL, 77);
+
+    expect(lineText().textContent).toBe("Running: pnpm test · 1m");
+  });
+
+  it("says Thinking while the last part is reasoning", async () => {
+    await renderAt(chatEntries([userMessage("Compare the parsers."), thoughtChunk("Looking at both.", "msg_01")]), 2);
+
+    expect(lineText().textContent).toBe("Thinking");
+    expect(lineText().className).not.toContain("sr-only");
+  });
+
+  it("shows only the mark while the last part is text, and holds Agent works for a screen reader", async () => {
+    await renderAt(chatEntries([userMessage("Compare the parsers."), textChunk("The old parser is slow.", "msg_01")]), 2);
+
+    expect(lineText().textContent).toBe("Agent works");
+    expect(lineText().classList).toContain("sr-only");
+  });
+
+  it("hides the mark from a screen reader, stops its pulse with reduced motion, and is no live region", async () => {
+    await renderAt(RUNNING_TOOL, 2);
+
+    const mark = marks()[0]!;
+    expect(mark.getAttribute("aria-hidden")).toBe("true");
+    expect(mark.classList).toContain("motion-reduce:animate-none");
+    expect(line().querySelector("[aria-live], [role]")).toBeNull();
+    expect(line().hasAttribute("aria-live")).toBe(false);
+    expect(line().hasAttribute("role")).toBe(false);
+  });
+
+  it("says Working with the time from 5 s after the last entry, when no tool runs", async () => {
+    await renderAt(chatEntries([userMessage("Compare the parsers."), textChunk("The old parser is slow.", "msg_01")]), 2);
+
+    await tick(5_000);
+
+    expect(lineText().textContent).toBe("Working · 5s");
+  });
+
+  it("counts a turn with no agent output from the user message", async () => {
+    await renderAt(chatEntries([userMessage("Compare the parsers.")]), 1);
+
+    expect(marks()).toHaveLength(1);
+    expect(lineText().classList).toContain("sr-only");
+    await tick(5_000);
+    expect(lineText().textContent).toBe("Working · 5s");
+  });
+
+  it("shows no mark for a message sent while a permission request is open, and shows it after the answer", async () => {
+    const entries = [...PERMISSION_LOG.slice(0, 5), ...chatEntries([userMessage("Use the cache.")], 6)];
+    const log = await renderAt(entries, 6);
+
+    expect(screen.getByText("Use the cache.")).toBeTruthy();
+    expect(marks()).toEqual([]);
+    expect(within(screen.getByRole("log")).queryByText("Agent works")).toBeNull();
+
+    log.answer(6, { cursor: 7, entries: chatEntries([permissionResolved("r1", { outcome: "selected", optionId: "allow-once" })], 7) });
+    await tick(0);
+
+    expect(marks()).toHaveLength(1);
+    expect(lineText().classList).toContain("sr-only");
+  });
+
+  it("shows no mark and no text after the turn ends", async () => {
+    const log = await renderAt(RUNNING_TOOL, 2);
+    expect(marks()).toHaveLength(1);
+
+    log.answer(2, { cursor: 3, entries: chatEntries([turnEnd()], 3) });
+    await tick(0);
+
+    expect(marks()).toEqual([]);
+    expect(within(screen.getByRole("log")).queryByText(/Running|Agent works/)).toBeNull();
   });
 });
 

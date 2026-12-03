@@ -5,10 +5,12 @@ import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, ty
 import type { ChatPlace } from "../api/queries";
 import {
   chatRequestId,
+  hasRequests,
   permissionApproval,
   questionApproval,
   requestResponse,
   type ChatRequestItem,
+  type RequestPanelInput,
 } from "../lib/chat-approval";
 import { chatAgentName, chatToolName, REQUIRES_ACTION } from "../lib/chat-messages";
 import { focusInView, KIT_INPUT } from "../lib/focus-in-view";
@@ -21,22 +23,6 @@ import { ChatToolBody } from "./chat-tool";
 
 /** How long the controls of a request that shows after the panel mounted stay disabled. */
 const SETTLE_MS = 500;
-
-/** What the request panel gets through the runtime extras. */
-export type RequestPanelInput = {
-  agent: ChatAgent;
-  place: ChatPlace;
-  /** The folder of the chat, against which a tool body shows its paths. */
-  folder: string;
-  /** From `chatOpenRequests`. The panel shows the first. */
-  items: readonly ChatRequestItem[];
-  /** What became of a request in the current view. */
-  resultOf: (id: string) => string | undefined;
-};
-
-function hasRequests(extras: unknown): extras is { requests: RequestPanelInput } {
-  return typeof extras === "object" && extras !== null && "requests" in extras;
-}
 
 /** The oldest open request of the chat, fixed above the composer, where the user answers it. */
 export function ChatRequestPanel(): ReactNode {

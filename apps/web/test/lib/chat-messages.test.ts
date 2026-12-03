@@ -5,6 +5,7 @@ import {
   CHAT_VIEW_START,
   foldChatEntries,
   type ChatAgentMessage,
+  type ChatMessage,
   type ChatNotice,
   type ChatPart,
   type ChatPermission,
@@ -13,10 +14,12 @@ import {
   type ChatView,
 } from "../../src/lib/chat-fold";
 import {
+  chatActivity,
   chatAgentName,
   chatAnnouncements,
   chatAnswerText,
   chatDiff,
+  chatMessageActivity,
   chatNoticeText,
   chatOptionValueName,
   chatOptionWords,
@@ -62,6 +65,7 @@ function tool(fields: Partial<ChatTool> = {}): ChatTool {
     kind: "execute",
     status: "pending",
     stopped: false,
+    startedAt: AT,
     content: [],
     terminals: {},
     ...fields,
@@ -69,7 +73,7 @@ function tool(fields: Partial<ChatTool> = {}): ChatTool {
 }
 
 function agentMessage(parts: readonly ChatPart[], fields: Partial<ChatAgentMessage> = {}): ChatAgentMessage {
-  return { role: "assistant", id: "a2", seq: 2, at: AT, parts, open: false, running: false, ...fields };
+  return { role: "assistant", id: "a2", seq: 2, at: AT, lastAt: AT, parts, open: false, running: false, ...fields };
 }
 
 function fold(entries: readonly ChatEntry[], view: ChatView = CHAT_VIEW_START): ChatView {
@@ -137,6 +141,19 @@ describe("chatThreadMessage", () => {
 
     expect(chatThreadMessage(agentMessage([]), FOLDER).metadata).toEqual({ custom: { folder: FOLDER } });
     expect(user).not.toHaveProperty("metadata");
+  });
+
+  it("gives a running assistant message its activity, and no activity after its turn ends", () => {
+    const view = fold(chatEntries([userMessage("Test it."), toolCall({ toolCallId: "t1", title: "pnpm test", status: "in_progress" })]));
+    const ended = fold(chatEntries([turnEnd()], 3), view);
+
+    expect(chatThreadMessage(view.messages[1]!, FOLDER).metadata).toEqual({
+      custom: {
+        folder: FOLDER,
+        activity: { tools: { count: 1, title: "pnpm test", startedAt: atSeq(2) }, lastAt: atSeq(2), reasoning: false },
+      },
+    });
+    expect(chatThreadMessage(ended.messages[1]!, FOLDER).metadata).toEqual({ custom: { folder: FOLDER } });
   });
 
   it("gives a tool part its id, its name, its input and the tool with the folder", () => {
@@ -274,6 +291,71 @@ describe("chatThreadMessage", () => {
     const message = agentMessage([{ type: "tool", tool: tool({ input: { a: 1 } }) }, { type: "text", text: "Done." }]);
 
     expect(chatThreadMessage(message, FOLDER)).toEqual(chatThreadMessage(message, FOLDER));
+  });
+});
+
+describe("chatActivity", () => {
+  function toolPart(fields: Partial<ChatTool> & Pick<ChatTool, "id" | "title">): ChatPart {
+    return { type: "tool", tool: tool({ status: "in_progress", ...fields }) };
+  }
+
+  function running(parts: readonly ChatPart[]): ChatAgentMessage {
+    return agentMessage(parts, { lastAt: atSeq(9), open: true, running: true });
+  }
+
+  const TEXT: ChatPart = { type: "text", text: "The tests pass." };
+
+  const REASONING: ChatPart = { type: "reasoning", text: "Looking at the parser." };
+
+  it("gives the count, the name and the start of one running tool", () => {
+    const message = running([TEXT, toolPart({ id: "t1", title: "pnpm test", startedAt: atSeq(5) })]);
+
+    expect(chatActivity(message)).toEqual({
+      tools: { count: 1, title: "pnpm test", startedAt: atSeq(5) },
+      lastAt: atSeq(9),
+      reasoning: false,
+    });
+  });
+
+  it("gives the count of several running tools, and the name and the start of the newest", () => {
+    const message = running([
+      toolPart({ id: "t1", title: "pnpm lint", startedAt: atSeq(3) }),
+      toolPart({ id: "t2", title: "pnpm test", startedAt: atSeq(4) }),
+      toolPart({ id: "t3", title: "", kind: "read", status: "pending", startedAt: atSeq(5) }),
+    ]);
+
+    expect(chatActivity(message).tools).toEqual({ count: 3, title: "read", startedAt: atSeq(5) });
+  });
+
+  it("does not count a tool with an open request, or a tool that ended", () => {
+    const message = running([
+      toolPart({ id: "t1", title: "pnpm build", permission: { request: "r1", options: [], state: "open" } }),
+      toolPart({ id: "t2", title: "Ask the user", question: { request: "q1", message: "Which name?", fields: [], state: "open" } }),
+      toolPart({ id: "t3", title: "pnpm lint", status: "completed" }),
+      toolPart({ id: "t4", title: "pnpm test", status: "failed" }),
+      toolPart({ id: "t5", title: "pnpm dev", stopped: true }),
+    ]);
+
+    expect(chatActivity(message).tools).toBeUndefined();
+  });
+
+  it.each([
+    ["reasoning", REASONING, true],
+    ["text", TEXT, false],
+    ["a tool that ended", toolPart({ id: "t1", title: "pnpm lint", status: "completed" }), false],
+  ])("tells whether the last part is reasoning when it is %s", (_kind, last, reasoning) => {
+    expect(chatActivity(running([REASONING, TEXT, last])).reasoning).toBe(reasoning);
+  });
+});
+
+describe("chatMessageActivity", () => {
+  it("reads the activity that chatThreadMessage gives a running message, and none after its turn ends", () => {
+    const view = fold(chatEntries([userMessage("Test it."), toolCall({ toolCallId: "t1", title: "pnpm test", status: "in_progress" })]));
+    const ended = fold(chatEntries([turnEnd()], 3), view);
+    const custom = (message: ChatMessage) => chatThreadMessage(message, FOLDER).metadata?.custom ?? {};
+
+    expect(chatMessageActivity(custom(view.messages[1]!))).toEqual(chatActivity(view.messages[1] as ChatAgentMessage));
+    expect(chatMessageActivity(custom(ended.messages[1]!))).toBeUndefined();
   });
 });
 

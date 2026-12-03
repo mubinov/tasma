@@ -109,6 +109,9 @@ export type ThreadComponents = {
   ComposerStart?: ComponentType | undefined;
   ComposerAbove?: ComponentType | undefined;
   // tasma-edit end
+  // tasma-edit: a slot for the working mark of a running message, which gets the mark as its children
+  Indicator?: ComponentType<PropsWithChildren> | undefined;
+  // tasma-edit end
 };
 
 const messageGroupBy = groupPartByType({
@@ -602,6 +605,9 @@ const AssistantMessage: FC = () => {
     ToolGroup,
     ReasoningGroup,
     TaskGroup: TaskGroupComponent,
+    // tasma-edit: a slot for the working mark of a running message, which gets the mark as its children
+    Indicator,
+    // tasma-edit end
   } = useContext(ThreadComponentsContext);
   const groupBy = TaskGroupComponent ? taskAwareGroupBy : messageGroupBy;
 
@@ -685,6 +691,21 @@ const AssistantMessage: FC = () => {
                   </div>
                 );
               case "indicator":
+                // tasma-edit: a slot for the working mark of a running message, which gets the mark as its children
+                if (Indicator) {
+                  return (
+                    <Indicator>
+                      <span
+                        data-slot="aui_assistant-message-indicator"
+                        className="animate-pulse font-sans motion-reduce:animate-none"
+                        aria-hidden="true"
+                      >
+                        {"●"}
+                      </span>
+                    </Indicator>
+                  );
+                }
+                // tasma-edit end
                 return (
                   <span
                     data-slot="aui_assistant-message-indicator"

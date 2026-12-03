@@ -85,7 +85,7 @@ function questionsOf(view: ChatView): ChatQuestion[] {
   );
 }
 
-function tool(fields: Partial<ChatTool> & { id: string }): ChatTool {
+function tool(fields: Partial<ChatTool> & Pick<ChatTool, "id" | "startedAt">): ChatTool {
   return { title: "", kind: "other", status: "pending", stopped: false, content: [], terminals: {}, ...fields };
 }
 
@@ -137,9 +137,9 @@ describe("foldChatEntries: user", () => {
     const view = foldEvents([textChunk("Ready."), userMessage("Go on."), textChunk("Working.")]);
 
     expect(view.messages).toEqual([
-      { role: "assistant", id: "a1", seq: 1, at: atSeq(1), parts: [{ type: "text", text: "Ready." }], open: false, running: false },
+      { role: "assistant", id: "a1", seq: 1, at: atSeq(1), lastAt: atSeq(1), parts: [{ type: "text", text: "Ready." }], open: false, running: false },
       { role: "user", id: "u2", seq: 2, at: atSeq(2), text: "Go on." },
-      { role: "assistant", id: "a3", seq: 3, at: atSeq(3), parts: [{ type: "text", text: "Working." }], open: true, running: true },
+      { role: "assistant", id: "a3", seq: 3, at: atSeq(3), lastAt: atSeq(3), parts: [{ type: "text", text: "Working." }], open: true, running: true },
     ]);
   });
 });
@@ -272,7 +272,7 @@ describe("foldChatEntries: tool calls", () => {
     const view = foldChatEntries(first, EDIT_LOG.slice(2, 5));
 
     expect(partsAt(first, 1)).toEqual([
-      { type: "tool", tool: tool({ id: "toolu_01EditParser", title: "Edit", kind: "edit", input: {} }) },
+      { type: "tool", tool: tool({ id: "toolu_01EditParser", title: "Edit", kind: "edit", startedAt: atSeq(2), input: {} }) },
     ]);
     expect(partsAt(view, 1)).toEqual([
       {
@@ -282,6 +282,7 @@ describe("foldChatEntries: tool calls", () => {
           title: "Edit src/parser.ts",
           kind: "edit",
           status: "pending",
+          startedAt: atSeq(2),
           input: { file_path: "/work/saga/src/parser.ts", old_string: "parse(", new_string: "parseAll(" },
           content: [{ type: "diff", path: "/work/saga/src/parser.ts", oldText: "parse(", newText: "parseAll(" }],
         }),
@@ -292,7 +293,7 @@ describe("foldChatEntries: tool calls", () => {
   it("adds a tool with the defaults for an update of an unknown tool", () => {
     const view = foldEvents([toolCallUpdate({ toolCallId: "t1" })]);
 
-    expect(partsAt(view, 0)).toEqual([{ type: "tool", tool: tool({ id: "t1" }) }]);
+    expect(partsAt(view, 0)).toEqual([{ type: "tool", tool: tool({ id: "t1", startedAt: atSeq(1) }) }]);
   });
 
   it("replaces the fields that are present, keeps those that are null, and replaces the content whole", () => {
@@ -312,6 +313,7 @@ describe("foldChatEntries: tool calls", () => {
         title: "Read file",
         kind: "read",
         status: "in_progress",
+        startedAt: atSeq(1),
         input: { a: 1 },
         output: { lines: 3 },
         content: [{ type: "text", text: "third" }],
@@ -325,7 +327,7 @@ describe("foldChatEntries: tool calls", () => {
       toolCallUpdate({ toolCallId: "t1", title: 3, kind: false, status: "done" }),
     ]);
 
-    expect(toolOf(view, "t1")).toEqual(tool({ id: "t1", title: "Read", kind: "read", status: "in_progress" }));
+    expect(toolOf(view, "t1")).toEqual(tool({ id: "t1", title: "Read", kind: "read", status: "in_progress", startedAt: atSeq(1) }));
   });
 
   it("changes a tool of an earlier message, and adds no part", () => {
@@ -338,7 +340,7 @@ describe("foldChatEntries: tool calls", () => {
     const view = foldEvents([toolCallUpdate({ toolCallId: "t1", status: "completed" })], before);
 
     expect(partsAt(view, 1)).toEqual([
-      { type: "tool", tool: tool({ id: "t1", title: "Read", status: "completed", stopped: true }) },
+      { type: "tool", tool: tool({ id: "t1", title: "Read", status: "completed", stopped: true, startedAt: atSeq(2) }) },
     ]);
     expect(view.messages[2]).toBe(before.messages[2]);
   });
@@ -415,6 +417,7 @@ describe("foldChatEntries: tool calls", () => {
       title: "pnpm test",
       kind: "execute",
       status: "in_progress",
+      startedAt: atSeq(2),
       input: { command: "pnpm test", description: "Run the tests" },
       content: [{ type: "terminal", terminal: "toolu_03RunTests" }],
       terminals: { toolu_03RunTests: { output: "12 passed\n" } },
@@ -494,6 +497,7 @@ describe("foldChatEntries: permission", () => {
     id: "toolu_04BuildApp",
     title: "pnpm build",
     kind: "execute",
+    startedAt: atSeq(2),
     input: { command: "pnpm build", description: "Build the app" },
     content: [{ type: "terminal", terminal: "toolu_04BuildApp" }],
     permission: {
@@ -530,6 +534,7 @@ describe("foldChatEntries: permission", () => {
       tool({
         id: "r1",
         title: "Fetch",
+        startedAt: atSeq(1),
         content: [{ type: "terminal", terminal: "term-1" }],
         permission: { request: "r1", options: [{ id: "allow-once", name: "Yes", kind: "allow_once" }], state: "open" },
       }),
@@ -543,8 +548,8 @@ describe("foldChatEntries: permission", () => {
     ]);
 
     expect(toolsOf(view)).toEqual([
-      tool({ id: "r1", permission: { request: "r1", options: [], state: "open" } }),
-      tool({ id: "r2", permission: { request: "r2", options: [], state: "open" } }),
+      tool({ id: "r1", startedAt: atSeq(1), permission: { request: "r1", options: [], state: "open" } }),
+      tool({ id: "r2", startedAt: atSeq(2), permission: { request: "r2", options: [], state: "open" } }),
     ]);
   });
 
@@ -721,7 +726,7 @@ describe("foldChatEntries: question", () => {
     ]);
 
     expect(partsAt(view, 1)).toEqual([
-      { type: "tool", tool: tool({ id: "t1", title: "Read" }) },
+      { type: "tool", tool: tool({ id: "t1", title: "Read", startedAt: atSeq(2) }) },
       { type: "question", question: { request: "r1", message: "Pick one.", fields: [], state: "accepted", answer: {} } },
     ]);
   });
@@ -1102,6 +1107,7 @@ describe("foldChatEntries: the end of a turn and the notices", () => {
       id: "a4",
       seq: 4,
       at: atSeq(4),
+      lastAt: atSeq(4),
       parts: [{ type: "notice", notice: { kind: "failed", reason: "The agent exited." } }],
       open: false,
       running: false,
@@ -1164,6 +1170,7 @@ describe("foldChatEntries: the end of a turn and the notices", () => {
       id: "a2",
       seq: 2,
       at: atSeq(2),
+      lastAt: atSeq(4),
       parts: [
         { type: "text", text: "Hello." },
         { type: "notice", notice: { kind: "resumed" } },
@@ -1189,6 +1196,76 @@ describe("foldChatEntries: running", () => {
 
     expect(agentAt(view, 1)).toMatchObject({ id: "a2", open: false, running: false });
     expect(agentAt(view, 2)).toMatchObject({ id: "a4", parts: [{ type: "text", text: "Late." }], open: true, running: false });
+  });
+});
+
+describe("foldChatEntries: times", () => {
+  it("starts a tool at the entry that added it, and keeps that time on its updates", () => {
+    const view = foldEvents([
+      userMessage("Test it."),
+      toolCall({ toolCallId: "t1", title: "pnpm test", status: "pending" }),
+      toolCallUpdate({ toolCallId: "t1", status: "in_progress" }),
+    ]);
+
+    expect(toolOf(view, "t1").startedAt).toBe(atSeq(2));
+  });
+
+  it("starts a tool that a permission request added at that request", () => {
+    const view = foldEvents([userMessage("Build it."), permissionRequest("r1", { toolCallId: "t1", title: "pnpm build" }, BASH_OPTIONS)]);
+
+    expect(toolOf(view, "t1").startedAt).toBe(atSeq(2));
+  });
+
+  it.each([
+    ["selected", { outcome: "selected", optionId: "allow-once" }],
+    ["cancelled", { outcome: "cancelled" }],
+  ])("starts a tool again at the resolution of its permission, %s", (_outcome, outcome) => {
+    const view = foldEvents([
+      userMessage("Build it."),
+      toolCall({ toolCallId: "t1", title: "pnpm build" }),
+      permissionRequest("r1", { toolCallId: "t1" }, BASH_OPTIONS),
+      permissionResolved("r1", outcome),
+    ]);
+
+    expect(toolOf(view, "t1").startedAt).toBe(atSeq(4));
+  });
+
+  it("starts a tool again at the answer to its question", () => {
+    const view = foldEvents([
+      userMessage("Name it."),
+      toolCall({ toolCallId: "t1", title: "Ask the user" }),
+      questionRequest("q1", { message: "Which name?", requestedSchema: NAME_SCHEMA, toolCallId: "t1" }),
+      questionResolved("q1", { action: "accept", content: { name: "lexer" } }),
+    ]);
+
+    expect(toolOf(view, "t1").startedAt).toBe(atSeq(4));
+  });
+
+  it.each([
+    ["a text chunk", textChunk("Done.")],
+    ["a thought chunk", thoughtChunk("Next.")],
+    ["a tool call", toolCall({ toolCallId: "t2", title: "Read src/a.ts" })],
+    ["a tool update", toolCallUpdate({ toolCallId: "t1", status: "completed" })],
+    ["a plan", planUpdate(["Read the code", "in_progress"])],
+  ])("sets the last time of a message to the entry of %s", (_kind, event) => {
+    const view = foldEvents([userMessage("Test it."), toolCall({ toolCallId: "t1", title: "pnpm test" }), event]);
+
+    expect(agentAt(view, 1)).toMatchObject({ at: atSeq(2), lastAt: atSeq(3) });
+  });
+
+  it("gives a new message the time of the entry that created it as its last time", () => {
+    const view = foldEvents([userMessage("Hi."), textChunk("Hello.")]);
+
+    expect(agentAt(view, 1).lastAt).toBe(atSeq(2));
+  });
+
+  it("keeps the last time and the identity of a message at an entry that changes no part, and at the end of the turn", () => {
+    const before = foldEvents([userMessage("Hi."), textChunk("Hello.")]);
+    const options = foldEvents([optionsUpdate(modeOption("default"))], before);
+    const ended = foldEvents([turnEnd()], options);
+
+    expect(agentAt(options, 1)).toBe(agentAt(before, 1));
+    expect(agentAt(ended, 1).lastAt).toBe(atSeq(2));
   });
 });
 

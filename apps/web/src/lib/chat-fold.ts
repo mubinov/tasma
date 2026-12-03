@@ -40,6 +40,11 @@ export type ChatAgentMessage = {
   /** The `seq` of the entry that started the message. */
   seq: number;
   at: string;
+  /**
+   * The `at` of the last entry that changed the parts. The stop of the tools
+   * and the requests at the end of a turn does not set it.
+   */
+  lastAt: string;
   parts: readonly ChatPart[];
   /** The message takes new parts: until its turn ends, the chat stops, or a user message comes. */
   open: boolean;
@@ -67,6 +72,8 @@ export type ChatTool = {
   status: "pending" | "in_progress" | "completed" | "failed";
   /** A turn ended while the tool was pending or in progress. */
   stopped: boolean;
+  /** The `at` of the entry that added the tool, or of the last answer to its permission or its question. */
+  startedAt: string;
   /** The ACP `rawInput`. */
   input?: unknown;
   /** The ACP `rawOutput`. */
@@ -281,13 +288,13 @@ function applyEvent(step: Step): void {
       openPermission(step, event.request, recordOf(event.permission));
       break;
     case "permission-resolved":
-      resolvePermission(messages, event.request, recordOf(event.outcome));
+      resolvePermission(step, event.request, recordOf(event.outcome));
       break;
     case "question":
       openQuestion(step, event.request, recordOf(event.question));
       break;
     case "question-resolved":
-      resolveQuestion(messages, event.request, recordOf(event.answer));
+      resolveQuestion(step, event.request, recordOf(event.answer));
       break;
     case "turn-end":
       if (event.stopReason !== "end_turn") {
@@ -358,7 +365,7 @@ function changeOpen(step: Step, change: (parts: readonly ChatPart[]) => readonly
   const last = messages.at(-1);
 
   if (last?.role === "assistant" && last.open) {
-    messages[messages.length - 1] = { ...last, parts: change(last.parts) };
+    messages[messages.length - 1] = { ...last, lastAt: entry.at, parts: change(last.parts) };
     return;
   }
 
@@ -367,6 +374,7 @@ function changeOpen(step: Step, change: (parts: readonly ChatPart[]) => readonly
     id: `a${entry.seq}`,
     seq: entry.seq,
     at: entry.at,
+    lastAt: entry.at,
     parts: change([]),
     open,
     running: open && step.running,
@@ -424,14 +432,23 @@ function changeTool(step: Step, id: string, change: (tool: ChatTool) => ChatTool
   const found = findTool(step.messages, id);
 
   if (found === undefined) {
-    const tool = change({ id, title: "", kind: "other", status: "pending", stopped: false, content: [], terminals: {} });
+    const tool = change({
+      id,
+      title: "",
+      kind: "other",
+      status: "pending",
+      stopped: false,
+      startedAt: step.entry.at,
+      content: [],
+      terminals: {},
+    });
     changeOpen(step, (parts) => [...parts, { type: "tool", tool }]);
     return;
   }
 
   const tool = change(found.value);
   if (tool !== found.value) {
-    setPart(step.messages, found, { type: "tool", tool });
+    setPart(step, found, { type: "tool", tool });
   }
 }
 
@@ -526,8 +543,8 @@ function permissionOption(option: unknown): ChatPermissionOption[] {
   return [{ id: optionId, name: typeof name === "string" ? name : optionId, kind: typeof kind === "string" ? kind : "" }];
 }
 
-function resolvePermission(messages: ChatMessage[], request: string, outcome: AcpObject): void {
-  const found = findPart(messages, (part) => {
+function resolvePermission(step: Step, request: string, outcome: AcpObject): void {
+  const found = findPart(step.messages, (part) => {
     if (part.type === "tool" && part.tool.permission?.request === request) {
       return { tool: part.tool, permission: part.tool.permission };
     }
@@ -544,7 +561,7 @@ function resolvePermission(messages: ChatMessage[], request: string, outcome: Ac
     ? { request, options, state: "selected", ...(option === undefined ? {} : { option }) }
     : { request, options, state: "cancelled" };
 
-  setPart(messages, found, { type: "tool", tool: { ...tool, permission: resolved } });
+  setPart(step, found, { type: "tool", tool: { ...tool, permission: resolved, startedAt: step.entry.at } });
 }
 
 function openQuestion(step: Step, request: string, acp: AcpObject): void {
@@ -569,7 +586,7 @@ function openQuestion(step: Step, request: string, acp: AcpObject): void {
   if (found === undefined) {
     changeOpen(step, (parts) => [...parts, { type: "question", question }]);
   } else {
-    setPart(step.messages, found, { type: "tool", tool: { ...found.value, question } });
+    setPart(step, found, { type: "tool", tool: { ...found.value, question } });
   }
 }
 
@@ -659,8 +676,8 @@ function enumChoice(option: unknown): ChatQuestionChoice[] {
   return [{ value, label: stringOf(title) ?? value, ...(typeof description === "string" ? { description } : {}) }];
 }
 
-function resolveQuestion(messages: ChatMessage[], request: string, answer: AcpObject): void {
-  const found = findPart(messages, (part) => {
+function resolveQuestion(step: Step, request: string, answer: AcpObject): void {
+  const found = findPart(step.messages, (part) => {
     const question = questionOf(part);
     return question?.request === request ? question : undefined;
   });
@@ -674,7 +691,7 @@ function resolveQuestion(messages: ChatMessage[], request: string, answer: AcpOb
     resolved.answer = answer.content;
   }
 
-  setPart(messages, found, withQuestion(found.part, resolved));
+  setPart(step, found, withQuestion(found.part, resolved, step.entry.at));
 }
 
 function answeredState(action: unknown): ChatQuestion["state"] {
@@ -695,8 +712,9 @@ function questionOf(part: ChatPart): ChatQuestion | undefined {
   return part.type === "tool" ? part.tool.question : undefined;
 }
 
-function withQuestion(part: ChatPart, question: ChatQuestion): ChatPart {
-  return part.type === "tool" ? { type: "tool", tool: { ...part.tool, question } } : { type: "question", question };
+/** A tool of the question starts again at `at`. */
+function withQuestion(part: ChatPart, question: ChatQuestion, at: string): ChatPart {
+  return part.type === "tool" ? { type: "tool", tool: { ...part.tool, question, startedAt: at } } : { type: "question", question };
 }
 
 /** Ends the open requests and stops the running tools of all messages, and closes the open message. */
@@ -767,9 +785,9 @@ function findTool(messages: readonly ChatMessage[], id: string): Found<ChatTool>
   return findPart(messages, (part) => (part.type === "tool" && part.tool.id === id ? part.tool : undefined));
 }
 
-function setPart(messages: ChatMessage[], found: Found<unknown>, part: ChatPart): void {
+function setPart({ messages, entry }: Step, found: Found<unknown>, part: ChatPart): void {
   const { index, message, position } = found;
-  messages[index] = { ...message, parts: message.parts.with(position, part) };
+  messages[index] = { ...message, lastAt: entry.at, parts: message.parts.with(position, part) };
 }
 
 function isRecord(value: unknown): value is AcpObject {

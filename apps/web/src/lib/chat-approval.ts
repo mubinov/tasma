@@ -6,8 +6,9 @@ import type {
   ToolApprovalResponse,
   ToolCallMessagePart,
 } from "@assistant-ui/react";
-import type { QuestionValue } from "@tasma/protocol";
+import type { ChatAgent, QuestionValue } from "@tasma/protocol";
 import type { ChatQuestionReply } from "../api/mutations";
+import type { ChatPlace } from "../api/queries";
 import type { ChatPermission, ChatQuestion, ChatQuestionField, ChatTool, ChatView } from "./chat-fold";
 
 /** The `approval` of a kit tool part. */
@@ -20,6 +21,22 @@ export type ChatRequest = { kind: "permission"; permission: ChatPermission } | {
 export type ChatRequestItem
   = | { kind: "permission"; permission: ChatPermission; tool: ChatTool }
     | { kind: "question"; question: ChatQuestion };
+
+/** What the request panel gets through the runtime extras. */
+export type RequestPanelInput = {
+  agent: ChatAgent;
+  place: ChatPlace;
+  /** The folder of the chat, against which a tool body shows its paths. */
+  folder: string;
+  /** From `chatOpenRequests`. The panel shows the first. */
+  items: readonly ChatRequestItem[];
+  /** What became of a request in the current view. */
+  resultOf: (id: string) => string | undefined;
+};
+
+export function hasRequests(extras: unknown): extras is { requests: RequestPanelInput } {
+  return typeof extras === "object" && extras !== null && "requests" in extras;
+}
 
 export function chatRequestId(request: ChatRequest): string {
   return request.kind === "permission" ? request.permission.request : request.question.request;

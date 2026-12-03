@@ -10,7 +10,7 @@ function userAt(seq: number): ChatMessage {
 }
 
 function agentAt(seq: number): ChatMessage {
-  return { role: "assistant", id: `a${seq}`, seq, at: atSeq(seq), parts: [], open: false, running: false };
+  return { role: "assistant", id: `a${seq}`, seq, at: atSeq(seq), lastAt: atSeq(seq), parts: [], open: false, running: false };
 }
 
 describe("chatOpenMessageId", () => {

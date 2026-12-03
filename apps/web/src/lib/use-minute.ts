@@ -1,19 +1,22 @@
 import { useEffect, useState } from "react";
 
-const MINUTE = 60_000;
-
-/** The current time, a new value each minute. */
-export function useMinute(): number {
+/** The current time, a new value each `intervalMs`. */
+export function useNow(intervalMs: number): number {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     const timer = setInterval(() => {
       setNow(Date.now());
-    }, MINUTE);
+    }, intervalMs);
     return () => {
       clearInterval(timer);
     };
-  }, []);
+  }, [intervalMs]);
 
   return now;
+}
+
+/** The current time, a new value each minute. */
+export function useMinute(): number {
+  return useNow(60_000);
 }
