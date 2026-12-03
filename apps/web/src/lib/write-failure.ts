@@ -22,6 +22,7 @@ import type { ChatPlace } from "../api/queries";
 import type { Notice } from "../store/notices";
 import { agentNames } from "./agent-texts";
 import { chatAgentName } from "./chat-messages";
+import type { StepMove } from "./step-action";
 
 /** Nothing was written. */
 const WHOLE_FAILURE_LINES: Record<FailureKind, string> = {
@@ -356,6 +357,25 @@ export function browserOpenFailure(name: string, url: string): Notice {
 /** The warning of a restart that the dialog did not send. */
 export function chatRestartSkippedNotice(id: string, chat: number): SkippedNotice {
   return { title: "Nothing restarted", line: `Chat ${String(chat)} of ${id} is no longer the chat of its step.` };
+}
+
+export function stepMoveFailure(id: string, move: StepMove): WriteFailure {
+  return {
+    title: move.kind === "move" ? `${id} was not moved to ${move.step}` : `${id} was not completed`,
+    line: (error) => pageFailureLine(error),
+  };
+}
+
+/** Why the dialog of a step move sent nothing: the agent of the chat works, or the move changed. */
+export type StepMoveSkip = "busy" | "changed";
+
+export function stepMoveSkippedNotice(id: string, chat: number, reason: StepMoveSkip): SkippedNotice {
+  return {
+    title: "Nothing moved",
+    line: reason === "busy"
+      ? `The agent in chat ${String(chat)} is working now. Try again when it stops.`
+      : `${id} or chat ${String(chat)} changed. Open the Chat menu again to see the current item.`,
+  };
 }
 
 export function boardFailureLine(error: TaskWriteError): string {

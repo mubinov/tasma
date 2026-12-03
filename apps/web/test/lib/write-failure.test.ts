@@ -27,6 +27,8 @@ import {
   projectChatStartFailure,
   skillAgentFailure,
   skillInstallFailure,
+  stepMoveFailure,
+  stepMoveSkippedNotice,
   workflowAddFailure,
 } from "../../src/lib/write-failure";
 
@@ -485,5 +487,37 @@ describe("the texts of a mark as not active", () => {
     expect(chatInactiveWords(PLACE)).toBe("Chat 3 of ALPHA-12 is in Other chats.");
     expect(chatMarkingWords(PROJECT_PLACE)).toBe("Marking chat 3 of ALPHA as not active");
     expect(chatInactiveWords(PROJECT_PLACE)).toBe("Chat 3 of ALPHA is in Other chats.");
+  });
+});
+
+describe("stepMoveFailure", () => {
+  it("names the step of a move that failed", () => {
+    expect(stepMoveFailure("SAGA-3", { kind: "move", step: "review" }).title).toBe("SAGA-3 was not moved to review");
+  });
+
+  it("says the task was not completed for a complete that failed", () => {
+    expect(stepMoveFailure("SAGA-3", { kind: "complete", status: "Done" }).title).toBe("SAGA-3 was not completed");
+  });
+
+  it.each(KINDS)("gives the line of a page write for %s", (kind) => {
+    const error = new TaskWriteError(CAUSES[kind].cause, 0);
+
+    expect(stepMoveFailure("SAGA-3", { kind: "move", step: "review" }).line(error)).toBe(pageFailureLine(error));
+  });
+});
+
+describe("stepMoveSkippedNotice", () => {
+  it("tells to try again when the agent stops", () => {
+    expect(stepMoveSkippedNotice("SAGA-3", 2, "busy")).toEqual({
+      title: "Nothing moved",
+      line: "The agent in chat 2 is working now. Try again when it stops.",
+    });
+  });
+
+  it("tells to open the Chat menu again when the task or the chat changed", () => {
+    expect(stepMoveSkippedNotice("SAGA-3", 2, "changed")).toEqual({
+      title: "Nothing moved",
+      line: "SAGA-3 or chat 2 changed. Open the Chat menu again to see the current item.",
+    });
   });
 });

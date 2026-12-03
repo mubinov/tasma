@@ -1,34 +1,47 @@
 import { Menu } from "@base-ui/react/menu";
-import { useQuery, useSuspenseInfiniteQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useSuspenseInfiniteQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import type { AnyChatListItem, ProjectSummary } from "@tasma/protocol";
+import type { AnyChatListItem, ProjectSummary, TaskEntry } from "@tasma/protocol";
 import { useId, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
-import { usePendingChatInactive, usePendingChatStart } from "../api/mutations";
+import {
+  closeStepMoveSkipped,
+  taskWriteOptions,
+  usePendingChatInactive,
+  usePendingChatStart,
+  usePendingTaskWrites,
+} from "../api/mutations";
 import {
   chatItemQuery,
   chatListQuery,
+  projectQuery,
   taskChatsQuery,
   taskQuery,
+  tasksQuery,
   workflowQuery,
   type ChatFilter,
   type ChatPlace,
 } from "../api/queries";
-import { tagOf } from "../lib/board";
+import { applyPending, tagOf, type TaskWrite } from "../lib/board";
 import { chatKey, chatListItems, markableChat, sameChat, type OpenChat } from "../lib/chat-list-announcements";
 import { chatAgentName, isChatMissing } from "../lib/chat-messages";
 import type { FinalFocus } from "../lib/final-focus";
 import { CHAT_HEADING_MARK, focusInView } from "../lib/focus-in-view";
-import { ArrowClockwiseIcon, CircleNotchIcon, DotsThreeVerticalIcon } from "../lib/icons";
-import { actionStep, STEP_ACTION_MARK, stepAction } from "../lib/step-action";
+import { ArrowClockwiseIcon, ArrowRightIcon, CheckCircleIcon, CircleNotchIcon, DotsThreeVerticalIcon } from "../lib/icons";
+import { statusMoveWrites } from "../lib/order";
+import { actionStep, STEP_ACTION_MARK, stepAction, stepMove, type StepMove } from "../lib/step-action";
+import { applyPendingFrontmatter } from "../lib/task-properties";
 import { useChatStart } from "../lib/use-chat-start";
 import { useFocusLost } from "../lib/use-focus-lost";
 import { usePendingFocus } from "../lib/use-pending-focus";
+import { stepMoveFailure } from "../lib/write-failure";
+import { useNoticeStore } from "../store/notices";
 import { MarkInactiveItem } from "./chat-list-item";
 import { ChatBody, StateMark } from "./chat-panel";
 import { ChatsLink } from "./chats-link";
 import { BUTTON_CLASS, CHAT_COLUMN_CLASS, ICON_BUTTON_CLASS, MENU_ITEM_CLASS, POPUP_CLASS, POSITIONER_CLASS } from "./control-classes";
 import { NewChat } from "./new-chat";
 import { RestartDialog } from "./restart-dialog";
+import { StepMoveDialog, type StepMoveRead } from "./step-move-dialog";
 import { Tooltip } from "./tooltip";
 
 const route = getRouteApi("/");
@@ -94,35 +107,70 @@ export function DashboardChat(
 
 type RestartState = { step: string; restarting: boolean };
 
+type StepItems = { restart: RestartState | null; move: StepMoveRead | null };
+
+const NO_STEP_ITEMS: StepItems = { restart: null, move: null };
+
 /**
- * The Restart of a chat that "Open <step>" opens, or null. A pending start or
- * restart of the task allows no second one, so while one is pending only the
- * chat that it replaces has Restart, whatever the reads show: the list can
- * hold the new chat before the answer.
+ * The step items of the Chat menu of a task chat: the Restart of the chat that
+ * "Open <step>" opens, and the move of the task. A pending start or restart of
+ * the task allows no second action, so while one is pending only the chat that
+ * it replaces has Restart, whatever the reads show: the list can hold the new
+ * chat before the answer. A step change must reach the daemon before a start,
+ * so while a write of the task is pending no chat has Restart. The move reads
+ * the task with its pending writes applied, so a sent move takes it away.
  */
-function useChatRestart(tag: string, task: string, chat: number): RestartState | null {
+function useStepItems(tag: string, task: string, chat: number): StepItems {
   const { client } = route.useRouteContext();
   const taskRead = useQuery(taskQuery(client, tag, task));
   const workflow = taskRead.data?.data.frontmatter.workflow;
   const workflowRead = useQuery({ ...workflowQuery(client, workflow ?? ""), enabled: workflow !== undefined });
   const chatsRead = useQuery(taskChatsQuery(client, tag, task));
-  const pending = usePendingChatStart(task);
+  const projectRead = useQuery(projectQuery(client, tag));
+  const tasksRead = useQuery(tasksQuery(client, tag));
+  const pending = usePendingTaskWrites([tag]);
+  const starting = usePendingChatStart(task);
 
-  if (pending !== undefined) {
-    return pending.restart === chat ? { step: pending.step, restarting: true } : null;
+  if (starting !== undefined) {
+    return { restart: starting.restart === chat ? { step: starting.step, restarting: true } : null, move: null };
   }
   // Not `data`: a read that fails again keeps the data of the last one.
   if (!taskRead.isSuccess || !workflowRead.isSuccess || !chatsRead.isSuccess) {
-    return null;
+    return NO_STEP_ITEMS;
   }
 
-  const step = actionStep(taskRead.data.data.frontmatter, workflowRead.data?.data);
-  const action = step === null ? null : stepAction(step, chatsRead.data.data);
+  const frontmatter = applyPendingFrontmatter(taskRead.data.data.frontmatter, pending.writes);
+  const steps = workflowRead.data?.data;
+  const chats = chatsRead.data.data;
+  const writing = pending.writes.some((write) => write.id === task);
+  const step = writing ? null : actionStep(frontmatter, steps);
+  const action = step === null ? null : stepAction(step, chats);
+  const restart = action?.kind === "open" && action.chat === chat ? { step: action.step, restarting: false } : null;
 
-  return action?.kind === "open" && action.chat === chat ? { step: action.step, restarting: false } : null;
+  if (!projectRead.isSuccess) {
+    return { restart, move: null };
+  }
+
+  const { config } = projectRead.data.data;
+  const move = stepMove(frontmatter, steps, chats, chat, config.final_statuses);
+
+  if (move?.kind === "move") {
+    return { restart, move: { move, writes: () => [{ id: task, change: { step: move.step } }] } };
+  }
+  if (move === null || !tasksRead.isSuccess) {
+    return { restart, move: null };
+  }
+
+  const entries = applyPending(tasksRead.data.data.entries, pending.writes);
+  const moved: TaskEntry = { id: task, path: "", frontmatter, blocked: false };
+
+  return { restart, move: { move, writes: () => statusMoveWrites({ tag, config }, entries, moved, move.status) } };
 }
 
 type RestartAsk = { tag: string; id: string; step: string; chat: number; open: boolean };
+
+/** The log state of the transcript of the chat of `key`. */
+type ChatLog = { key: string; busy: boolean; threadShown: boolean };
 
 type ChatSideProps = Pick<DashboardChatProps, "wide" | "headingRef" | "onBack"> & {
   open: OpenChat;
@@ -150,6 +198,16 @@ function ChatSide({ open, listed, wide, headingRef, onBack }: ChatSideProps): Re
   const menuRef = useRef<HTMLButtonElement>(null);
   const [restartAsk, setRestartAsk] = useState<RestartAsk | null>(null);
   const restartFocusRef = useRef<FinalFocus>(null);
+  const [log, setLog] = useState<ChatLog | null>(null);
+  const openKey = chatKey(open);
+
+  // A transcript reports only after a new read of its record: a log from an earlier visit says nothing of the chat.
+  if (log !== null && log.key !== openKey) {
+    setLog(null);
+  }
+
+  // A log that has not caught up says nothing of the chat.
+  const busy = log !== null && log.key === openKey && log.threadShown ? log.busy : null;
 
   if (found !== undefined && found !== lastFound) {
     setLastFound(found);
@@ -201,6 +259,7 @@ function ChatSide({ open, listed, wide, headingRef, onBack }: ChatSideProps): Re
             ? markable && (
               <ChatMenu
                 key={chatKey({ tag, chat })}
+                move={null}
                 restart={null}
                 markable
                 place={place}
@@ -214,7 +273,9 @@ function ChatSide({ open, listed, wide, headingRef, onBack }: ChatSideProps): Re
                   task={task}
                   chat={chat}
                   markable={markable}
+                  busy={busy}
                   buttonRef={menuRef}
+                  headingRef={headingRef}
                   onRestart={(step) => {
                     setRestartAsk({ tag, id: task, step, chat, open: true });
                   }}
@@ -223,7 +284,16 @@ function ChatSide({ open, listed, wide, headingRef, onBack }: ChatSideProps): Re
               )}
         </div>
       </div>
-      <ChatBody tag={tag} task={task} chat={chat} headingRef={headingRef} lineClassName={CHAT_COLUMN_CLASS} />
+      <ChatBody
+        tag={tag}
+        task={task}
+        chat={chat}
+        headingRef={headingRef}
+        onLog={(next) => {
+          setLog(next === null ? null : { key: openKey, busy: next.busy, threadShown: next.threadShown });
+        }}
+        lineClassName={CHAT_COLUMN_CLASS}
+      />
       {restartAsk !== null && (
         <ChatRestartDialog
           ask={restartAsk}
@@ -242,35 +312,102 @@ type TaskChatMenuProps = {
   task: string;
   chat: number;
   markable: boolean;
+  /** Whether the agent of the chat works, null while the transcript of the chat does not show. */
+  busy: boolean | null;
   buttonRef: RefObject<HTMLButtonElement | null>;
+  headingRef: RefObject<HTMLHeadingElement | null>;
   onRestart: (step: string) => void;
   onFocusLost: () => void;
 };
 
-/** Its own component so that a chat of a project reads no task, no workflow and no chat list of a task. */
-function TaskChatMenu({ tag, task, chat, markable, buttonRef, onRestart, onFocusLost }: TaskChatMenuProps): ReactNode {
-  const restart = useChatRestart(tag, task, chat);
+type MoveAsk = { id: string; chat: number; move: StepMove; open: boolean };
 
-  return (restart !== null || markable) && (
-    <ChatMenu
-      key={chatKey({ task, chat })}
-      restart={restart === null
-        ? null
-        : {
-            ...restart,
-            onRestart: () => {
-              onRestart(restart.step);
-            },
+function movedWords(id: string, move: StepMove): string {
+  return move.kind === "move" ? `${id} is on the step ${move.step}.` : `${id} is ${move.status}.`;
+}
+
+/** Its own component so that a chat of a project reads no task, no workflow and no chat list of a task. */
+function TaskChatMenu(
+  { tag, task, chat, markable, busy, buttonRef, headingRef, onRestart, onFocusLost }: TaskChatMenuProps,
+): ReactNode {
+  const { client, queryClient } = route.useRouteContext();
+  const { restart, move: moveRead } = useStepItems(tag, task, chat);
+  const { mutateAsync: write } = useMutation(taskWriteOptions(queryClient, client));
+  const [moveAsk, setMoveAsk] = useState<MoveAsk | null>(null);
+  const moveFocusRef = useRef<FinalFocus>(null);
+
+  function closeMove(ask: MoveAsk): void {
+    moveFocusRef.current = buttonRef.current ?? headingRef.current;
+    setMoveAsk({ ...ask, open: false });
+  }
+
+  // Awaited also after an unmount: the announcement goes to the global notice store.
+  async function sendMove(id: string, move: StepMove, writes: TaskWrite[]): Promise<void> {
+    closeStepMoveSkipped(id);
+    try {
+      await write({ id, writes, failure: stepMoveFailure(id, move) });
+    } catch {
+      // The factory opened the failure notice.
+      return;
+    }
+    useNoticeStore.getState().announce(movedWords(id, move));
+  }
+
+  return (
+    <>
+      {(moveRead !== null || restart !== null || markable) && (
+        <ChatMenu
+          key={chatKey({ task, chat })}
+          move={moveRead === null
+            ? null
+            : {
+                move: moveRead.move,
+                busy,
+                onMove: () => {
+                  setMoveAsk({ id: task, chat, move: moveRead.move, open: true });
+                },
+              }}
+          restart={restart === null
+            ? null
+            : {
+                ...restart,
+                onRestart: () => {
+                  onRestart(restart.step);
+                },
+              }}
+          markable={markable}
+          place={{ tag, task, chat }}
+          buttonRef={buttonRef}
+          onFocusLost={onFocusLost}
+        />
+      )}
+      {moveAsk !== null && (
+        <StepMoveDialog
+          open={moveAsk.open}
+          id={moveAsk.id}
+          chat={moveAsk.chat}
+          asked={moveAsk.move}
+          live={moveRead}
+          busy={busy}
+          onCancel={() => {
+            closeMove(moveAsk);
           }}
-      markable={markable}
-      place={{ tag, task, chat }}
-      buttonRef={buttonRef}
-      onFocusLost={onFocusLost}
-    />
+          onConfirm={(live) => {
+            closeMove(moveAsk);
+            void sendMove(moveAsk.id, live.move, live.writes());
+          }}
+          finalFocus={moveFocusRef}
+        />
+      )}
+    </>
   );
 }
 
+type MoveItem = { move: StepMove; busy: boolean | null; onMove: () => void };
+
 type ChatMenuProps = {
+  /** "Move to <step>" or "Complete task", or null when the chat has no move. */
+  move: MoveItem | null;
   /** "Restart <step>", or null when the chat has no Restart. */
   restart: (RestartState & { onRestart: () => void }) | null;
   markable: boolean;
@@ -279,19 +416,50 @@ type ChatMenuProps = {
   onFocusLost: () => void;
 };
 
+function moveHint(busy: boolean | null): string | null {
+  if (busy === null) {
+    return "Available when the chat shows";
+  }
+  return busy ? "Available when the agent stops" : null;
+}
+
+/** Disabled while the agent of the chat is not known to be idle, with the reason under its text. */
+function MoveMenuItem({ move, busy, onMove }: MoveItem): ReactNode {
+  const text = move.kind === "move" ? `Move to ${move.step}` : "Complete task";
+  const hint = moveHint(busy);
+  const Icon = move.kind === "move" ? ArrowRightIcon : CheckCircleIcon;
+
+  return (
+    <Menu.Item
+      disabled={hint !== null}
+      aria-label={hint === null ? undefined : `${text}. ${hint}`}
+      onClick={onMove}
+      className={`${MENU_ITEM_CLASS} data-[disabled]:text-subtle`}
+    >
+      <Icon size={14} aria-hidden="true" className="shrink-0" />
+      <span className="min-w-0">
+        <span className="block wrap-anywhere">{text}</span>
+        {hint !== null && <span className="block text-xs text-subtle">{hint}</span>}
+      </span>
+    </Menu.Item>
+  );
+}
+
 /**
- * The step action of the dashboard and the mark as not active. Base UI's menu
- * trigger has no `focusableWhenDisabled`, so a waiting trigger stays enabled,
- * which keeps the focus on it, and refuses to open.
+ * The step action of the dashboard, the move of the task to its next step and
+ * the mark as not active. Base UI's menu trigger has no `focusableWhenDisabled`,
+ * so a waiting trigger stays enabled, which keeps the focus on it, and refuses
+ * to open.
  */
-function ChatMenu({ restart, markable, place, buttonRef, onFocusLost }: ChatMenuProps): ReactNode {
+function ChatMenu({ move, restart, markable, place, buttonRef, onFocusLost }: ChatMenuProps): ReactNode {
   const [open, setOpen] = useState(false);
   const restarting = restart?.restarting === true;
-  const itemsKey = `${String(restart !== null)} ${String(markable)}`;
+  const itemsKey = `${String(move !== null)} ${String(restart !== null)} ${String(markable)}`;
   const [shownKey, setShownKey] = useState(itemsKey);
   const actionsRef = useRef<Menu.Root.Actions>(null);
 
-  // Restart can come after Mark, so the highlight must not move to an item that the user did not choose.
+  // An item that comes or goes while the menu is open moves the items below it,
+  // so the highlight must not move to an item that the user did not choose.
   if (itemsKey !== shownKey) {
     setShownKey(itemsKey);
     setOpen(false);
@@ -325,6 +493,7 @@ function ChatMenu({ restart, markable, place, buttonRef, onFocusLost }: ChatMenu
       <Menu.Portal>
         <Menu.Positioner align="end" sideOffset={4} className={POSITIONER_CLASS}>
           <Menu.Popup className={`max-w-(--available-width) min-w-52 ${POPUP_CLASS}`}>
+            {move !== null && <MoveMenuItem {...move} />}
             {restart !== null && (
               <Menu.Item onClick={restart.onRestart} className={MENU_ITEM_CLASS}>
                 <ArrowClockwiseIcon size={14} aria-hidden="true" className="shrink-0" />

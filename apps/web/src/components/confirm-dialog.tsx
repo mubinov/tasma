@@ -130,8 +130,8 @@ export function ConfirmDialog({
             aria-describedby={status === undefined || status === "" ? descriptionId : `${descriptionId} ${statusId}`}
             className={DIALOG_PANEL_CLASS}
           >
-            {/* The class every h2 of the application already takes. */}
-            <AlertDialog.Title className="font-chrome text-lg font-semibold">
+            {/* The class every h2 of the application already takes. A title can hold a name with no break point. */}
+            <AlertDialog.Title className="font-chrome text-lg font-semibold wrap-anywhere">
               {title}
             </AlertDialog.Title>
             <AlertDialog.Description id={descriptionId} className={DIALOG_BODY_CLASS}>

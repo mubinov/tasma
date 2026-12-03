@@ -1,6 +1,7 @@
 import { ArrowCircleUpIcon } from "@phosphor-icons/react/ArrowCircleUp";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react/ArrowClockwise";
 import { ArrowLeftIcon } from "@phosphor-icons/react/ArrowLeft";
+import { ArrowRightIcon } from "@phosphor-icons/react/ArrowRight";
 import { ArrowUpIcon } from "@phosphor-icons/react/ArrowUp";
 import { BellSlashIcon } from "@phosphor-icons/react/BellSlash";
 import { CaretDownIcon } from "@phosphor-icons/react/CaretDown";
@@ -8,6 +9,7 @@ import { CaretRightIcon } from "@phosphor-icons/react/CaretRight";
 import { CaretUpIcon } from "@phosphor-icons/react/CaretUp";
 import { ChatCircleIcon } from "@phosphor-icons/react/ChatCircle";
 import { CheckIcon } from "@phosphor-icons/react/Check";
+import { CheckCircleIcon } from "@phosphor-icons/react/CheckCircle";
 import { CircleNotchIcon } from "@phosphor-icons/react/CircleNotch";
 import { DotsThreeVerticalIcon } from "@phosphor-icons/react/DotsThreeVertical";
 import { FlowArrowIcon } from "@phosphor-icons/react/FlowArrow";
@@ -34,6 +36,7 @@ export {
   ArrowCircleUpIcon,
   ArrowClockwiseIcon,
   ArrowLeftIcon,
+  ArrowRightIcon,
   ArrowUpIcon,
   BellSlashIcon,
   CaretDownIcon,
@@ -41,6 +44,7 @@ export {
   CaretUpIcon,
   ChatCircleIcon,
   CheckIcon,
+  CheckCircleIcon,
   CircleNotchIcon,
   DotsThreeVerticalIcon,
   FlowArrowIcon,

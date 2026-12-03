@@ -40,6 +40,14 @@ export const WARNING_KEY_PREFIX = "task-write-warnings:";
  */
 export const TASK_WRITE_SCOPE = { id: "task-write" };
 
+/** The texts of the warning notice of a write that a dialog did not send. */
+export type SkippedNotice = { title: string; line: string };
+
+/** Opens the warning of a write that a dialog did not send, under the key of its write domain. */
+export function openSkippedNotice(key: string, { title, line }: SkippedNotice): void {
+  reopenNotice({ key, form: "warning", title, line, words: [] });
+}
+
 /** Opens the warning notice of a write, for the diagnostics the reader's screen does not already show. */
 export function openWarnings(id: string, fresh: readonly Diagnostic[]): void {
   if (fresh.length > 0) {

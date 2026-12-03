@@ -31,16 +31,20 @@ import {
   type ChatFilter,
   type ChatPlace,
 } from "../queries";
-import { refusalWords, usePendingVariables, WriteError, type WriteFailure } from "./notices";
+import {
+  openSkippedNotice,
+  refusalWords,
+  usePendingVariables,
+  WriteError,
+  type SkippedNotice,
+  type WriteFailure,
+} from "./notices";
 
 /** The texts of the warning notice after `already-answered`. */
 export type ClosedNotice = { title: string; line: string };
 
 /** The texts of the warning notice of an option write that the daemon did not save. */
 export type SavedNotice = { title: string; line: string };
-
-/** The texts of the warning notice of a restart that was not sent. */
-export type SkippedNotice = { title: string; line: string };
 
 export type ChatQuestionReply
   = | { action: "accept"; content: Readonly<Record<string, QuestionValue>> }
@@ -245,8 +249,8 @@ function chatRestartSkippedKey(id: string): string {
 }
 
 /** The warning of a restart that was not sent, because its chat is no longer the chat of its step. */
-export function openRestartSkipped(id: string, { title, line }: SkippedNotice): void {
-  reopenNotice({ key: chatRestartSkippedKey(id), form: "warning", title, line, words: [] });
+export function openRestartSkipped(id: string, notice: SkippedNotice): void {
+  openSkippedNotice(chatRestartSkippedKey(id), notice);
 }
 
 /**

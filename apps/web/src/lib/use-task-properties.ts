@@ -1,8 +1,8 @@
 import { useMutation, type QueryClient } from "@tanstack/react-query";
 import type { Client, Config, Frontmatter, TaskEntry, TaskInput, Workflow } from "@tasma/protocol";
 import { taskWriteOptions, usePendingTaskWrites } from "../api/mutations";
-import { applyPending, buildColumns, statusColumn, type TaskWrite } from "./board";
-import { placeWrites } from "./order";
+import { applyPending, type TaskWrite } from "./board";
+import { statusMoveWrites } from "./order";
 import {
   applyPendingFrontmatter,
   priorityChoices,
@@ -76,15 +76,12 @@ export function useTaskProperties(options: TaskPropertiesOptions): TaskPropertie
       return;
     }
 
-    const columns = buildColumns([{ tag, config }], applyPending(entries, pending.writes), []);
-    // The menu offers only configured statuses, and each of them has a column.
-    const column = columns[statusColumn(columns, tag, value)]!.matching;
     // The page's own read, never the listing: the unchanged-values guard of
     // placeWrites answers against the value the menu fired on, so a listing
     // that lags behind the file cannot drop the write.
     const moved: TaskEntry = { id, path: "", frontmatter: live, blocked: false };
 
-    sendWrites(placeWrites(column.filter((entry) => entry.id !== id), moved, 0, value), "Status");
+    sendWrites(statusMoveWrites({ tag, config }, applyPending(entries, pending.writes), moved, value), "Status");
   }
 
   const steps = stepChoices(workflow);

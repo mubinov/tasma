@@ -1,4 +1,13 @@
-import type { AnyChatListItem, Chat, ChatListItem, ChatStatus, FeedEvent, ProjectChatListItem, TransportReply } from "@tasma/protocol";
+import type {
+  AnyChatListItem,
+  Chat,
+  ChatListItem,
+  ChatStatus,
+  FeedEvent,
+  ProjectChatListItem,
+  TaskEntry,
+  TransportReply,
+} from "@tasma/protocol";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -11,8 +20,8 @@ import { STEP_ACTION_SELECTOR } from "../../src/lib/step-action";
 import { useChatDraftStore } from "../../src/store/chat-drafts";
 import { useNoticeStore } from "../../src/store/notices";
 import { useUiStore } from "../../src/store/ui";
-import { chatPath, chatRecord, projectChatRecord, projectEventsPath } from "../chat-daemon";
-import { chatEntries, modeOption, optionsUpdate, TEXT_LOG } from "../chat-fixtures";
+import { chatPath, chatRecord, projectChatPath, projectChatRecord, projectEventsPath } from "../chat-daemon";
+import { chatEntries, modeOption, optionsUpdate, TEXT_LOG, turnEnd, userMessage } from "../chat-fixtures";
 import {
   chatHeading,
   chatList,
@@ -52,7 +61,7 @@ import {
 import { stubWindowWidth } from "../setup/match-media";
 import { frame } from "../setup/notice-store";
 import { CHATS_PATH } from "../task-chats-daemon";
-import { TASK_PATH, task } from "../task-screen-fixtures";
+import { frontmatter, LISTING_PATH, listing, TASK_PATH, task } from "../task-screen-fixtures";
 import { spoken } from "../update-fixtures";
 
 type Router = Awaited<ReturnType<typeof renderDashboard>>;
@@ -2280,6 +2289,8 @@ describe("the Chat menu", () => {
   const RESTARTED = "The research chat of SAGA-3 restarted.";
   // Above the 600 ms open delay of a hover.
   const PAST_HOVER_MS = 1000;
+  /** The text of the move item while the transcript of the chat does not show: its line, then its hint. */
+  const MOVE_WAITING = "Move to approveAvailable when the chat shows";
 
   /** A chat of SAGA-3 that holds its first message. */
   function stepChat(number: number, step = "research"): Chat {
@@ -2392,6 +2403,7 @@ describe("the Chat menu", () => {
 
   it.each<[string, Record<string, TransportReply | Promise<TransportReply>>]>([
     ["a chat of a past step", { [CHATS_PATH]: successReply([stepChat(1, "plan"), stepChat(2, "plan")]) }],
+    ["a chat that is not the newest chat of its task", { [CHATS_PATH]: successReply([stepChat(1), stepChat(2), stepChat(3)]) }],
     ["a task with no workflow", { [TASK_PATH]: task() }],
     ["a task whose workflow is refused", { "/workflows/dev": BROKEN }],
     ["a task read that loads", { [TASK_PATH]: heldBack().reply }],
@@ -2415,18 +2427,19 @@ describe("the Chat menu", () => {
     expect(screen.getByRole("link", { name: "Open task" })).toBeTruthy();
   });
 
-  it("holds Restart research and Mark as not active, in this order", async () => {
+  it("holds the move item, Restart research and Mark as not active, in this order", async () => {
     const user = userEvent.setup();
     await renderDashboard(stepDaemon(), OPEN_PATH);
 
     await user.click(await chatMenu());
 
     const menu = await screen.findByRole("menu");
-    expect(menuItemNames(menu)).toEqual(["Restart research", "Mark as not active"]);
+    expect(menuItemNames(menu)).toEqual([MOVE_WAITING, "Restart research", "Mark as not active"]);
+    expect(within(menu).getAllByRole("menuitem")[0]!.querySelector("svg")).not.toBeNull();
     expect(within(menu).getByRole("menuitem", { name: "Mark as not active" }).querySelector("svg")).not.toBeNull();
   });
 
-  it("marks the chat from its second item, and returns the focus to the button that Restart keeps", async () => {
+  it("marks the chat from its last item, and returns the focus to the button that Restart keeps", async () => {
     stubAnimations();
     const user = userEvent.setup();
     const stub = stepDaemon({ [`POST ${chatPath()}/inactive`]: successReply(stepChat(2)) });
@@ -2444,10 +2457,10 @@ describe("the Chat menu", () => {
     ]);
     expect(document.activeElement).toBe(await chatMenu());
     await user.click(await chatMenu());
-    expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Restart research"]);
+    expect(menuItemNames(await screen.findByRole("menu"))).toEqual([MOVE_WAITING, "Restart research"]);
   });
 
-  it("closes an open menu when Restart comes after Mark, and keeps the focus on the button", async () => {
+  it("closes an open menu when Restart and the move item come after Mark, and keeps the focus on the button", async () => {
     const user = userEvent.setup();
     const taskRead = heldBack();
     const stub = stepDaemon({ [TASK_PATH]: taskRead.reply });
@@ -2464,7 +2477,7 @@ describe("the Chat menu", () => {
     });
     expect(document.activeElement).toBe(await chatMenu());
     await user.click(await chatMenu());
-    expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Restart research", "Mark as not active"]);
+    expect(menuItemNames(await screen.findByRole("menu"))).toEqual([MOVE_WAITING, "Restart research", "Mark as not active"]);
   });
 
   it("closes an open menu when Mark goes away and Restart stays, and keeps the focus on the button", async () => {
@@ -2482,7 +2495,7 @@ describe("the Chat menu", () => {
     });
     expect(document.activeElement).toBe(await chatMenu());
     await user.click(await chatMenu());
-    expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Restart research"]);
+    expect(menuItemNames(await screen.findByRole("menu"))).toEqual([MOVE_WAITING, "Restart research"]);
   });
 
   it("closes an open menu that holds only Mark when Mark goes away, and the focus goes to the heading", async () => {
@@ -2851,6 +2864,414 @@ describe("the Chat menu", () => {
     expect(startRequests(stub)).toHaveLength(1);
     expect(router.latestLocation.search).toEqual({ task: "ACME-7", chat: "1" });
     expect(document.activeElement).toBe(chatHeading());
+  });
+
+  describe("the move item", () => {
+    const MOVE = `PATCH ${TASK_PATH}`;
+    /** A log that reaches the `seq` of the record of `stepChat`, with a turn that runs. */
+    const BUSY_LOG = chatEntries([userMessage("Rename the module."), turnEnd(), userMessage("Split the lexer.")]);
+    const SKIPPED = "step-move-skipped:SAGA-3";
+    const MOVED = "SAGA-3 is on the step approve.";
+
+    function card(id: string, status: string, order?: number): TaskEntry {
+      return {
+        id,
+        path: `/repos/saga/tasks/${id}.md`,
+        blocked: false,
+        frontmatter: frontmatter({ id, status, title: `Task ${id}`, ...(order === undefined ? {} : { order }) }),
+      };
+    }
+
+    /** SAGA-3 on the last step, `approve`, with its newest chat on it, and a Done column with an ordered card first. */
+    function lastStepDaemon(replies: Record<string, TransportReply | Promise<TransportReply>> = {}): DashboardStub {
+      return stepDaemon({
+        [TASK_PATH]: ON_APPROVE,
+        [CHATS_PATH]: successReply([stepChat(1), stepChat(2, "approve")]),
+        [chatPath()]: successReply(stepChat(2, "approve")),
+        [LISTING_PATH]: listing([card("SAGA-3", "In Progress"), card("SAGA-2", "Done"), card("SAGA-1", "Done", 500)]),
+        ...replies,
+      });
+    }
+
+    function moveRequests(stub: DashboardStub): DashboardStub["requests"] {
+      return stub.requests.filter(({ method }) => method === "PATCH");
+    }
+
+    /** Shows the transcript of chat 2 after a turn that ended. */
+    function showIdle(stub: DashboardStub): void {
+      stub.answer(0, { cursor: TEXT_LOG.length, entries: [...TEXT_LOG] });
+    }
+
+    /** Opens the Chat menu, and gives its move item when the item has the name `name`. */
+    async function moveItem(user: User, name = "Move to approve"): Promise<HTMLElement> {
+      await user.click(await chatMenu());
+      return within(await screen.findByRole("menu")).findByRole("menuitem", { name });
+    }
+
+    async function chooseMove(user: User, name = "Move to approve"): Promise<HTMLElement> {
+      await user.click(await moveItem(user, name));
+      return screen.findByRole("alertdialog");
+    }
+
+    async function dialogClosed(): Promise<void> {
+      await waitFor(() => {
+        expect(screen.queryByRole("alertdialog")).toBeNull();
+      });
+    }
+
+    async function focusOnMenuButton(): Promise<void> {
+      const button = await chatMenu();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(button);
+      });
+    }
+
+    /** Waits until the menu has read the task, the chats, the project and its tasks. */
+    async function readsDone(stub: DashboardStub): Promise<void> {
+      await waitFor(() => {
+        expect(stub.paths).toEqual(expect.arrayContaining([TASK_PATH, CHATS_PATH, "/projects/SAGA", LISTING_PATH]));
+      });
+      await frame();
+    }
+
+    it("asks before it moves the task to the next step, sends only the step, and says the step after the answer", async () => {
+      const user = userEvent.setup();
+      const write = heldBack();
+      const stub = stepDaemon({ [MOVE]: write.reply });
+      await renderDashboard(stub, OPEN_PATH);
+      showIdle(stub);
+
+      const dialog = await chooseMove(user);
+
+      expect(dialog).toBe(screen.getByRole("alertdialog", { name: "Move SAGA-3 to approve?" }));
+      expect(within(dialog).getByText("approve", { selector: ".font-mono" })).toBeTruthy();
+      expect(dialog.textContent).toContain("The step changes to approve. The status does not change, and no chat starts.");
+      expect(moveRequests(stub)).toEqual([]);
+
+      await user.click(within(dialog).getByRole("button", { name: "Move" }));
+
+      await waitFor(() => {
+        expect(moveRequests(stub)).toEqual([{ method: "PATCH", path: TASK_PATH, body: { step: "approve" } }]);
+      });
+      await dialogClosed();
+      await focusOnMenuButton();
+      await user.click(await chatMenu());
+      expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Mark as not active"]);
+      await user.keyboard("{Escape}");
+      expect(spoken()).not.toContain(MOVED);
+
+      stub.replies[TASK_PATH] = ON_APPROVE;
+      await act(async () => {
+        write.answer(successReply({ id: "SAGA-3" }));
+      });
+
+      await waitFor(() => {
+        expect(spoken()).toContain(MOVED);
+      });
+    });
+
+    it("completes a task on the last step with the first final status, at the top of its column, with no Restart until the answer", async () => {
+      const user = userEvent.setup();
+      const write = heldBack();
+      const stub = lastStepDaemon({ [MOVE]: write.reply });
+      await renderDashboard(stub, OPEN_PATH);
+      showIdle(stub);
+
+      const dialog = await chooseMove(user, "Complete task");
+
+      expect(dialog).toBe(screen.getByRole("alertdialog", { name: "Complete SAGA-3?" }));
+      expect(within(dialog).getByText("Done", { selector: ".font-mono" })).toBeTruthy();
+      expect(dialog.textContent).toContain("The status changes to Done. The step does not change.");
+
+      await user.click(within(dialog).getByRole("button", { name: "Complete" }));
+
+      await waitFor(() => {
+        expect(moveRequests(stub)).toEqual([{ method: "PATCH", path: TASK_PATH, body: { status: "Done", order: -500 } }]);
+      });
+      await dialogClosed();
+      await focusOnMenuButton();
+      await user.click(await chatMenu());
+      expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Mark as not active"]);
+      await user.keyboard("{Escape}");
+
+      await act(async () => {
+        write.answer(successReply({ id: "SAGA-3" }));
+      });
+      await waitFor(() => {
+        expect(spoken()).toContain("SAGA-3 is Done.");
+      });
+    });
+
+    it("sends nothing on Cancel and on Esc, returns the focus to the button, and sends one write for two activations", async () => {
+      const user = userEvent.setup();
+      const stub = stepDaemon({ [MOVE]: successReply({ id: "SAGA-3" }) });
+      await renderDashboard(stub, OPEN_PATH);
+      showIdle(stub);
+
+      await user.click(within(await chooseMove(user)).getByRole("button", { name: "Cancel" }));
+      await dialogClosed();
+      await focusOnMenuButton();
+
+      await chooseMove(user);
+      await user.keyboard("{Escape}");
+      await dialogClosed();
+      await focusOnMenuButton();
+      expect(moveRequests(stub)).toEqual([]);
+
+      const confirm = within(await chooseMove(user)).getByRole("button", { name: "Move" });
+      act(() => {
+        confirm.click();
+        confirm.click();
+      });
+
+      // A second write waits in the queue until the first is answered and the listings read again.
+      await waitFor(() => {
+        expect(spoken()).toContain(MOVED);
+      });
+      await frame();
+      expect(moveRequests(stub)).toHaveLength(1);
+    });
+
+    it("closes the dialog with Nothing moved when the step of the task changes, and returns the focus to the button", async () => {
+      const user = userEvent.setup();
+      const stub = stepDaemon();
+      await renderDashboard(stub, OPEN_PATH);
+      showIdle(stub);
+      await chooseMove(user);
+
+      stub.replies[TASK_PATH] = ON_APPROVE;
+      await stub.send([TASK_EVENT]);
+
+      await dialogClosed();
+      expect(useNoticeStore.getState().notices).toEqual([
+        expect.objectContaining({
+          key: SKIPPED,
+          form: "warning",
+          title: "Nothing moved",
+          line: "SAGA-3 or chat 2 changed. Open the Chat menu again to see the current item.",
+        }),
+      ]);
+      await focusOnMenuButton();
+      expect(moveRequests(stub)).toEqual([]);
+    });
+
+    it("closes the dialog with Nothing moved when a turn starts, and says that the agent works", async () => {
+      const user = userEvent.setup();
+      const stub = stepDaemon();
+      await renderDashboard(stub, OPEN_PATH);
+      showIdle(stub);
+      await chooseMove(user);
+
+      const next = TEXT_LOG.length + 1;
+      stub.answer(TEXT_LOG.length, { cursor: next, entries: chatEntries([userMessage("Split the lexer.")], next) });
+
+      await dialogClosed();
+      expect(useNoticeStore.getState().notices).toEqual([
+        expect.objectContaining({
+          key: SKIPPED,
+          title: "Nothing moved",
+          line: "The agent in chat 2 is working now. Try again when it stops.",
+        }),
+      ]);
+      await focusOnMenuButton();
+      expect(moveRequests(stub)).toEqual([]);
+    });
+
+    it("closes Nothing moved when a move is sent", async () => {
+      const user = userEvent.setup();
+      const stub = stepDaemon({ [MOVE]: successReply({ id: "SAGA-3" }) });
+      await renderDashboard(stub, OPEN_PATH);
+      showIdle(stub);
+      await chooseMove(user);
+      const next = TEXT_LOG.length + 1;
+      stub.answer(TEXT_LOG.length, { cursor: next, entries: chatEntries([userMessage("Split the lexer.")], next) });
+      await dialogClosed();
+      expect(useNoticeStore.getState().notices).toEqual([expect.objectContaining({ key: SKIPPED })]);
+      stub.answer(next, { cursor: next + 1, entries: chatEntries([turnEnd()], next + 1) });
+
+      await user.click(within(await chooseMove(user)).getByRole("button", { name: "Move" }));
+
+      await waitFor(() => {
+        expect(spoken()).toContain(MOVED);
+      });
+      expect(useNoticeStore.getState().notices).toEqual([]);
+    });
+
+    it("closes the dialog with Nothing moved, and focuses the heading, when the step change leaves no item", async () => {
+      const user = userEvent.setup();
+      const stub = stepDaemon({ "/chats": busyRows() });
+      await renderDashboard(stub, OPEN_PATH);
+      showIdle(stub);
+      await chooseMove(user);
+
+      stub.replies[TASK_PATH] = ON_APPROVE;
+      await stub.send([TASK_EVENT]);
+
+      await dialogClosed();
+      expect(useNoticeStore.getState().notices).toEqual([expect.objectContaining({ key: SKIPPED, title: "Nothing moved" })]);
+      await waitFor(() => {
+        expect(queryChatMenu()).toBeNull();
+      });
+      expect(document.activeElement).toBe(chatHeading());
+      expect(moveRequests(stub)).toEqual([]);
+    });
+
+    it.each<[string, Record<string, TransportReply | Promise<TransportReply>>]>([
+      ["a task with a final status", { [TASK_PATH]: task({ fields: { workflow: "dev", step: "research", status: "Done" } }) }],
+      ["a project read that fails", { "/projects/SAGA": BROKEN }],
+      ["a project read that loads", { "/projects/SAGA": heldBack().reply }],
+    ])("is not in the menu on %s", async (_name, replies) => {
+      const user = userEvent.setup();
+      const stub = stepDaemon(replies);
+      await renderDashboard(stub, OPEN_PATH);
+      showIdle(stub);
+      await readsDone(stub);
+
+      await user.click(await chatMenu());
+
+      expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Restart research", "Mark as not active"]);
+    });
+
+    it("has no Complete task while the tasks of the project do not read", async () => {
+      const user = userEvent.setup();
+      const stub = lastStepDaemon({ [LISTING_PATH]: BROKEN });
+      await renderDashboard(stub, OPEN_PATH);
+      showIdle(stub);
+      await readsDone(stub);
+
+      await user.click(await chatMenu());
+
+      expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Restart approve", "Mark as not active"]);
+    });
+
+    it("is not in the menu of a chat of a project", async () => {
+      const user = userEvent.setup();
+      const stub = stubDashboard({
+        "/chats": pageReply([projectItem("SAGA", 2, 5, { status: { state: "needs-you" } })]),
+        [projectChatPath(2)]: successReply(projectChatRecord()),
+      });
+      await renderDashboard(stub, "/?tag=SAGA&chat=2");
+
+      await user.click(await chatMenu());
+
+      expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Mark as not active"]);
+    });
+
+    it("stays in the menu of a busy chat, disabled with its reason, and is enabled in the open menu when the turn ends", async () => {
+      const user = userEvent.setup();
+      const stub = stepDaemon();
+      await renderDashboard(stub, OPEN_PATH);
+      stub.answer(0, { cursor: BUSY_LOG.length, entries: BUSY_LOG });
+
+      const item = await moveItem(user, "Move to approve. Available when the agent stops");
+      const menu = screen.getByRole("menu");
+
+      expect(item.getAttribute("aria-disabled")).toBe("true");
+      expect(item.textContent).toBe("Move to approveAvailable when the agent stops");
+      expect(within(item).getByText("Available when the agent stops").className).toBe("block text-xs text-subtle");
+      expect([...item.classList]).toContain("data-[disabled]:text-subtle");
+      await user.click(item);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(moveRequests(stub)).toEqual([]);
+
+      const next = BUSY_LOG.length + 1;
+      stub.answer(BUSY_LOG.length, { cursor: next, entries: chatEntries([turnEnd()], next) });
+
+      const enabled = await within(menu).findByRole("menuitem", { name: "Move to approve" });
+      expect(enabled.hasAttribute("aria-disabled")).toBe(false);
+      expect(enabled.textContent).toBe("Move to approve");
+      expect(screen.getByRole("menu")).toBe(menu);
+    });
+
+    it("is disabled while the log of the chat loads", async () => {
+      const user = userEvent.setup();
+      await renderDashboard(stepDaemon(), OPEN_PATH);
+
+      const item = await moveItem(user, "Move to approve. Available when the chat shows");
+
+      expect(item.getAttribute("aria-disabled")).toBe("true");
+      expect(item.textContent).toBe(MOVE_WAITING);
+    });
+
+    it("is disabled again in the open menu after a reset of the log", async () => {
+      const user = userEvent.setup();
+      const stub = stepDaemon();
+      await renderDashboard(stub, OPEN_PATH);
+      showIdle(stub);
+      await moveItem(user);
+      const menu = screen.getByRole("menu");
+
+      stub.answer(TEXT_LOG.length, { reset: true, cursor: 0 });
+
+      const item = await within(menu).findByRole("menuitem", { name: "Move to approve. Available when the chat shows" });
+      expect(item.getAttribute("aria-disabled")).toBe("true");
+    });
+
+    it("is not enabled at any time when a busy chat opens after an idle chat", async () => {
+      const user = userEvent.setup();
+      const record = heldBack();
+      const stub = stepDaemon({ [chatPath()]: record.reply });
+      const router = await renderDashboard(stub, "/?task=SAGA-3&chat=1");
+      stub.answer(0, { cursor: TEXT_LOG.length, entries: [...TEXT_LOG] }, 1);
+      await screen.findByRole("textbox", { name: "Message input" });
+
+      await user.click(itemLink("SAGA-3", 2));
+      await waitFor(() => {
+        expect(router.latestLocation.search.chat).toBe("2");
+      });
+      const item = await moveItem(user, "Move to approve. Available when the chat shows");
+      const menu = screen.getByRole("menu");
+      expect(item.getAttribute("aria-disabled")).toBe("true");
+
+      await act(async () => {
+        record.answer(successReply(stepChat(2)));
+      });
+      expect(within(menu).getByRole("menuitem", { name: "Move to approve. Available when the chat shows" })).toBeTruthy();
+      stub.answer(0, { cursor: BUSY_LOG.length, entries: BUSY_LOG });
+
+      const busyItem = await within(menu).findByRole("menuitem", { name: "Move to approve. Available when the agent stops" });
+      expect(busyItem.getAttribute("aria-disabled")).toBe("true");
+    });
+
+    it("is disabled when a chat opens again, until a new read of its record shows its transcript", async () => {
+      const user = userEvent.setup();
+      const stub = stepDaemon({ [chatPath(1)]: heldBack().reply });
+      const router = await renderDashboard(stub, OPEN_PATH);
+      showIdle(stub);
+      await moveItem(user);
+      await user.keyboard("{Escape}");
+
+      await user.click(itemLink("SAGA-3", 1));
+      await waitFor(() => {
+        expect(router.latestLocation.search.chat).toBe("1");
+      });
+      stub.replies[chatPath()] = heldBack().reply;
+      await user.click(itemLink("SAGA-3", 2));
+      await waitFor(() => {
+        expect(router.latestLocation.search.chat).toBe("2");
+      });
+
+      const item = await moveItem(user, "Move to approve. Available when the chat shows");
+      expect(item.getAttribute("aria-disabled")).toBe("true");
+    });
+
+    it("shows the failure notice of a refused move, and the item again", async () => {
+      const user = userEvent.setup();
+      const stub = stepDaemon({ [MOVE]: BROKEN });
+      await renderDashboard(stub, OPEN_PATH);
+      showIdle(stub);
+
+      await user.click(within(await chooseMove(user)).getByRole("button", { name: "Move" }));
+
+      await waitFor(() => {
+        expect(useNoticeStore.getState().notices).toEqual([
+          expect.objectContaining({ key: "task-write-failure:SAGA-3", form: "failure", title: "SAGA-3 was not moved to approve" }),
+        ]);
+      });
+      await user.click(await chatMenu());
+      expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Move to approve", "Restart research", "Mark as not active"]);
+      expect(spoken()).not.toContain(MOVED);
+    });
   });
 });
 

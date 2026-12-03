@@ -1,5 +1,6 @@
 import type { RegisteredRouter } from "@tanstack/react-router";
 import type { Chat, Frontmatter, Workflow } from "@tasma/protocol";
+import { isFinalStatus } from "./board";
 
 const STEP_ACTION = "data-step-action";
 
@@ -60,6 +61,36 @@ export function stepAction(step: string, chats: readonly Chat[]): StepAction {
   return latest?.step === step && latest.seq > 0 && latest.state !== "failed"
     ? { kind: "open", step, chat: latest.chat }
     : { kind: "start", step };
+}
+
+export type StepMove
+  = | { kind: "move"; step: string }
+    | { kind: "complete"; status: string };
+
+/**
+ * What the Chat menu of `chat` does to the task: move it to the next step, or
+ * complete it on the last step. `chats` in the order the daemon lists them,
+ * oldest first.
+ */
+export function stepMove(
+  task: Pick<Frontmatter, "workflow" | "step" | "status">,
+  workflow: Workflow | null | undefined,
+  chats: readonly Chat[],
+  chat: number,
+  finalStatuses: readonly string[],
+): StepMove | null {
+  const step = actionStep(task, workflow);
+  const latest = chats.at(-1);
+
+  if (step === null || latest?.chat !== chat || latest.step !== step || isFinalStatus(task.status, finalStatuses)) {
+    return null;
+  }
+
+  const steps = workflow!.steps;
+  const next = steps[steps.findIndex((candidate) => candidate.name === step) + 1];
+
+  // The engine refuses an empty `final_statuses`.
+  return next === undefined ? { kind: "complete", status: finalStatuses[0]! } : { kind: "move", step: next.name };
 }
 
 export function stepActionVerb({ kind }: StepAction): string {

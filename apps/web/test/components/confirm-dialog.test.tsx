@@ -113,6 +113,13 @@ describe("the dialog", () => {
     expect(described?.textContent).toBe("SAGA-56 and its comments are removed from disk.");
   });
 
+  it("wraps a title that holds a token with no break point", () => {
+    render(<Confirm />);
+
+    const title = document.getElementById(dialog().getAttribute("aria-labelledby") ?? "");
+    expect(title?.className).toContain("wrap-anywhere");
+  });
+
   /*
    * The invariant base-ui.test.tsx guards for a popover: the theme class sits
    * on <html>, above every portal, so a portalled dialog keeps its tokens.

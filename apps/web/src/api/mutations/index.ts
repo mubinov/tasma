@@ -27,7 +27,6 @@ export type {
   NewChatStart,
   ProjectChatStartWrite,
   SavedNotice,
-  SkippedNotice,
   StartChat,
 } from "./chats";
 export {
@@ -41,7 +40,7 @@ export type { CommentWrite } from "./comments";
 export { defaultAgentOptions, usePendingDefaultAgent } from "./config";
 export type { DefaultAgentWrite } from "./config";
 export { bodyCorrection, failureKind, refusalPath, refusalWords, titleCorrection, WriteError } from "./notices";
-export type { FailureKind, WriteFailure } from "./notices";
+export type { FailureKind, SkippedNotice, WriteFailure } from "./notices";
 export {
   addWorkflowOptions,
   closeSkillInstallFailure,
@@ -53,8 +52,10 @@ export {
 } from "./setup";
 export type { SkillInstallEnd, SkillInstallWrite } from "./setup";
 export {
+  closeStepMoveSkipped,
   createRefusal,
   openCreateWarnings,
+  openStepMoveSkipped,
   taskCreateOptions,
   taskDeleteOptions,
   TaskWriteError,

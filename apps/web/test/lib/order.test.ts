@@ -1,7 +1,7 @@
 import type { Frontmatter, TaskEntry } from "@tasma/protocol";
 import { describe, expect, it } from "vitest";
 import { applyPending, buildColumns } from "../../src/lib/board";
-import { fullIndex, placeWrites } from "../../src/lib/order";
+import { fullIndex, placeWrites, statusMoveWrites } from "../../src/lib/order";
 
 const STATUS = "Open";
 
@@ -231,5 +231,35 @@ describe("fullIndex", () => {
   it.each([-1, 3])("throws for the place %i, which the visible list does not hold", (visibleIndex) => {
     expect(() => fullIndex([A, HIDDEN, B], [A, B], visibleIndex))
       .toThrow(`${String(visibleIndex)} is not a place in the visible list`);
+  });
+});
+
+describe("statusMoveWrites", () => {
+  const PROJECT = { tag: "T", config: { statuses: [STATUS, "Done"], final_statuses: ["Done"] } };
+
+  it("puts the card at the top of the column of the status, above its ordered and unordered cards", () => {
+    const moved = entry("T-99");
+    const entries = [entry("T-1", { status: "Done" }), entry("T-2", { status: "Done", order: 500 }), entry("T-3"), moved];
+
+    expect(statusMoveWrites(PROJECT, entries, moved, "Done")).toEqual([
+      { id: "T-99", change: { status: "Done", order: -500 } },
+    ]);
+  });
+
+  it("puts the card at 0 in a column with no ordered card", () => {
+    const moved = entry("T-99");
+
+    expect(statusMoveWrites(PROJECT, [entry("T-1", { status: "Done" }), moved], moved, "Done")).toEqual([
+      { id: "T-99", change: { status: "Done", order: 0 } },
+    ]);
+  });
+
+  it("finds the column of a status given in another case, and leaves the moved card out of it", () => {
+    const moved = entry("T-99", { status: "Done", order: 900 });
+    const entries = [entry("T-1", { status: "Done", order: 500 }), moved];
+
+    expect(statusMoveWrites(PROJECT, entries, moved, "DONE")).toEqual([
+      { id: "T-99", change: { status: "DONE", order: -500 } },
+    ]);
   });
 });

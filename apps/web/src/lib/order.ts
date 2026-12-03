@@ -1,5 +1,5 @@
 import type { TaskEntry } from "@tasma/protocol";
-import type { TaskWrite } from "./board";
+import { buildColumns, statusColumn, type BoardProject, type TaskWrite } from "./board";
 
 const STEP = 1000;
 
@@ -65,6 +65,24 @@ export function placeWrites(
   }
 
   return [...others, { id: moved.id, change: status === undefined ? { order } : { status, order } }];
+}
+
+/**
+ * The writes that move `moved` to the top of the column of `status` in the project.
+ *
+ * @param entries Every task of the project, with the pending writes applied.
+ * @param status One of the statuses of the project, which each have a column.
+ */
+export function statusMoveWrites(
+  project: BoardProject,
+  entries: readonly TaskEntry[],
+  moved: TaskEntry,
+  status: string,
+): TaskWrite[] {
+  const columns = buildColumns([project], entries, []);
+  const column = columns[statusColumn(columns, project.tag, status)]!.matching;
+
+  return placeWrites(column.filter((entry) => entry.id !== moved.id), moved, 0, status);
 }
 
 function indexIn(column: readonly TaskEntry[], card: TaskEntry): number {

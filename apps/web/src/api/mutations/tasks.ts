@@ -8,12 +8,14 @@ import {
   failureKind,
   FAILURE_KEY_PREFIX,
   freshDiagnostics,
+  openSkippedNotice,
   openWarnings,
   refusalWords,
   TASK_WRITE_SCOPE,
   usePendingVariables,
   WriteError,
   type FailureKind,
+  type SkippedNotice,
   type WriteFailure,
 } from "./notices";
 
@@ -177,6 +179,20 @@ export function taskWriteOptions(queryClient: QueryClient, client: Client) {
       void invalidateListings(queryClient, touchedTags(variables));
     },
   });
+}
+
+function stepMoveSkippedKey(id: string): string {
+  return `step-move-skipped:${id}`;
+}
+
+/** The warning of a step move that the dialog did not send. */
+export function openStepMoveSkipped(id: string, notice: SkippedNotice): void {
+  openSkippedNotice(stepMoveSkippedKey(id), notice);
+}
+
+/** Closes the warning of a step move that was not sent. */
+export function closeStepMoveSkipped(id: string): void {
+  useNoticeStore.getState().closeNotice(stepMoveSkippedKey(id));
 }
 
 /** The receipt of a create. */
