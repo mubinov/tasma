@@ -16,7 +16,7 @@ import {
   type PickedValues,
   type TaskDraft,
 } from "../lib/task-draft";
-import { priorityChoices, statusChoices } from "../lib/task-properties";
+import { priorityChoices, statusChoices, workflowChoices } from "../lib/task-properties";
 import { BLANK_TITLE, isBlankTitle } from "../lib/text-draft";
 import { useFocusEmptiedWhileOpening } from "../lib/use-focus-emptied-while-opening";
 import { useFocusLost } from "../lib/use-focus-lost";
@@ -97,11 +97,20 @@ function projectWords({ name, tag }: ProjectSummary): string {
   return name === undefined ? tag : `${name} ${tag}`;
 }
 
-/** What a change of project changed in Status and Priority, one sentence for each. */
+function workflowWords(before: string | null, after: string | null): string[] {
+  if (after === before) {
+    return [];
+  }
+
+  return after === null ? ["This project has no Workflow field."] : [`Workflow is now ${after}.`];
+}
+
+/** What a change of project changed in Status, Priority and Workflow, one sentence for each. */
 function changedWords(before: TaskDraft, after: TaskDraft): string[] {
   return [
     ...(after.status === before.status ? [] : [`Status is now ${after.status}.`]),
     ...(after.priority === before.priority ? [] : [`Priority is now ${after.priority ?? "None"}.`]),
+    ...workflowWords(before.workflow, after.workflow),
   ];
 }
 
@@ -200,7 +209,10 @@ export function CreateTaskDialog({
     ? boardOrder(projects.map((project) => project.tag), [tag])
         .map((menuTag) => projects.find((project) => project.tag === menuTag) ?? selected)
     : projects;
-  const [first] = useState(() => firstDraft(column?.[startTag] ?? selected.config.default_status));
+  const [first] = useState(() => firstDraft(
+    column?.[startTag] ?? selected.config.default_status,
+    selected.config.workflows,
+  ));
   const [draft, setDraft] = useState(first);
   // A pick and a ⌘↩ of one key press both land before the render, so the
   // submit reads the draft and the project from here.
@@ -225,6 +237,7 @@ export function CreateTaskDialog({
   const statusId = useId();
   const priorityId = useId();
   const labelsId = useId();
+  const workflowId = useId();
   const refusalId = useId();
   const summaryId = useId();
   const describedBy = [
@@ -520,6 +533,34 @@ export function CreateTaskDialog({
                     },
                   }}
                 />
+                {draft.workflow !== null && (
+                  <>
+                    <span id={workflowId} className={ROW_LABEL_CLASS}>Workflow</span>
+                    <PropertyMenu
+                      look="field"
+                      labelId={workflowId}
+                      value={draft.workflow}
+                      row={{
+                        choices: workflowChoices(selected.config),
+                        match: "exact",
+                        busy: false,
+                        onPick: (value) => {
+                          // Not clearable, so a pick is always a workflow.
+                          pickedRef.current = { ...pickedRef.current, workflow: value! };
+                          change({ workflow: value! });
+                        },
+                      }}
+                      clearable={false}
+                      trigger={(
+                        <>
+                          <span className="min-w-0 wrap-anywhere">{draft.workflow}</span>
+                          <Caret />
+                        </>
+                      )}
+                      onFocusLost={focusTitle}
+                    />
+                  </>
+                )}
                 {/* The editor names itself with a hidden label of the same text. */}
                 <span aria-hidden="true" className={`self-start pt-1.5 ${ROW_LABEL_CLASS}`}>Body</span>
                 <MarkdownEditor

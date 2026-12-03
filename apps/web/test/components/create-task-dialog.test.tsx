@@ -36,6 +36,8 @@ type SetupOptions = {
   unnamed?: boolean;
   /** The `byTag` of the column whose plus is pressed. */
   plusColumn?: Readonly<Record<string, string>>;
+  /** The workflows a project declares, by tag. A project left out declares the one workflow of `CONFIG`. */
+  workflows?: Readonly<Record<string, string[]>>;
 };
 
 /**
@@ -46,7 +48,13 @@ type SetupOptions = {
  */
 function setup(
   replies: Record<string, TransportReply | Promise<TransportReply>> = {},
-  { entries = ENTRIES, several = false, unnamed = false, plusColumn = { SAGA: "To Do" } }: SetupOptions = {},
+  {
+    entries = ENTRIES,
+    several = false,
+    unnamed = false,
+    plusColumn = { SAGA: "To Do" },
+    workflows = {},
+  }: SetupOptions = {},
 ) {
   const stub = stubTransport({
     "/projects/SAGA/tasks": listing([...entries]),
@@ -60,10 +68,14 @@ function setup(
   const created: Created[] = [];
   // The tags the board shows as each receipt reaches it.
   const createdOn: string[][] = [];
-  const saga: CreateProject = { ...SAGA, config: CONFIG, entries };
+  const saga: CreateProject = {
+    ...SAGA,
+    config: { ...CONFIG, workflows: workflows.SAGA ?? CONFIG.workflows },
+    entries,
+  };
   const delta: CreateProject = {
     ...(unnamed ? { tag: DELTA.tag } : DELTA),
-    config: DELTA_CONFIG,
+    config: { ...DELTA_CONFIG, workflows: workflows.DELTA ?? DELTA_CONFIG.workflows },
     entries: DELTA_ENTRIES,
   };
   const projects = several ? [delta, saga] : [saga];
@@ -647,6 +659,194 @@ describe("the Project field", () => {
     expect(screen.getByText("The task was not created")).toBeTruthy();
     expect(control("Status Backlog")).toBeTruthy();
     expect(announced()).toEqual(said);
+  });
+});
+
+describe("the Workflow field", () => {
+  /** The statuses of the two projects are equal on this plus, so a change of project says only the workflow. */
+  const SAME_STATUS = { DELTA: "To Do", SAGA: "To Do" };
+
+  function workflowTrigger(): HTMLElement | null {
+    return within(dialog()).queryByRole("button", { name: /^Workflow / });
+  }
+
+  it("follows Labels and comes before Body, in the field style, on the first workflow of the project", async () => {
+    const user = userEvent.setup();
+    setup({}, { workflows: { SAGA: ["dev", "spike"] } });
+
+    await openFromPlus(user);
+
+    const trigger = control("Workflow dev");
+    const label = trigger.previousElementSibling!;
+    expect(label.textContent).toBe("Workflow");
+    expect(labelsTrigger().compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(trigger.nextElementSibling?.textContent).toBe("Body");
+    expect(trigger.className).toBe(FIELD_TRIGGER_CLASS);
+    expect(trigger.lastElementChild?.tagName.toLowerCase()).toBe("svg");
+  });
+
+  it("offers the workflows of the project in its order, the shown one checked, with no None", async () => {
+    const user = userEvent.setup();
+    setup({}, { workflows: { SAGA: ["spike", "dev", "triage"] } });
+    await openFromPlus(user);
+
+    await user.click(control("Workflow spike"));
+
+    const menu = await screen.findByRole("menu", { name: "Workflow" });
+    expect(within(menu).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual([
+      "spike",
+      "dev",
+      "triage",
+    ]);
+    expect(within(menu).getByRole("menuitemradio", { checked: true }).textContent).toBe("spike");
+  });
+
+  it.each([
+    { what: "one workflow", workflows: ["dev"] },
+    { what: "no workflow", workflows: [] },
+  ])("is absent in a project that declares $what", async ({ workflows }) => {
+    const user = userEvent.setup();
+    setup({}, { workflows: { SAGA: workflows } });
+
+    await openFromPlus(user);
+
+    expect(workflowTrigger()).toBeNull();
+    expect(within(dialog()).queryByText("Workflow")).toBeNull();
+  });
+
+  it("sends the first workflow with no pick", async () => {
+    const user = userEvent.setup();
+    const { requests, created } = setup({}, { workflows: { SAGA: ["dev", "spike"] } });
+    await openFromPlus(user);
+
+    await user.keyboard("Map{Enter}");
+
+    await waitFor(() => {
+      expect(created).toHaveLength(1);
+    });
+    expect(creates(requests)).toEqual([
+      { method: "POST", path: "/projects/SAGA/tasks", body: { title: "Map", status: "To Do", workflow: "dev" } },
+    ]);
+  });
+
+  it("sends the picked workflow, and sends nothing on the pick", async () => {
+    const user = userEvent.setup();
+    const { requests, created } = setup({}, { workflows: { SAGA: ["dev", "spike"] } });
+    await openFromPlus(user);
+    await user.keyboard("Map");
+
+    await pick(user, control("Workflow dev"), "spike");
+
+    expect(control("Workflow spike")).toBeTruthy();
+    expect(creates(requests)).toEqual([]);
+
+    await user.click(control("Create"));
+
+    await waitFor(() => {
+      expect(created).toHaveLength(1);
+    });
+    expect(creates(requests)).toEqual([
+      { method: "POST", path: "/projects/SAGA/tasks", body: { title: "Map", status: "To Do", workflow: "spike" } },
+    ]);
+  });
+
+  it("asks Discard your changes? on Cancel after a pick of a workflow alone", async () => {
+    const user = userEvent.setup();
+    setup({}, { workflows: { SAGA: ["dev", "spike"] } });
+    await openFromPlus(user);
+    await pick(user, control("Workflow dev"), "spike");
+
+    await user.click(control("Cancel"));
+
+    expect(await screen.findByRole("alertdialog", { name: "Discard your changes?" })).toBeTruthy();
+  });
+
+  it("keeps a picked workflow that the picked project declares, and says nothing about it", async () => {
+    const user = userEvent.setup();
+    setup({}, {
+      several: true,
+      plusColumn: SAME_STATUS,
+      workflows: { SAGA: ["dev", "spike"], DELTA: ["dev", "spike", "triage"] },
+    });
+    await openFromPlus(user);
+    await pick(user, control("Workflow dev"), "spike");
+
+    await pick(user, control(/^Project /), "Delta DELTA");
+    await frame();
+
+    expect(control("Workflow spike")).toBeTruthy();
+    expect(announced()).toEqual([]);
+  });
+
+  it("gives the first workflow of a project that does not declare the pick, says it, and gives the pick back", async () => {
+    const user = userEvent.setup();
+    const { requests, created } = setup({}, {
+      several: true,
+      plusColumn: SAME_STATUS,
+      workflows: { SAGA: ["dev", "spike"], DELTA: ["triage", "dev"] },
+    });
+    await openFromPlus(user);
+    await user.keyboard("Map");
+    await pick(user, control("Workflow dev"), "spike");
+
+    await pick(user, control(/^Project /), "Delta DELTA");
+    await frame();
+
+    expect(control("Workflow triage")).toBeTruthy();
+    expect(announced()).toEqual(["Workflow is now triage."]);
+
+    await pick(user, control(/^Project /), "Saga SAGA");
+
+    expect(control("Workflow spike")).toBeTruthy();
+
+    await pick(user, control(/^Project /), "Delta DELTA");
+    await user.click(control("Create"));
+
+    await waitFor(() => {
+      expect(created).toHaveLength(1);
+    });
+    expect(creates(requests)).toEqual([
+      { method: "POST", path: "/projects/DELTA/tasks", body: { title: "Map", status: "To Do", workflow: "triage" } },
+    ]);
+  });
+
+  it("shows the row and says the workflow on a change to a project that declares two", async () => {
+    const user = userEvent.setup();
+    setup({}, { several: true, plusColumn: SAME_STATUS, workflows: { DELTA: ["triage", "dev"] } });
+    await openFromPlus(user);
+    expect(workflowTrigger()).toBeNull();
+
+    await pick(user, control(/^Project /), "Delta DELTA");
+    await frame();
+
+    expect(control("Workflow triage")).toBeTruthy();
+    expect(announced()).toEqual(["Workflow is now triage."]);
+  });
+
+  it("takes the row away and says so on a change to a project that declares fewer than two", async () => {
+    const user = userEvent.setup();
+    const { requests, created } = setup({}, {
+      several: true,
+      plusColumn: SAME_STATUS,
+      workflows: { SAGA: ["dev", "spike"], DELTA: ["dev"] },
+    });
+    await openFromPlus(user);
+    await user.keyboard("Map");
+
+    await pick(user, control(/^Project /), "Delta DELTA");
+    await frame();
+
+    expect(workflowTrigger()).toBeNull();
+    expect(announced()).toEqual(["This project has no Workflow field."]);
+
+    await user.click(control("Create"));
+
+    await waitFor(() => {
+      expect(created).toHaveLength(1);
+    });
+    expect(creates(requests)).toEqual([
+      { method: "POST", path: "/projects/DELTA/tasks", body: { title: "Map", status: "To Do" } },
+    ]);
   });
 });
 

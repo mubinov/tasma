@@ -198,6 +198,10 @@ export function statusChoices(config: Pick<Config, "statuses">): PropertyChoice[
   return nameChoices(config.statuses);
 }
 
+export function workflowChoices(config: Pick<Config, "workflows">): PropertyChoice[] {
+  return nameChoices(config.workflows);
+}
+
 export function priorityChoices(config: Pick<Config, "priorities">): PropertyChoice[] {
   return nameChoices(config.priorities);
 }
