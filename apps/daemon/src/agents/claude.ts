@@ -6,6 +6,7 @@ import { isAbsolute, join } from "node:path";
 import type { AcpObject } from "@tasma/protocol";
 import type { AgentAdapter, AgentEnv } from "./adapter.js";
 import { BACKGROUND_RULE, claudeBackground } from "./claude-background.js";
+import { claudeLimits } from "./claude-limit.js";
 import {
   adapterLaunch,
   childEnv,
@@ -95,6 +96,7 @@ export function createClaudeAdapter(
     projectSessionMeta: (tag) => ({ systemPrompt: { append: `${BACKGROUND_RULE}\n\n${projectChatContext(tag)}` } }),
     optionsSessionMeta: { claudeCode: { options: { persistSession: false, settingSources: ["user"] } } },
     backgroundCommands: (log) => claudeBackground({ log, lsof, timeoutMs: lsofTimeoutMs }),
+    limits: () => claudeLimits(),
     notLoggedIn: 'Claude is not logged in. Run "claude /login" in a terminal.',
     sessionGone: "Claude no longer has the conversation of this chat. Start a new chat for this step.",
     projectSessionGone: "Claude no longer has the conversation of this chat. Start a new chat.",

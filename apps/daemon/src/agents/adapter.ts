@@ -1,7 +1,7 @@
 // What one agent configures for its chats, so that the ACP client in `acp.ts`
 // holds nothing of any one agent.
 
-import type { AcpObject, ChatAgent } from "@tasma/protocol";
+import type { AcpObject, ChatAgent, ChatLimit } from "@tasma/protocol";
 
 /** The flag that runs the daemon binary as the ACP server of one agent: `tasma-daemon --agent <name>`. */
 export const AGENT_MODE = "--agent";
@@ -30,6 +30,16 @@ export type BackgroundCommands = {
   running(): Promise<BackgroundState>;
   /** Whether the update marks the end of an own turn of the agent. */
   ownTurnEnded(update: AcpObject): boolean;
+};
+
+/** What a limit watch gives for one update: a limit message, other output of the main agent, or nothing. */
+export type LimitSignal = ChatLimit | "output" | undefined;
+
+export type LimitWatch = {
+  /** Reads one session update, before `filterUpdate` drops a part of it. */
+  update?(update: AcpObject): LimitSignal;
+  /** The limit when the error that a request of the agent ended with is a usage limit. */
+  failure(error: unknown): ChatLimit | undefined;
 };
 
 export type AgentAdapter = {
@@ -79,6 +89,8 @@ export type AgentAdapter = {
   optionsSessionMeta?: AcpObject;
   /** The background commands of one agent process. `log` takes each line for the log of the daemon. */
   backgroundCommands?(log: (cause: string) => void): BackgroundCommands;
+  /** One watch for each agent process. */
+  limits?(): LimitWatch;
   /**
    * The runner sends `session/close` before it ends the process of a chat with
    * an open session. Only an agent whose background commands can outlive its

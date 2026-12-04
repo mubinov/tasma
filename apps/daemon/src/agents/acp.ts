@@ -117,12 +117,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-/** The SDK sends an error that a handler of the agent throws as `Internal error`, its message in `data.details`. */
+/**
+ * The SDK sends an error that a handler of the agent throws as `Internal error`,
+ * its message in `data.details`. Codex gives the text of its error in `data.message`.
+ */
 export function errorReason(adapter: AgentAdapter, error: unknown): string {
   if (error instanceof RequestError) {
     if (error.code === AUTH_REQUIRED) return adapter.notLoggedIn;
     const data: unknown = error.data;
     if (isRecord(data) && typeof data.details === "string") return data.details;
+    if (isRecord(data) && typeof data.message === "string") return data.message;
   }
   return causeOf(error);
 }

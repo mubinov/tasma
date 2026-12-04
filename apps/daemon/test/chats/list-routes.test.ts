@@ -463,6 +463,24 @@ describe("GET /chats", () => {
     expect(data.items[0]!.status).toEqual((await chats.get("ALPHA", "ALPHA-1", 2)).fold.status);
   });
 
+  it("gives the limit with the state of a chat that a usage limit stopped, in the list and in the item", async () => {
+    const root = await projectsRoot("ALPHA");
+    await plantTask(root, "ALPHA-1");
+    const limit: ChatEvent = { kind: "limit", resetsAt: "2026-01-15T19:00:00.000Z" };
+    await plantChat(root, at("ALPHA-1", 1), {}, [USER, limit, FAILED]);
+    const { server } = await world(root);
+
+    expect(await statusOf(server)).toEqual({ state: "failed", limit: { resetsAt: "2026-01-15T19:00:00.000Z" } });
+  });
+
+  it("gives the limit with the state of a project chat that a usage limit stopped, in the list and in the item", async () => {
+    const root = await projectsRoot("ALPHA");
+    await plantProjectChat(root, { tag: "ALPHA", chat: 1 }, [USER, { kind: "limit" }, TURN_END], { title: "Plan the release" });
+    const { server } = await world(root);
+
+    expect(await projectStatusOf(server)).toEqual({ state: "needs-you", limit: {} });
+  });
+
   it("gives a state to the latest chat on a past step until seen reaches the entry that set the state", async () => {
     const { server, chats } = await endedChat("dev:review");
     const live = await chats.get("ALPHA", "ALPHA-1", 1);

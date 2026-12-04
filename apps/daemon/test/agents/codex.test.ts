@@ -3,6 +3,7 @@ import { chmod, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/pr
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { RequestError } from "@agentclientprotocol/sdk";
 import type { AcpObject } from "@tasma/protocol";
 import type { AgentLaunch } from "../../src/agents/adapter.js";
 import { codexAdapter, createCodexAdapter } from "../../src/agents/codex.js";
@@ -353,5 +354,26 @@ describe("codexAdapter.skillListed", () => {
     await expect(codexAdapter.skillListed({ PATH: await target() }, AbortSignal.abort())).resolves.toBeUndefined();
 
     expect(existsSync(join(out, "started"))).toBe(false);
+  });
+});
+
+describe("codexAdapter.limits", () => {
+  const TEXT = "You've hit your usage limit. Try again later.";
+
+  it("reads no update", () => {
+    expect(codexAdapter.limits?.()).not.toHaveProperty("update");
+  });
+
+  it("gives a limit with no reset time for a rejection of Codex for a usage limit", () => {
+    expect(codexAdapter.limits?.().failure(RequestError.internalError({ message: TEXT, codexErrorInfo: "usageLimitExceeded" })))
+      .toEqual({});
+  });
+
+  it.each<[string, unknown]>([
+    ["a rejection for another error of Codex", RequestError.internalError({ message: TEXT, codexErrorInfo: "serverOverloaded" })],
+    ["a rejection with no data", RequestError.internalError()],
+    ["an error that is not a rejection", new Error(TEXT)],
+  ])("gives nothing for %s", (_case, error) => {
+    expect(codexAdapter.limits?.().failure(error)).toBeUndefined();
   });
 });

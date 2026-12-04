@@ -3,7 +3,8 @@
 
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import type { AgentAdapter, AgentEnv } from "./adapter.js";
+import { RequestError } from "@agentclientprotocol/sdk";
+import type { AgentAdapter, AgentEnv, LimitWatch } from "./adapter.js";
 import {
   adapterLaunch,
   childEnv,
@@ -60,6 +61,12 @@ const CODEX_CONFIG = JSON.stringify({
   features: { default_mode_request_user_input: true },
   suppress_unstable_features_warning: true,
 });
+
+/** No update of Codex tells its limit text apart from the text of the model, and its rejection gives no reset time. */
+const LIMITS: LimitWatch = {
+  failure: (error) =>
+    (error instanceof RequestError && isRecord(error.data) && error.data.codexErrorInfo === "usageLimitExceeded" ? {} : undefined),
+};
 
 function withoutAdapterOptions(env: AgentEnv): AgentEnv {
   return Object.fromEntries(
@@ -146,6 +153,7 @@ export function createCodexAdapter(options: { host?: AgentHost; commandTimeoutMs
       await import("@agentclientprotocol/codex-acp/dist/index.js");
     },
     filterUpdate: (update) => update,
+    limits: () => LIMITS,
     projectSystemPrompt: projectChatContext,
     // Codex keeps a thread with no turn in memory alone, so the session of a refresh leaves nothing on disk.
     optionsSessionMeta: {},

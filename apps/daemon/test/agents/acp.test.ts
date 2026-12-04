@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk";
 import type { AcpObject } from "@tasma/protocol";
-import { AgentClosed, connectAgent, SessionNotFound, spawnAgent } from "../../src/agents/acp.js";
+import { AgentClosed, connectAgent, errorReason, SessionNotFound, spawnAgent } from "../../src/agents/acp.js";
 import type { AgentHandlers } from "../../src/agents/acp.js";
-import type { AgentLaunch } from "../../src/agents/adapter.js";
+import type { AgentAdapter, AgentLaunch } from "../../src/agents/adapter.js";
 import { target, until } from "../helpers.js";
 import {
   fakeAgent,
@@ -754,5 +754,24 @@ describe("spawnAgent", () => {
 
     expect(agent.end()).toBe(first);
     await first;
+  });
+});
+
+describe("errorReason", () => {
+  const adapter = { notLoggedIn: "Log in to the agent first" } as AgentAdapter;
+
+  it.each<[string, unknown, string]>([
+    ["the login text for a refusal that asks for a login", RequestError.authRequired(), "Log in to the agent first"],
+    ["the details of an error of a handler", RequestError.internalError({ details: "the model is gone" }), "the model is gone"],
+    [
+      "the message of the data of an error with no details",
+      RequestError.internalError({ message: "You have reached the usage limit of your plan.", codexErrorInfo: "usageLimitExceeded" }),
+      "You have reached the usage limit of your plan.",
+    ],
+    ["the details before the message", RequestError.internalError({ details: "the turn failed", message: "a turn error" }), "the turn failed"],
+    ["the message of an error with neither", new RequestError(-32603, "Internal error", { reason: "unknown" }), "Internal error"],
+    ["the message of an error with no data", new Error("the pipe broke"), "the pipe broke"],
+  ])("gives %s", (_case, error, reason) => {
+    expect(errorReason(adapter, error)).toBe(reason);
   });
 });

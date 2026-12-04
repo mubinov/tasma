@@ -128,7 +128,7 @@ async function logEntries(path: string): Promise<ChatEntry[]> {
   return text.trimEnd().split("\n").map((line) => JSON.parse(line) as ChatEntry);
 }
 
-function chatEvent(chat: number, state: "working" | "needs-you"): FeedEvent {
+function chatEvent(chat: number, state: "working" | "needs-you" | "failed"): FeedEvent {
   return { kind: "chat", tag: "ALPHA", task: "ALPHA-1", chat, step: INPUT.step, state };
 }
 
@@ -787,6 +787,36 @@ describe("the seq of the state of a chat", () => {
     expect(live.chat).toMatchObject({ seq: 2, stateSeq: 2, state: "needs-you" });
     expect(events).toHaveLength(4);
     expect(events.at(-1)).toEqual(chatEvent(1, "needs-you"));
+  });
+
+  it("moves at each change of the limit of a stopped chat, and publishes the limit", async () => {
+    const { chats, events } = await world(await tree());
+    const live = await chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    await live.append({ kind: "failed", reason: "The agent process ended with exit code 1" });
+    const failed = chatEvent(1, "failed");
+
+    await live.append({ kind: "limit" });
+    await live.append({ kind: "limit", resetsAt: "2026-01-15T19:00:00.000Z" });
+    await live.append({ kind: "limit", resetsAt: "2026-01-15T19:00:00.000Z" });
+    await live.append({ kind: "limit", resetsAt: "2026-01-16T00:20:00.000Z" });
+
+    expect(live.chat).toMatchObject({ seq: 6, stateSeq: 6, state: "failed", limit: { resetsAt: "2026-01-16T00:20:00.000Z" } });
+    expect(events.slice(2)).toEqual([
+      { ...failed, limit: {} },
+      { ...failed, limit: { resetsAt: "2026-01-15T19:00:00.000Z" } },
+      { ...failed, limit: { resetsAt: "2026-01-16T00:20:00.000Z" } },
+    ]);
+  });
+
+  it("does not move at a limit or its clear while the agent works", async () => {
+    const { chats, events } = await world(await tree());
+    const live = await chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+
+    await live.append({ kind: "limit" });
+    await live.append({ kind: "limit-cleared" });
+
+    expect(live.chat).toMatchObject({ seq: 3, stateSeq: 1, state: "working" });
+    expect(events).toEqual([chatEvent(1, "working")]);
   });
 });
 

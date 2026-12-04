@@ -633,3 +633,22 @@ describe("claudeAdapter background commands", () => {
     expect(logged).toEqual(["lsof did not end in 100 ms, so Tasma cannot tell whether the background commands run"]);
   });
 });
+
+describe("claudeAdapter.limits", () => {
+  const LIMIT = {
+    sessionUpdate: "agent_message_chunk",
+    messageId: "0b6f4e2a-3c1d-4f8e-9a7b-5c2d1e0f3a46",
+    content: { type: "text", text: "You've hit your weekly limit · resets Nov 10 at 5am (America/Chicago)" },
+  };
+
+  it("gives a new watch for each process, which reads the limit text of Claude", () => {
+    const first = claudeAdapter.limits?.();
+    const second = claudeAdapter.limits?.();
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    first?.update?.({ sessionUpdate: "usage_update", used: 1, size: 2, _meta: { "_claude/rateLimit": { status: "rejected", resetsAt } } });
+
+    expect(first).not.toBe(second);
+    expect(first?.update?.(LIMIT)).toEqual({ resetsAt: new Date(resetsAt * 1000).toISOString() });
+    expect(second?.update?.(LIMIT)).toEqual({ resetsAt: expect.stringMatching(/-11-10T11:00:00\.000Z$/) as string });
+  });
+});

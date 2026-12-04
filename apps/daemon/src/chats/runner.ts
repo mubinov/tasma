@@ -18,6 +18,7 @@ import type {
   ChatAgent,
   ChatCancelInput,
   ChatEvent,
+  ChatLimit,
   ChatMessageInput,
   ChatOptionChange,
   Diagnostic,
@@ -27,7 +28,15 @@ import type {
 } from "@tasma/protocol";
 import { AgentClosed, connectAgent, errorReason, SessionNotFound, spawnAgent } from "../agents/acp.js";
 import type { AgentConnection, AgentEnd, AgentHandlers, AgentProcess, AgentSession } from "../agents/acp.js";
-import type { AgentAdapter, AgentEnv, AgentLaunch, BackgroundCommands, BackgroundState } from "../agents/adapter.js";
+import type {
+  AgentAdapter,
+  AgentEnv,
+  AgentLaunch,
+  BackgroundCommands,
+  BackgroundState,
+  LimitSignal,
+  LimitWatch,
+} from "../agents/adapter.js";
 import { cachesFolder } from "../agents/process.js";
 import { readShellEnv } from "../agents/shell-env.js";
 import type { ShellEnv } from "../agents/shell-env.js";
@@ -270,6 +279,13 @@ type Run = RunningChat & {
   idle: IdleTimer | undefined;
   /** Set with the process, when its adapter reports background commands. */
   background: BackgroundCommands | undefined;
+  /** Set with the process, when its adapter watches for usage limits. */
+  limitWatch: LimitWatch | undefined;
+  /**
+   * The limit of the chat as the writes of the run leave it, changed in the
+   * step that calls the write. The fold changes only once a write is on disk.
+   */
+  limit: ChatLimit | undefined;
   /** The `job` commands that the checks of `background` found ended since the last idle check. */
   jobsEnded: number;
   /** The last `job` of a `background` event of this run. A `user` event clears it, as the fold does. */
@@ -404,6 +420,8 @@ function newRun(live: AnyLiveChat): Run {
     adapter: undefined,
     idle: undefined,
     background: undefined,
+    limitWatch: undefined,
+    limit: live.fold.limit,
     jobsEnded: 0,
     job: false,
     ownTurn: false,
@@ -625,9 +643,33 @@ export function createChatRunner(options: {
     await record(run, event).catch(() => undefined);
   }
 
-  async function fail(run: Run, reason: string): Promise<void> {
+  function writeLimit(run: Run, limit: ChatLimit): void {
+    run.limit = limit;
+    void append(run, { kind: "limit", ...limit });
+  }
+
+  /**
+   * Writes the change of the limit that one update gives. A limit with no time
+   * never replaces a known time, and the notice of an option change clears nothing.
+   */
+  function noteLimit(run: Run, signal: LimitSignal): void {
+    if (signal === undefined) return;
+    if (signal === "output") {
+      if (run.limit === undefined || run.settingOption) return;
+      run.limit = undefined;
+      void append(run, { kind: "limit-cleared" });
+      return;
+    }
+    const known = run.limit;
+    const newTime = signal.resetsAt !== undefined && signal.resetsAt !== known?.resetsAt;
+    if (known === undefined || newTime) writeLimit(run, signal);
+  }
+
+  /** `limit` is written before the failure when the run has no limit. */
+  async function fail(run: Run, reason: string, limit?: ChatLimit): Promise<void> {
     if (run.quiet) return;
     silence(run, couldNotRun(run.live, reason));
+    if (limit !== undefined && run.limit === undefined) writeLimit(run, limit);
     await append(run, { kind: "failed", reason });
     await endAgent(run);
   }
@@ -639,7 +681,7 @@ export function createChatRunner(options: {
    */
   function failWith(run: Run, error: unknown): Promise<void> {
     if (error instanceof AgentClosed) return run.process!.end();
-    return fail(run, errorReason(run.adapter!, error));
+    return fail(run, errorReason(run.adapter!, error), run.limitWatch?.failure(error));
   }
 
   /** Sends one request to the agent. A failure of it fails the run, and gives undefined. */
@@ -777,6 +819,7 @@ export function createChatRunner(options: {
         if (run.quiet) return;
         run.idle?.touch();
         run.background?.note(update);
+        const signal = run.limitWatch?.update?.(update);
         run.options = foldOptions(run.options, update);
         const ownTurnPossible = !run.turning && run.background !== undefined;
         if (ownTurnPossible && !run.settingOption && OWN_TURN_OUTPUT.has(update.sessionUpdate)) {
@@ -784,6 +827,7 @@ export function createChatRunner(options: {
           if (!run.ownTurnStopped) void setBackground(run, run.job, true);
         }
         void append(run, { kind: "update", update: adapter.filterUpdate(update) });
+        noteLimit(run, signal);
         if (ownTurnPossible && run.background?.ownTurnEnded(update) === true) {
           run.ownTurnStopped = false;
           // Two jobs that end together give a marker with no output before the turn that reports them.
@@ -950,7 +994,10 @@ export function createChatRunner(options: {
     if (run.pickRelaunch) {
       run.cancelReachesAgent = true;
       // A pick takes a failed chat out of its stop, as a message does.
-      if (run.live.fold.stopped !== undefined) await append(run, { kind: "resumed" });
+      if (run.live.fold.stopped !== undefined) {
+        run.limit = undefined;
+        await append(run, { kind: "resumed" });
+      }
     }
     // A message can join during the write of `resumed`.
     if (run.pickRelaunch) {
@@ -1041,6 +1088,7 @@ export function createChatRunner(options: {
     run.process = agentProcess;
     run.adapter = adapter;
     run.background = adapter.backgroundCommands?.((cause) => stderr.write(chatFault(run.live, cause)));
+    run.limitWatch = adapter.limits?.();
     const idle = idleTimer({
       limitMs,
       busy: () => run.turning || run.open.size > 0,
@@ -1173,6 +1221,7 @@ export function createChatRunner(options: {
       refuseJoinIfStopping(run);
       // The run ended during the wait.
       if (run.quiet) return message(run.live, { text, client });
+      run.limit = undefined;
       await record(run, { kind: "user", text, client });
       if (run.earlyCancels === cancels || !run.live.answered) run.unsent.push({ text });
     })();
@@ -1202,6 +1251,7 @@ export function createChatRunner(options: {
     run.unsent.push(entry);
     run.job = false;
     run.ownTurn = false;
+    run.limit = undefined;
     run.idle?.touch();
     const written = record(run, { kind: "user", text, client });
     if (!run.cancelAsked) steer(run, run.session!, entry);
@@ -1214,6 +1264,7 @@ export function createChatRunner(options: {
     run.job = false;
     run.ownTurn = false;
     run.ownTurnStopped = false;
+    run.limit = undefined;
     run.messages += 1;
     run.idle?.touch();
     run.unsent.push({ text });

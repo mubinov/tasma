@@ -43,6 +43,7 @@ import type {
   ChatEntry,
   ChatEvent,
   ChatFold,
+  ChatLimit,
   ChatStatus,
   Diagnostic,
   FeedEvent,
@@ -320,8 +321,16 @@ function whereOf(status: ChatStatus): string | undefined {
   return status.state === "continued-outside" ? status.where : undefined;
 }
 
+function limitOf(status: ChatStatus): ChatLimit | undefined {
+  return "limit" in status ? status.limit : undefined;
+}
+
+function sameLimit(one: ChatLimit | undefined, other: ChatLimit | undefined): boolean {
+  return one === undefined || other === undefined ? one === other : one.resetsAt === other.resetsAt;
+}
+
 function sameStatus(one: ChatStatus, other: ChatStatus): boolean {
-  return one.state === other.state && whereOf(one) === whereOf(other);
+  return one.state === other.state && whereOf(one) === whereOf(other) && sameLimit(limitOf(one), limitOf(other));
 }
 
 /** Whether the entry of `event`, which folds `before` into `after`, moves the `stateSeq` of its chat. */

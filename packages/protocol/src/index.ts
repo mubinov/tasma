@@ -41,6 +41,7 @@ export type {
   ChatEventsReply,
   ChatFold,
   ChatInactiveInput,
+  ChatLimit,
   ChatListItem,
   ChatListPage,
   ChatMessageInput,

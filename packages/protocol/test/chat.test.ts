@@ -286,6 +286,67 @@ describe("foldChat with a background job and an own turn", () => {
   });
 });
 
+describe("foldChat with a usage limit", () => {
+  const RESETS_AT = "2026-03-04T15:00:00.000-06:00";
+  const LIMIT: ChatEvent = { kind: "limit", resetsAt: RESETS_AT };
+  const FAILED: ChatEvent = { kind: "failed", reason: "You have reached the usage limit" };
+
+  it("gives a failed status with the limit when the chat fails after it", () => {
+    const failed = fold(USER, LIMIT, FAILED);
+
+    expect(failed.limit).toEqual({ resetsAt: RESETS_AT });
+    expect(failed.status).toEqual({ state: "failed", limit: { resetsAt: RESETS_AT } });
+  });
+
+  it("gives a needs-you status with the limit when the turn ends after it", () => {
+    expect(fold(OWN_TURN, LIMIT, CLEAR).status).toEqual({ state: "needs-you", limit: { resetsAt: RESETS_AT } });
+  });
+
+  it("gives a limit with no reset time when the event has none", () => {
+    expect(fold(USER, { kind: "limit" }, TURN_END).status).toEqual({ state: "needs-you", limit: {} });
+  });
+
+  it("gives no limit on a working status", () => {
+    const working = fold(USER, LIMIT);
+
+    expect(working.limit).toEqual({ resetsAt: RESETS_AT });
+    expect(working.status).toEqual({ state: "working" });
+  });
+
+  it("gives no limit on a continued-outside status", () => {
+    expect(fold(USER, LIMIT, { kind: "continued-outside", where: "terminal" }).status).toEqual({
+      state: "continued-outside",
+      where: "terminal",
+    });
+  });
+
+  it.each<[string, ChatEvent]>([
+    ["user", USER],
+    ["resumed", { kind: "resumed" }],
+    ["limit-cleared", { kind: "limit-cleared" }],
+  ])("removes the limit at %s", (_case, event) => {
+    const after = fold(USER, LIMIT, FAILED, event);
+
+    expect(after.limit).toBeUndefined();
+    expect(after.status).not.toHaveProperty("limit");
+  });
+
+  it.each<[string, ChatEvent]>([
+    ["turn-end", TURN_END],
+    ["background", CLEAR],
+    ["failed", FAILED],
+    ["interrupted", { kind: "interrupted" }],
+    ["update", { kind: "update", update: { sessionUpdate: "agent_message_chunk" } }],
+    ["permission", permission("r1")],
+  ])("keeps the limit at %s", (_case, event) => {
+    expect(fold(USER, LIMIT, event).limit).toEqual({ resetsAt: RESETS_AT });
+  });
+
+  it("replaces the limit at a later limit", () => {
+    expect(fold(USER, LIMIT, { kind: "limit" }, TURN_END).status).toEqual({ state: "needs-you", limit: {} });
+  });
+});
+
 describe("chatMark", () => {
   const base: Chat = {
     task: "ALPHA-3",
@@ -326,6 +387,13 @@ describe("chatMark", () => {
     ],
     ["a state after the inactive mark", { ...base, inactive: 3 }, "dev:research", { state: "needs-you" }],
     ["working, marked inactive", { ...base, state: "working", inactive: 6 }, "dev:research", { state: "working" }],
+    [
+      "failed with a limit",
+      { ...base, state: "failed", limit: { resetsAt: "2026-01-02T18:00:00.000-06:00" } },
+      "dev:research",
+      { state: "failed", limit: { resetsAt: "2026-01-02T18:00:00.000-06:00" } },
+    ],
+    ["needs-you with a limit", { ...base, limit: {} }, "dev:research", { state: "needs-you", limit: {} }],
   ])("gives the mark of %s", (_case, chat, step, mark) => {
     expect(chatMark(chat, step)).toEqual(mark);
   });
@@ -376,6 +444,7 @@ describe("projectChatMark", () => {
     ["a chat nobody saw, marked inactive, recent", { ...base, seen: undefined, inactive: 4 }, false, LAST_EVENT, recent, undefined],
     ["a failed chat marked inactive, recent", { ...base, state: "failed", inactive: 6 }, false, LAST_EVENT, recent, undefined],
     ["a state after the inactive mark, recent", { ...base, inactive: 3 }, false, LAST_EVENT, recent, { state: "needs-you" }],
+    ["a failed chat with a limit, recent", { ...base, state: "failed", limit: {} }, false, LAST_EVENT, recent, { state: "failed", limit: {} }],
   ])("gives the mark of %s", (_case, chat, busy, lastEvent, now, mark) => {
     expect(projectChatMark(chat, busy, lastEvent, now)).toEqual(mark);
   });

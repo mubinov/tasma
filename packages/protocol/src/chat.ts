@@ -13,8 +13,12 @@ export type ChatState = "working" | "needs-you" | "failed" | "continued-outside"
 /** Where a chat continues after it leaves Tasma. */
 export type ChatOutside = "vscode" | "terminal";
 
+/** A usage limit stopped the chat. `resetsAt` is when the limit ends, when the agent gave it. */
+export type ChatLimit = { resetsAt?: string };
+
 export type ChatStatus
-  = | { state: Exclude<ChatState, "continued-outside"> }
+  = | { state: "working" }
+    | { state: "needs-you" | "failed"; limit?: ChatLimit }
     | { state: "continued-outside"; where: ChatOutside };
 
 /** An ACP object as the agent sent it. The protocol depends on nothing, so it does not type the ACP shapes. */
@@ -26,6 +30,9 @@ export type AcpObject = Readonly<Record<string, unknown>>;
  * names the client that sent a message or an answer; a resolution without it
  * was made by the daemon. In `background`, `job` and `ownTurn` are as in
  * `ChatFold`, and `stopReason` is present only when the user stopped the own turn.
+ * `limit` means that a usage limit stopped the agent, and `resetsAt` is an ISO
+ * 8601 time with a UTC offset. `limit-cleared` means that the main agent gave
+ * other output after a limit.
  */
 export type ChatEvent
   = | { kind: "user"; text: string; client: string }
@@ -39,7 +46,9 @@ export type ChatEvent
     | { kind: "failed"; reason: string }
     | { kind: "interrupted" }
     | { kind: "resumed" }
-    | { kind: "continued-outside"; where: ChatOutside };
+    | { kind: "continued-outside"; where: ChatOutside }
+    | { kind: "limit"; resetsAt?: string }
+    | { kind: "limit-cleared" };
 
 export type ChatEntry = { seq: number; at: string; event: ChatEvent };
 
@@ -230,6 +239,8 @@ export type ChatFold = {
   ownTurn: boolean;
   open: readonly string[];
   stopped?: ChatStatus;
+  /** Kept until a message, `resumed` or `limit-cleared`. Only a `needs-you` or `failed` status shows it. */
+  limit?: ChatLimit;
   status: ChatStatus;
 };
 
@@ -259,7 +270,10 @@ export function chatBusy(fold: Pick<ChatFold, "turn" | "job" | "ownTurn" | "open
 
 function settle(parts: Omit<ChatFold, "status">): ChatFold {
   const status = parts.stopped ?? (agentActive(parts) && parts.open.length === 0 ? WORKING : NEEDS_YOU);
-  return { ...parts, status };
+  if (parts.limit === undefined || status.state === "working" || status.state === "continued-outside") {
+    return { ...parts, status };
+  }
+  return { ...parts, status: { state: status.state, limit: parts.limit } };
 }
 
 /**
@@ -268,7 +282,7 @@ function settle(parts: Omit<ChatFold, "status">): ChatFold {
  * the open requests, because a request of an ended turn cannot be answered.
  */
 export function foldChat(fold: ChatFold, event: ChatEvent): ChatFold {
-  const { turn, job, ownTurn, open, stopped } = fold;
+  const { turn, job, ownTurn, open, stopped, limit } = fold;
   switch (event.kind) {
     case "user":
       return settle({ turn: true, job: false, ownTurn: false, open });
@@ -280,22 +294,29 @@ export function foldChat(fold: ChatFold, event: ChatEvent): ChatFold {
         ownTurn,
         open: [...open.filter((id) => id !== event.request), event.request],
         stopped,
+        limit,
       });
     case "permission-resolved":
     case "question-resolved":
-      return settle({ turn, job, ownTurn, open: open.filter((id) => id !== event.request), stopped });
+      return settle({ turn, job, ownTurn, open: open.filter((id) => id !== event.request), stopped, limit });
     case "background":
-      return settle({ turn, job: event.job, ownTurn: event.ownTurn, open, stopped });
+      return settle({ turn, job: event.job, ownTurn: event.ownTurn, open, stopped, limit });
     case "turn-end":
-      return settle({ turn: false, job, ownTurn, open: [], stopped });
+      return settle({ turn: false, job, ownTurn, open: [], stopped, limit });
     case "interrupted":
-      return settle({ ...NOTHING_RUNS, stopped });
+      return settle({ ...NOTHING_RUNS, stopped, limit });
     case "failed":
-      return settle({ ...NOTHING_RUNS, stopped: { state: "failed" } });
+      return settle({ ...NOTHING_RUNS, stopped: { state: "failed" }, limit });
     case "continued-outside":
-      return settle({ ...NOTHING_RUNS, stopped: { state: "continued-outside", where: event.where } });
+      return settle({ ...NOTHING_RUNS, stopped: { state: "continued-outside", where: event.where }, limit });
     case "resumed":
       return settle({ turn, job, ownTurn, open });
+    case "limit": {
+      const { resetsAt } = event;
+      return settle({ turn, job, ownTurn, open, stopped, limit: resetsAt === undefined ? {} : { resetsAt } });
+    }
+    case "limit-cleared":
+      return settle({ turn, job, ownTurn, open, stopped });
     default:
       return fold;
   }
@@ -371,7 +392,14 @@ export function projectChatMark(
 }
 
 function statusOf(chat: ChatStatus): ChatStatus {
-  return chat.state === "continued-outside" ? { state: chat.state, where: chat.where } : { state: chat.state };
+  switch (chat.state) {
+    case "continued-outside":
+      return { state: chat.state, where: chat.where };
+    case "working":
+      return { state: chat.state };
+    default:
+      return chat.limit === undefined ? { state: chat.state } : { state: chat.state, limit: chat.limit };
+  }
 }
 
 /** Whether a row of the chat list with this mark is in the Active group. */
