@@ -111,6 +111,10 @@ function chatStatusLine(): HTMLElement {
   return screen.getByRole("region", { name: /^SAGA-|^ACME-/ }).querySelector<HTMLElement>(':scope > [role="status"]')!;
 }
 
+function noticeRoom(element: HTMLElement): string[] {
+  return [...element.classList].filter((name) => name.includes("--notice-stack-height"));
+}
+
 function searchField(): HTMLInputElement {
   return screen.getByRole("searchbox", { name: "Search chats" });
 }
@@ -739,6 +743,12 @@ describe("the empty texts", () => {
 
     expect(screen.getByText("Select a chat in the list.")).toBeTruthy();
   });
+
+  it("keeps no room for the notice stack below the text that asks to select a chat", async () => {
+    await renderDashboard(stubDashboard());
+
+    expect(noticeRoom(screen.getByText("Select a chat in the list.").parentElement!)).toEqual([]);
+  });
 });
 
 describe("New chat", () => {
@@ -790,7 +800,8 @@ describe("New chat", () => {
     expect(button.className).toContain("w-full");
     expect(button.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
     expect(chatList().compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(button.parentElement!.className).toContain("pb-[calc(--spacing(3)+var(--notice-stack-height,0px))]");
+    expect(button.parentElement!.classList.contains("p-3")).toBe(true);
+    expect(noticeRoom(button.parentElement!)).toEqual([]);
   });
 
   it("shows the button with the empty text", async () => {
@@ -846,6 +857,12 @@ describe("New chat", () => {
 
     expect(screen.getByRole("heading", { level: 2, name: "New chat" })).toBeTruthy();
     expect(screen.queryByText("Select a chat in the list.")).toBeNull();
+  });
+
+  it("keeps no room for the notice stack below the view", async () => {
+    await renderDashboard(stubDashboard(), "/?new=1");
+
+    expect(noticeRoom(screen.getByRole("region", { name: "New chat" }))).toEqual([]);
   });
 
   it("opens the chat for an address that names a chat and the view", async () => {
@@ -2245,6 +2262,12 @@ describe("a new search or filter result", () => {
 });
 
 describe("the chat", () => {
+  it("keeps no room for the notice stack below the open chat", async () => {
+    await renderDashboard(stubDashboard(), OPEN_PATH);
+
+    expect(noticeRoom(screen.getByRole("region", { name: /^SAGA-/ }))).toEqual([]);
+  });
+
   it("sends a message from the composer of the open chat", async () => {
     const user = userEvent.setup();
     const stub = stubDashboard({ [`POST ${chatPath()}/messages`]: successReply(chatRecord({ step: "dev:review" })) });

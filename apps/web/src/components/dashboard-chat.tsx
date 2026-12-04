@@ -88,7 +88,7 @@ export function DashboardChat(
 
   if (open === undefined) {
     return (
-      <div className="flex min-w-0 flex-1 items-center justify-center bg-bg px-6 pb-(--notice-stack-height)">
+      <div className="flex min-w-0 flex-1 items-center justify-center bg-bg px-6">
         {items.length > 0 && <p className="text-base text-subtle">Select a chat in the list.</p>}
       </div>
     );
@@ -236,7 +236,7 @@ function ChatSide({ open, listed, wide, headingRef, onBack }: ChatSideProps): Re
   }
 
   return (
-    <section aria-labelledby={headingId} className="flex h-full min-w-0 flex-1 flex-col bg-bg pb-(--notice-stack-height)">
+    <section aria-labelledby={headingId} className="flex h-full min-w-0 flex-1 flex-col bg-bg">
       <div className="border-b border-line">
         <div className={`${CHAT_COLUMN_CLASS} flex items-start gap-3 px-6 py-3`}>
           <div className="min-w-0 flex-1">

@@ -370,7 +370,6 @@ it("gives the panel the height of the window under the top bar, and at xl and wi
     "h-[calc(100vh-var(--title-band)-var(--spacing-top-bar))]",
     "w-full",
     "bg-bg",
-    "pb-(--notice-stack-height)",
     "xl:sticky",
     "xl:top-[calc(var(--title-band)+var(--spacing-top-bar))]",
     "xl:-mt-px",
@@ -384,7 +383,7 @@ it("gives the panel the height of the window under the top bar, and at xl and wi
   ]) {
     expect(frame.classList.contains(name), name).toBe(true);
   }
-  for (const name of ["h-screen", "xl:h-screen", "xl:top-0", "xl:-mt-(--title-band)", "xl:pt-(--title-band)"]) {
+  for (const name of ["h-screen", "xl:h-screen", "xl:top-0", "xl:-mt-(--title-band)", "xl:pt-(--title-band)", "pb-(--notice-stack-height)"]) {
     expect(frame.classList.contains(name), name).toBe(false);
   }
   expect([...frame.classList].filter((name) => name.startsWith("lg:") || name.startsWith("xl:z-"))).toEqual([]);

@@ -390,7 +390,7 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
     <section
       aria-labelledby={headingId}
       {...NEW_CHAT_MARK}
-      className="flex h-full min-w-0 flex-1 flex-col bg-bg pb-(--notice-stack-height)"
+      className="flex h-full min-w-0 flex-1 flex-col bg-bg"
     >
       <div className="border-b border-line">
         <div className={`${CHAT_COLUMN_CLASS} flex items-start gap-3 px-6 py-3`}>

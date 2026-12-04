@@ -172,7 +172,8 @@ function NoticeViewport(): ReactNode {
   }, [toasts, focusRequested, clearNoticeFocusRequest]);
 
   // A notice opens by itself, so the page keeps room for the stack below its
-  // content and a focus scroll keeps its target clear of the stack.
+  // content and a focus scroll keeps its target clear of the stack. A chat
+  // panel keeps no room, so the stack can cover its bottom right part.
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
     const page = document.documentElement;

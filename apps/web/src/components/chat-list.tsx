@@ -159,7 +159,7 @@ export function ChatList({
               onFocusLost={focusSearch}
             />
           )}
-      <div className="shrink-0 border-t border-line bg-bg p-3 pb-[calc(--spacing(3)+var(--notice-stack-height,0px))]">
+      <div className="shrink-0 border-t border-line bg-bg p-3">
         <NewChatButton buttonRef={newChatRef} />
       </div>
     </div>

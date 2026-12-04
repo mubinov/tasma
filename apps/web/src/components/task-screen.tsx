@@ -649,8 +649,8 @@ export function TaskScreen(): ReactNode {
   );
 
   return (
-    // A sticky sidebar cannot move past the end of its parent, so the frame reaches the page's end and its children
-    // keep the notice stack's room in place of <main>.
+    // A sticky sidebar cannot move past the end of its parent, so the frame reaches the page's end, and the content
+    // end and the sidebar keep the notice stack's room in place of <main>. The chat panel keeps no room.
     <div className="-m-6 -mb-[calc(--spacing(6)+var(--notice-stack-height,0px))] flex flex-col sm:-m-10 sm:-mb-[calc(--spacing(10)+var(--notice-stack-height,0px))]">
       {/*
         The page's scroll padding keeps a focus scroll's target and its ring clear of the bar. WebKit applies it to
@@ -862,7 +862,7 @@ export function TaskScreen(): ReactNode {
           : (
               // From xl the panel sticks below the bar, and the negative margin puts it there before the page scrolls
               // too, under the bottom line of the bar. The page's scroll padding while it holds focus is the sidebar's.
-              <div className="h-[calc(100vh-var(--title-band)-var(--spacing-top-bar))] w-full border-t border-line bg-bg pb-(--notice-stack-height) xl:sticky xl:top-[calc(var(--title-band)+var(--spacing-top-bar))] xl:-mt-px xl:w-chat-panel xl:shrink-0 xl:self-start xl:border-t-0 xl:border-l xl:[html:has(&:focus-within)]:min-h-px xl:[html:has(&:focus-within)]:scroll-pt-(--title-band)! xl:[html:has(&:focus-within)]:scroll-pb-0">
+              <div className="h-[calc(100vh-var(--title-band)-var(--spacing-top-bar))] w-full border-t border-line bg-bg xl:sticky xl:top-[calc(var(--title-band)+var(--spacing-top-bar))] xl:-mt-px xl:w-chat-panel xl:shrink-0 xl:self-start xl:border-t-0 xl:border-l xl:[html:has(&:focus-within)]:min-h-px xl:[html:has(&:focus-within)]:scroll-pt-(--title-band)! xl:[html:has(&:focus-within)]:scroll-pb-0">
                 <ChatPanel
                   tag={tag}
                   task={taskId}
