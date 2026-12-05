@@ -20,6 +20,7 @@ import {
 } from "./process.js";
 import type { AgentHost } from "./process.js";
 import { projectChatContext } from "./project-chat.js";
+import { MONTHS, resetInstant } from "./reset-time.js";
 
 const ADAPTER_ENTRY = "@agentclientprotocol/codex-acp/dist/index.js";
 
@@ -63,11 +64,43 @@ const CODEX_CONFIG = JSON.stringify({
   suppress_unstable_features_warning: true,
 });
 
-/** No update of Codex tells its limit text apart from the text of the model, and its rejection gives no reset time. */
-const LIMITS: LimitWatch = {
-  failure: (error) =>
-    (error instanceof RequestError && isRecord(error.data) && error.data.codexErrorInfo === "usageLimitExceeded" ? {} : undefined),
-};
+/**
+ * For example `Try again at 3:04 PM.` or `or try again at Sep 12th, 2025 3:04 PM.`, in the local zone.
+ * The fixed bound of each part keeps the scan of a long text linear.
+ */
+const TRY_AGAIN = new RegExp(
+  `[Tt]ry again at (?:(${MONTHS.join("|")}) ([1-9]|[12]\\d|3[01])(?:st|nd|rd|th), (\\d{4}) )?(1[0-2]|[1-9]):([0-5]\\d) (AM|PM)\\.`,
+);
+
+/** Codex drops the seconds of the reset time, so a rejection in the minute of the reset gives that minute. */
+const DROPPED_SECONDS_MS = 60_000;
+
+/** No update of Codex tells its limit text apart from the text of the model. The options are for the tests alone. */
+export function codexLimits(options: { now?: () => number; zone?: string } = {}): LimitWatch {
+  const { now = Date.now, zone = Intl.DateTimeFormat().resolvedOptions().timeZone } = options;
+
+  function resetsAt(message: unknown): string | undefined {
+    const match = typeof message === "string" ? TRY_AGAIN.exec(message) : null;
+    if (match === null) return undefined;
+    const [, monthName, day, year, hour, minute, half] = match;
+    const date = monthName === undefined
+      ? {}
+      : { year: Number(year), month: MONTHS.indexOf(monthName) + 1, day: Number(day) };
+    const hours = (Number(hour) % 12) + (half === "PM" ? 12 : 0);
+    return resetInstant(zone, { ...date, hour: hours, minute: Number(minute) }, now() - DROPPED_SECONDS_MS);
+  }
+
+  return {
+    failure(error) {
+      if (!(error instanceof RequestError) || !isRecord(error.data) || error.data.codexErrorInfo !== "usageLimitExceeded") {
+        return undefined;
+      }
+      const time = resetsAt(error.data.message);
+      return time === undefined ? {} : { resetsAt: time };
+    },
+    turnEndFrees: true,
+  };
+}
 
 function withoutAdapterOptions(env: AgentEnv): AgentEnv {
   return Object.fromEntries(
@@ -154,7 +187,7 @@ export function createCodexAdapter(options: { host?: AgentHost; commandTimeoutMs
       await import("@agentclientprotocol/codex-acp/dist/index.js");
     },
     filterUpdate: (update) => update,
-    limits: () => LIMITS,
+    limits: () => codexLimits(),
     stepSystemPrompt: CODEX_BACKGROUND_RULE,
     projectSystemPrompt: (tag) => `${CODEX_BACKGROUND_RULE}\n\n${projectChatContext(tag)}`,
     backgroundCommands: () => codexBackground(),

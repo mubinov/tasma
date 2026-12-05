@@ -135,6 +135,11 @@ export function agentOptionsPath(root: string): string {
   return join(root, "agent-options.json");
 }
 
+/** The file of the usage limit of each agent, from a root already expanded. */
+export function agentLimitsPath(root: string): string {
+  return join(root, "agent-limits.json");
+}
+
 /**
  * One path a file the user places states, against the directory holding that
  * file. An absolute path and a `~/` path each stand for themselves, which is

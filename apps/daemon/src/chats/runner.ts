@@ -42,6 +42,7 @@ import { readShellEnv } from "../agents/shell-env.js";
 import type { ShellEnv } from "../agents/shell-env.js";
 import type { Publish } from "../events/feed.js";
 import { causeOf, DaemonError } from "../http/failure.js";
+import type { AgentLimits } from "./agent-limits.js";
 import {
   AGENT_STEP_IDLE_MS,
   holdReason,
@@ -253,6 +254,11 @@ function unsentOf(texts: readonly string[]): Unsent[] {
   return texts.map((text) => ({ text }));
 }
 
+/** A text that the adapter can take as a command of the agent. */
+function isCommand(text: string): boolean {
+  return text.trimStart().startsWith("/");
+}
+
 type Run = RunningChat & {
   /** The picks that the session takes as it opens, in arrival order. */
   waiting: WaitingPick[];
@@ -308,6 +314,13 @@ type Run = RunningChat & {
    * the model, and no own turn.
    */
   settingOption: boolean;
+  /**
+   * Set from the send of a prompt that starts with a command of the agent until
+   * the check of its turn end, and cleared when a steer takes a text that is no
+   * command into that turn. An adapter can answer a command with no request to
+   * the model, so its output and its end show nothing about the limit of the agent.
+   */
+  commandPrompt: boolean;
   /**
    * The texts of the chat that no prompt and no steer has taken to the agent,
    * in log order. A new session takes every text.
@@ -436,6 +449,7 @@ function newRun(live: AnyLiveChat): Run {
     stopCheck: false,
     ownTurnStopped: false,
     settingOption: false,
+    commandPrompt: false,
     unsent: [],
     steering: new Set(),
     cancelAsked: false,
@@ -477,8 +491,10 @@ export function createChatRunner(options: {
   closeLimitMs?: number;
   /** The folder that holds the work folder of each refresh of the options. */
   optionsWorkParent?: string;
+  /** Where each limit of a chat and each output of its main agent goes. */
+  agentLimits?: AgentLimits;
 }): ChatRunner {
-  const { root, chats, adapters, env, defaults, agentOptions, publish } = options;
+  const { root, chats, adapters, env, defaults, agentOptions, publish, agentLimits } = options;
   const endGraceMs = options.endGraceMs ?? END_GRACE_MS;
   const jobHoldMs = options.jobHoldMs ?? JOB_HOLD_MS;
   const closeLimitMs = options.closeLimitMs ?? CLOSE_LIMIT_MS;
@@ -656,15 +672,20 @@ export function createChatRunner(options: {
   /**
    * Writes the change of the limit that one update gives. A limit with no time
    * never replaces a known time, and the notice of an option change clears nothing.
+   * The state of the agents takes each limit, also one that the chat holds.
    */
   function noteLimit(run: Run, signal: LimitSignal): void {
     if (signal === undefined) return;
+    const { agent } = run.live.chat;
     if (signal === "output") {
-      if (run.limit === undefined || run.settingOption) return;
+      if (run.settingOption) return;
+      if (!run.commandPrompt) agentLimits?.noteOutput(agent);
+      if (run.limit === undefined) return;
       run.limit = undefined;
       void append(run, { kind: "limit-cleared" });
       return;
     }
+    agentLimits?.noteLimit(agent, signal);
     const known = run.limit;
     const newTime = signal.resetsAt !== undefined && signal.resetsAt !== known?.resetsAt;
     if (known === undefined || newTime) writeLimit(run, signal);
@@ -674,7 +695,10 @@ export function createChatRunner(options: {
   async function fail(run: Run, reason: string, limit?: ChatLimit): Promise<void> {
     if (run.quiet) return;
     silence(run, couldNotRun(run.live, reason));
-    if (limit !== undefined && run.limit === undefined) writeLimit(run, limit);
+    if (limit !== undefined) {
+      agentLimits?.noteLimit(run.live.chat.agent, limit);
+      if (run.limit === undefined) writeLimit(run, limit);
+    }
     await append(run, { kind: "failed", reason });
     await endAgent(run);
   }
@@ -741,7 +765,9 @@ export function createChatRunner(options: {
   function steer(run: Run, session: AgentSession, entry: Unsent): void {
     const answered = session.steer(entry.text).then(
       (outcome) => {
-        if (outcome === "injected") run.unsent = run.unsent.filter((one) => one !== entry);
+        if (outcome !== "injected") return;
+        run.unsent = run.unsent.filter((one) => one !== entry);
+        if (!isCommand(entry.text)) run.commandPrompt = false;
       },
       (error: unknown) => {
         // The exit of the process reports a closed connection.
@@ -764,13 +790,22 @@ export function createChatRunner(options: {
     run.cancelAsked = false;
     const note = notes.get(run.live);
     notes.delete(run.live);
-    const result = await send(run, () => session.prompt(note === undefined ? text : `${note}\n\n${text}`));
-    if (result === undefined) return;
+    const prompt = note === undefined ? text : `${note}\n\n${text}`;
+    run.commandPrompt = isCommand(prompt);
+    const result = await send(run, () => session.prompt(prompt));
+    if (result === undefined) {
+      run.commandPrompt = false;
+      return;
+    }
     run.endCheck = true;
     const state = await backgroundState(run);
     // An injected text leaves `unsent` at the answer of its steer, which can come after the prompt result.
     await steersAnswered(run);
     run.endCheck = false;
+    if (!run.commandPrompt && run.limitWatch?.turnEndFrees === true && result.stopReason !== "cancelled") {
+      agentLimits?.noteOutput(run.live.chat.agent);
+    }
+    run.commandPrompt = false;
     if (run.unsent.length > 0 && !run.quiet) {
       // The run stays in its turn, for `close()`.
       if (stopping.signal.aborted) return;

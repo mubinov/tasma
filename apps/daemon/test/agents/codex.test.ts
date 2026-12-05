@@ -2,11 +2,11 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RequestError } from "@agentclientprotocol/sdk";
 import type { AcpObject } from "@tasma/protocol";
 import type { AgentLaunch } from "../../src/agents/adapter.js";
-import { codexAdapter, createCodexAdapter } from "../../src/agents/codex.js";
+import { codexAdapter, codexLimits, createCodexAdapter } from "../../src/agents/codex.js";
 import { CODEX_BACKGROUND_RULE } from "../../src/agents/codex-background.js";
 import { SESSION_ENV, target, untilGone } from "../helpers.js";
 
@@ -378,13 +378,32 @@ describe("codexAdapter.skillListed", () => {
 describe("codexAdapter.limits", () => {
   const TEXT = "You've hit your usage limit. Try again later.";
 
-  it("reads no update", () => {
+  it("reads no update, and frees the agent at the end of a turn", () => {
     expect(codexAdapter.limits?.()).not.toHaveProperty("update");
+    expect(codexAdapter.limits?.().turnEndFrees).toBe(true);
   });
 
   it("gives a limit with no reset time for a rejection of Codex for a usage limit", () => {
     expect(codexAdapter.limits?.().failure(RequestError.internalError({ message: TEXT, codexErrorInfo: "usageLimitExceeded" })))
       .toEqual({});
+  });
+
+  describe("on a machine in Tokyo at 5:00 AM", () => {
+    beforeEach(() => {
+      vi.stubEnv("TZ", "Asia/Tokyo");
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-01-15T20:00:00.000Z") });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    });
+
+    it("gives a reset time in the zone and at the clock of the machine", () => {
+      const error = RequestError.internalError({ message: "You've hit your usage limit. Try again at 3:04 PM.", codexErrorInfo: "usageLimitExceeded" });
+
+      expect(codexAdapter.limits?.().failure(error)).toEqual({ resetsAt: "2026-01-16T06:04:00.000Z" });
+    });
   });
 
   it.each<[string, unknown]>([
@@ -393,5 +412,64 @@ describe("codexAdapter.limits", () => {
     ["an error that is not a rejection", new Error(TEXT)],
   ])("gives nothing for %s", (_case, error) => {
     expect(codexAdapter.limits?.().failure(error)).toBeUndefined();
+  });
+});
+
+describe("codexLimits", () => {
+  /** 2:00 PM in Chicago, 5:00 AM of the next day in Tokyo. */
+  const TWO_PM = Date.parse("2026-01-15T20:00:00.000Z");
+
+  const CHICAGO = "America/Chicago";
+
+  function limitOf(message: unknown, options: { now?: number; zone?: string } = {}): unknown {
+    const { now = TWO_PM, zone = CHICAGO } = options;
+    const data = message === undefined ? { codexErrorInfo: "usageLimitExceeded" } : { message, codexErrorInfo: "usageLimitExceeded" };
+    return codexLimits({ now: () => now, zone }).failure(RequestError.internalError(data));
+  }
+
+  it.each<[string, string]>([
+    ["You've hit your usage limit. Try again at 3:04 PM.", "2026-01-15T21:04:00.000Z"],
+    ["You've hit your usage limit. Try again at 12:15 AM.", "2026-01-16T06:15:00.000Z"],
+    ["You've hit your usage limit. Try again at 12:30 PM.", "2026-01-16T18:30:00.000Z"],
+    ["You've hit your usage limit. Upgrade your plan or try again at Sep 12th, 2025 3:04 PM.", "2025-09-12T20:04:00.000Z"],
+    ["You've hit your usage limit. Try again at Jan 1st, 2027 9:00 AM.", "2027-01-01T15:00:00.000Z"],
+    ["You've hit your usage limit. Try again at Feb 22nd, 2027 12:00 AM.", "2027-02-22T06:00:00.000Z"],
+    ["You've hit your usage limit. Try again at Mar 3rd, 2027 12:30 PM.", "2027-03-03T18:30:00.000Z"],
+    ["You've hit your usage limit. Try again at Apr 4th, 2027 11:59 PM.", "2027-04-05T04:59:00.000Z"],
+  ])("reads the reset time of %s", (message, resetsAt) => {
+    expect(limitOf(message)).toEqual({ resetsAt });
+  });
+
+  it("gives the time of the current minute for a rejection in the minute of the text, not the next day", () => {
+    const message = "You've hit your usage limit. Try again at 3:04 PM.";
+
+    expect(limitOf(message, { now: Date.parse("2026-01-15T21:04:30.000Z") })).toEqual({ resetsAt: "2026-01-15T21:04:00.000Z" });
+  });
+
+  it("reads the time in the zone of its options", () => {
+    expect(limitOf("You've hit your usage limit. Try again at 3:04 PM.", { zone: "Asia/Tokyo" }))
+      .toEqual({ resetsAt: "2026-01-16T06:04:00.000Z" });
+  });
+
+  it.each<[string, unknown]>([
+    ["a text that says later", "You've hit your usage limit. Try again later."],
+    ["the text that asks to upgrade to Plus", "You've hit your usage limit. Upgrade to Plus to continue using Codex (https://example.com/plus)."],
+    ["a time with no AM or PM", "You've hit your usage limit. Try again at 15:04."],
+    ["no message", undefined],
+    ["a message that is not a string", 7],
+  ])("gives a limit with no reset time for %s", (_case, message) => {
+    expect(limitOf(message)).toEqual({});
+  });
+
+  it("gives a limit with no reset time for a zone that Intl does not know", () => {
+    expect(limitOf("You've hit your usage limit. Try again at 3:04 PM.", { zone: "Mars/Olympus_Mons" })).toEqual({});
+  });
+
+  it("reads a long text with no match in linear time", () => {
+    const message = `You've hit your usage limit.${" or try again at Sep 12th, 2025 ".repeat(20_000)}`;
+    const start = performance.now();
+
+    expect(limitOf(message)).toEqual({});
+    expect(performance.now() - start).toBeLessThan(500);
   });
 });

@@ -11,6 +11,7 @@ import type { AcpObject, ChatEvent, FeedEvent } from "@tasma/protocol";
 import type { AgentProcess } from "../../src/agents/acp.js";
 import type { AgentAdapter, AgentEnv, AgentLaunch } from "../../src/agents/adapter.js";
 import type { ShellEnv } from "../../src/agents/shell-env.js";
+import type { AgentLimits } from "../../src/chats/agent-limits.js";
 import { createChatRegistry } from "../../src/chats/registry.js";
 import type { IdleLimit } from "../../src/chats/idle.js";
 import type { ChatRegistry } from "../../src/chats/registry.js";
@@ -96,6 +97,8 @@ export type WorldOptions = {
   closeLimitMs?: number;
   /** Without it, the runner keeps the options of the agents in the file of the tree. */
   agentOptions?: AgentOptionsStore;
+  /** Without it, the runner gives the limits of the chats to no state. */
+  agentLimits?: AgentLimits;
 };
 
 /** A daemon over project ALPHA, whose folder is a directory, with the task ALPHA-1. */
@@ -146,6 +149,7 @@ export async function world(options: WorldOptions = {}): Promise<World> {
     agentOptions: options.agentOptions ?? openAgentOptions(root),
     publish,
     optionsWorkParent: workParent,
+    agentLimits: options.agentLimits,
   });
   onTestFinished(() => runner.close());
   return { root, folder, chats, runner, writes, feed, errors, processes: agents.processes, envs, server, workParent };

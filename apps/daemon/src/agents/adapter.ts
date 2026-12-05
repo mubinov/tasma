@@ -53,6 +53,8 @@ export type LimitWatch = {
   update?(update: AcpObject): LimitSignal;
   /** The limit when the error that a request of the agent ended with is a usage limit. */
   failure(error: unknown): ChatLimit | undefined;
+  /** Whether a prompt that is not a command and ends with no error, not cancelled, shows that the agent is free. */
+  turnEndFrees?: boolean;
 };
 
 export type AgentAdapter = {
