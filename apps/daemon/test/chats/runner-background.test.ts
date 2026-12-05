@@ -8,7 +8,7 @@ import type { LiveChat } from "../../src/chats/registry.js";
 import { logOf, logUntil, until } from "../helpers.js";
 import { actAsAdapter, modelOption, modeOption, text } from "../agents/fake-agent.js";
 import type { Script } from "../agents/fake-agent.js";
-import { chatState, endedByRunner, fakeAdapter, filtered, gate, NEXT, PICK, requestOf, START, world } from "./runner-world.js";
+import { chatState, endedByRunner, fakeAdapter, filtered, gate, heldTurns, NEXT, PICK, requestOf, START, world } from "./runner-world.js";
 import type { World, WorldOptions } from "./runner-world.js";
 
 const META = { systemPrompt: { append: "Mark each command." } };
@@ -44,6 +44,9 @@ const MARKER: SessionUpdate = { sessionUpdate: "usage_update", used: 1, size: 2,
 
 const PLAN: SessionUpdate = { sessionUpdate: "plan", entries: [] };
 
+/** The end of a command, with no turn of a message. */
+const COMMAND_END = { sessionUpdate: "tool_call_update", toolCallId: "call-7", status: "completed" } as const satisfies SessionUpdate;
+
 /** What Claude sends before the answer of a model change that leaves a mode the model does not support. */
 const NOTICE = text("The mode changed to Accept edits.");
 
@@ -64,7 +67,14 @@ type Control = {
   logs: ((cause: string) => void)[];
 };
 
-function backgroundAdapter(): { adapter: AgentAdapter; control: Control } {
+/** What the tracker of the control adapter has besides `note` and `running`. */
+type Tracks = {
+  /** With `false`, the tracker has no `ownTurnEnded`. */
+  ownTurns?: boolean;
+  commandEnded?: (update: AcpObject) => boolean;
+};
+
+function backgroundAdapter(tracks: Tracks = {}): { adapter: AgentAdapter; control: Control } {
   const control: Control = {
     planned: [],
     state: NOTHING,
@@ -83,7 +93,10 @@ function backgroundAdapter(): { adapter: AgentAdapter; control: Control } {
       control.logs.push(log);
       return {
         note: (update) => control.notes.push(update),
-        ownTurnEnded: (update) => update.sessionUpdate === "usage_update" && update.cost !== undefined,
+        ...(tracks.ownTurns === false
+          ? {}
+          : { ownTurnEnded: (update: AcpObject) => update.sessionUpdate === "usage_update" && update.cost !== undefined }),
+        ...(tracks.commandEnded === undefined ? {} : { commandEnded: tracks.commandEnded }),
         async running() {
           control.checks += 1;
           const check = control.checks;
@@ -102,21 +115,27 @@ function backgroundAdapter(): { adapter: AgentAdapter; control: Control } {
 
 type Started = World & { live: LiveChat; log: ChatEvent[]; control: Control };
 
+type StartOptions = WorldOptions & { tracks?: Tracks };
+
 /**
  * A chat whose first turn has ended, with an idle limit of `LIMIT_MS`. Its
  * first check can run before the turn end is read, so `prepare` sets the
  * checks up before the start.
  */
-async function started(options: WorldOptions = {}, prepare: (control: Control) => void = () => {}): Promise<Started> {
-  const { adapter, control } = backgroundAdapter();
+async function started(
+  options: StartOptions = {},
+  prepare: (control: Control) => void = () => {},
+): Promise<Started> {
+  const { tracks, ...worldOptions } = options;
+  const { adapter, control } = backgroundAdapter(tracks);
   prepare(control);
-  const setup = await world({ adapter, idleLimit: async () => LIMIT_MS, ...options });
+  const setup = await world({ adapter, idleLimit: async () => LIMIT_MS, ...worldOptions });
   const live = await setup.runner.start(START);
   const log = await logUntil(live, "turn-end");
   return { ...setup, live, log, control };
 }
 
-async function withJob(options: WorldOptions = {}): Promise<Started> {
+async function withJob(options: StartOptions = {}): Promise<Started> {
   return started(options, (control) => (control.state = JOB_RUNS));
 }
 
@@ -301,6 +320,26 @@ describe("createChatRunner with the background commands of the adapter", () => {
       expect(setup.log.slice(-2)).toEqual([WAITS, { kind: "turn-end", stopReason: "end_turn" }]);
       expect(setup.live.chat.state).toBe("working");
       expect(setup.feed.filter((event) => event.kind === "chat")).not.toContainEqual(chatState("needs-you"));
+    });
+
+    it("lists in the turn end the call of each job that runs, and no other command", async () => {
+      const running = [{ ...JOB, toolCallId: "call-1" }, { ...SERVICE, toolCallId: "call-2" }, JOB, { ...JOB, toolCallId: "call-3" }];
+      const setup = await started(LONG_LIMIT, (control) => (control.state = { running, jobsEnded: 0 }));
+
+      expect(setup.log.at(-1)).toEqual({ kind: "turn-end", stopReason: "end_turn", jobs: ["call-1", "call-3"] });
+    });
+
+    it("lists the call of a job that runs in the turn end of a cancelled turn", async () => {
+      const { adapter, control } = backgroundAdapter();
+      control.state = { running: [{ ...JOB, toolCallId: "call-1" }], jobsEnded: 0 };
+      const setup = await world({ adapter, script: heldTurns().script, ...LONG_LIMIT });
+      const live = await setup.runner.start(START);
+      await until(() => setup.processes[0]?.prompts.length === 1, "the turn ran");
+
+      await setup.runner.cancel(live, CANCEL);
+      const log = await logUntil(live, "turn-end");
+
+      expect(log.slice(-2)).toEqual([WAITS, { kind: "turn-end", stopReason: "cancelled", jobs: ["call-1"] }]);
     });
 
     it.each<[string, BackgroundState]>([
@@ -850,6 +889,77 @@ describe("createChatRunner with the background commands of the adapter", () => {
     expect(log).toEqual([...before, filtered(text("Hello") as unknown as AcpObject)]);
     expect(setup.processes[0]?.cancels).toEqual([]);
     expect(live.chat.state).toBe("needs-you");
+  });
+
+  describe("with a tracker that has commandEnded and no ownTurnEnded", () => {
+    const TRACKS: Tracks = { ownTurns: false, commandEnded: (update) => update.toolCallId === COMMAND_END.toolCallId };
+
+    it("opens no own turn for output after the turn, and the chat still needs the user", async () => {
+      const setup = await started({ ...LONG_LIMIT, tracks: TRACKS });
+
+      const log = await agentSends(setup, text("The tests passed"));
+
+      expect(backgroundEvents(log)).toEqual([]);
+      expect(setup.live.chat.state).toBe("needs-you");
+    });
+
+    it("writes the end of a job before the idle limit, gives one more limit after it, and then stops the agent", async () => {
+      const options = { tracks: TRACKS, idleLimit: async () => 400 };
+      const setup = await withJob(options);
+      expect(backgroundEvents(setup.log)).toEqual([WAITS]);
+      setup.control.state = { running: [], jobsEnded: 1 };
+
+      await setup.processes[0]?.update(COMMAND_END);
+      const log = await logUntil(setup.live, "background");
+
+      expect(log.slice(setup.log.length)).toEqual([filtered(COMMAND_END as unknown as AcpObject), CLEAR]);
+      expect(setup.control.checks).toBe(2);
+      expect(setup.live.chat.state).toBe("needs-you");
+      await stopped(setup);
+      expect(setup.control.checks).toBe(4);
+      expect(await logOf(setup.live)).toEqual(log);
+    });
+
+    it("runs no check at the end of a command while no job is written", async () => {
+      const setup = await started({ ...LONG_LIMIT, tracks: TRACKS });
+      const { checks } = setup.control;
+
+      const log = await agentSends(setup, COMMAND_END);
+      await sleep(20);
+
+      expect(setup.control.checks).toBe(checks);
+      expect(backgroundEvents(log)).toEqual([]);
+    });
+
+    it("writes nothing for the check of the end of a command when a message arrives during it", async () => {
+      const options = { ...LONG_LIMIT, script: SECOND_TURN_HELD, tracks: TRACKS };
+      const setup = await withJob(options);
+      const open = await holdNextCheck(setup, () => agentSends(setup, COMMAND_END));
+
+      await setup.runner.message(setup.live, NEXT);
+      const log = await logOf(setup.live);
+      open();
+      await sleep(20);
+
+      expect(await logOf(setup.live)).toEqual(log);
+      expect(log.at(-1)).toEqual({ kind: "user", ...NEXT });
+    });
+
+    it("runs no check during a turn of a message, at the end of a command or at the idle limit", async () => {
+      const options = { script: SECOND_TURN_HELD, tracks: TRACKS };
+      const setup = await withJob(options);
+      await setup.runner.message(setup.live, NEXT);
+      await until(() => setup.processes[0]?.prompts.length === 2, "the agent got the message");
+      await setup.live.written();
+      const before = await logOf(setup.live);
+      const { checks } = setup.control;
+
+      await agentSends(setup, COMMAND_END);
+      await sleep(200);
+
+      expect(setup.control.checks).toBe(checks);
+      expect(await logOf(setup.live)).toEqual([...before, filtered(COMMAND_END as unknown as AcpObject)]);
+    });
   });
 
   describe("during a check", () => {

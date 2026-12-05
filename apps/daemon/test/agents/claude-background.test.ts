@@ -387,6 +387,6 @@ describe("claudeBackground.ownTurnEnded", () => {
     ["a usage update whose cost is no object", { sessionUpdate: "usage_update", cost: 1 }, false],
     ["another update with a cost", { sessionUpdate: "agent_message_chunk", cost: COST }, false],
   ])("reads %s", (_case, update, ended) => {
-    expect(tracker().background.ownTurnEnded(update)).toBe(ended);
+    expect(tracker().background.ownTurnEnded?.(update)).toBe(ended);
   });
 });

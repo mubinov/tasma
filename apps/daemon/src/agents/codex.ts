@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { RequestError } from "@agentclientprotocol/sdk";
 import type { AgentAdapter, AgentEnv, LimitWatch } from "./adapter.js";
+import { CODEX_BACKGROUND_RULE, codexBackground } from "./codex-background.js";
 import {
   adapterLaunch,
   childEnv,
@@ -154,7 +155,9 @@ export function createCodexAdapter(options: { host?: AgentHost; commandTimeoutMs
     },
     filterUpdate: (update) => update,
     limits: () => LIMITS,
-    projectSystemPrompt: projectChatContext,
+    stepSystemPrompt: CODEX_BACKGROUND_RULE,
+    projectSystemPrompt: (tag) => `${CODEX_BACKGROUND_RULE}\n\n${projectChatContext(tag)}`,
+    backgroundCommands: () => codexBackground(),
     // Codex keeps a thread with no turn in memory alone, so the session of a refresh leaves nothing on disk.
     optionsSessionMeta: {},
     // A background terminal of Codex runs in a process session of its own, out of reach of the kill of the group.

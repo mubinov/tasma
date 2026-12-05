@@ -70,7 +70,12 @@ export type ChatTool = {
   /** The ACP `ToolKind`, "other" when the agent gives none. */
   kind: string;
   status: "pending" | "in_progress" | "completed" | "failed";
-  /** A turn ended while the tool was pending or in progress. */
+  /**
+   * A turn ended while the tool was pending or in progress. A tool that the
+   * turn end lists in `jobs` runs a job in the background: it gets the flag
+   * only when the job wait ends, the agent stops, or a later turn end does not
+   * list it.
+   */
   stopped: boolean;
   /** The `at` of the entry that added the tool, or of the last answer to its permission or its question. */
   startedAt: string;
@@ -161,9 +166,17 @@ export const CHAT_VIEW_START: ChatView = { seq: 0, fold: CHAT_START, messages: [
 
 /**
  * One entry as the fold applies it: the list it changes, whether a turn ran
- * before it, whether that turn was an own turn, and the requests that were open.
+ * before it, whether that turn was an own turn, whether a `[job]` ran, and the
+ * requests that were open.
  */
-type Step = { messages: ChatMessage[]; entry: ChatEntry; running: boolean; ownTurn: boolean; open: readonly string[] };
+type Step = {
+  messages: ChatMessage[];
+  entry: ChatEntry;
+  running: boolean;
+  ownTurn: boolean;
+  job: boolean;
+  open: readonly string[];
+};
 
 /** A part that a search found, with the value that the search took from it. */
 type Found<T> = { index: number; message: ChatAgentMessage; position: number; part: ChatPart; value: T };
@@ -197,7 +210,7 @@ export function foldChatEntries(view: ChatView, entries: readonly ChatEntry[]): 
       continue;
     }
     messages ??= [...view.messages];
-    applyEvent({ messages, entry, running: turnRuns(fold), ownTurn: fold.ownTurn, open: fold.open });
+    applyEvent({ messages, entry, running: turnRuns(fold), ownTurn: fold.ownTurn, job: fold.job, open: fold.open });
     options = foldOptions(options, entry.event);
     fold = foldChat(fold, entry.event);
     seq = entry.seq;
@@ -300,7 +313,7 @@ function applyEvent(step: Step): void {
       if (event.stopReason !== "end_turn") {
         addNotice(step, { kind: "stopped", stopReason: event.stopReason });
       }
-      endTurn(messages);
+      endTurn(messages, event.jobs);
       break;
     case "background":
       if (event.stopReason !== undefined) {
@@ -314,6 +327,8 @@ function applyEvent(step: Step): void {
         } else {
           endTurn(messages);
         }
+      } else if (step.job && !event.job && !step.running) {
+        changeParts(messages, stopPart);
       }
       break;
     case "failed":
@@ -717,30 +732,43 @@ function withQuestion(part: ChatPart, question: ChatQuestion, at: string): ChatP
   return part.type === "tool" ? { type: "tool", tool: { ...part.tool, question, startedAt: at } } : { type: "question", question };
 }
 
-/** Ends the open requests and stops the running tools of all messages, and closes the open message. */
-function endTurn(messages: ChatMessage[]): void {
-  for (const [index, message] of messages.entries()) {
-    if (message.role === "assistant") {
-      const parts = endParts(message.parts);
-      if (parts !== message.parts) {
-        messages[index] = { ...message, parts };
-      }
-    }
-  }
+/** Ends the open requests of all messages, stops their running tools except `jobs`, and closes the open message. */
+function endTurn(messages: ChatMessage[], jobs: readonly string[] = []): void {
+  changeParts(messages, (part) => endPart(part, jobs));
   closeOpen(messages);
 }
 
-function endParts(parts: readonly ChatPart[]): readonly ChatPart[] {
-  let changed = false;
-  const next = parts.map((part) => {
-    const ended = endPart(part);
-    changed ||= ended !== part;
-    return ended;
-  });
-  return changed ? next : parts;
+/** Changes each part of each agent message. A message with no changed part keeps its identity. */
+function changeParts(messages: ChatMessage[], change: (part: ChatPart) => ChatPart): void {
+  for (const [index, message] of messages.entries()) {
+    if (message.role !== "assistant") {
+      continue;
+    }
+    let changed = false;
+    const parts = message.parts.map((part) => {
+      const next = change(part);
+      changed ||= next !== part;
+      return next;
+    });
+    if (changed) {
+      messages[index] = { ...message, parts };
+    }
+  }
 }
 
-function endPart(part: ChatPart): ChatPart {
+function stopTool(tool: ChatTool): ChatTool {
+  return !tool.stopped && (tool.status === "pending" || tool.status === "in_progress") ? { ...tool, stopped: true } : tool;
+}
+
+function stopPart(part: ChatPart): ChatPart {
+  if (part.type !== "tool") {
+    return part;
+  }
+  const tool = stopTool(part.tool);
+  return tool === part.tool ? part : { type: "tool", tool };
+}
+
+function endPart(part: ChatPart, jobs: readonly string[]): ChatPart {
   if (part.type === "question" && part.question.state === "open") {
     return { type: "question", question: { ...part.question, state: "ended" } };
   }
@@ -748,10 +776,7 @@ function endPart(part: ChatPart): ChatPart {
     return part;
   }
 
-  let { tool } = part;
-  if (!tool.stopped && (tool.status === "pending" || tool.status === "in_progress")) {
-    tool = { ...tool, stopped: true };
-  }
+  let tool = jobs.includes(part.tool.id) ? part.tool : stopTool(part.tool);
   if (tool.permission?.state === "open") {
     tool = { ...tool, permission: { ...tool.permission, state: "ended" } };
   }

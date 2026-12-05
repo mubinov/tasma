@@ -29,6 +29,8 @@ const PROJECT_START = { tag: "ALPHA", title: "Plan the release", agent: "claude"
 
 const USER_MESSAGE = { text: PROJECT_START.text, client: PROJECT_START.client } as const;
 
+const STEP_PROMPT = "Mark each command.";
+
 const USER_EVENT: ChatEvent = { kind: "user", ...USER_MESSAGE };
 
 function projectChatEvents(feed: FeedEvent[]): FeedEvent[] {
@@ -464,6 +466,15 @@ describe("the system prompt of a project chat", () => {
     expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [], systemPrompt: fieldOf("BETA") }]);
   });
 
+  it("is the text of the project also when the adapter has a text of a step chat", async () => {
+    const adapter = { ...withSystemPrompt(), stepSystemPrompt: STEP_PROMPT };
+    const { runner, processes, folder } = await world({ adapter });
+    const live = await runner.startProjectChat(PROJECT_START);
+    await logUntil(live, "turn-end");
+
+    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [], systemPrompt: fieldOf("ALPHA") });
+  });
+
   it("is not sent on the new and the resumed session of a step chat", async () => {
     const { runner, processes, folder } = await world({ adapter: withSystemPrompt() });
     const live = await runner.start(START);
@@ -475,6 +486,23 @@ describe("the system prompt of a project chat", () => {
 
     expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [] });
     expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [] }]);
+  });
+});
+
+describe("the system prompt of a step chat", () => {
+  it("opens the session with the text of the adapter, and resumes it with the same text in the next process", async () => {
+    const adapter = { ...fakeAdapter().adapter, stepSystemPrompt: STEP_PROMPT };
+    const { runner, processes, folder } = await world({ adapter });
+    const live = await runner.start(START);
+    await logUntil(live, "turn-end");
+
+    await runner.stop(live);
+    await runner.message(live, NEXT);
+    await until(() => processes[1]?.prompts.length === 1, "the agent got the message");
+
+    const systemPrompt = { mode: "append", content: [{ type: "text", text: STEP_PROMPT }] };
+    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [], systemPrompt });
+    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [], systemPrompt }]);
   });
 });
 

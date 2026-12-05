@@ -28,7 +28,9 @@ export type AcpObject = Readonly<Record<string, unknown>>;
  * One event of a chat log. `request` is the id the daemon gives to a
  * permission request or a question, so that its resolution names it. `client`
  * names the client that sent a message or an answer; a resolution without it
- * was made by the daemon. In `background`, `job` and `ownTurn` are as in
+ * was made by the daemon. `jobs` of `turn-end` holds the ACP `toolCallId` of
+ * each open tool call that runs a `job` in the background when the turn ends;
+ * it is absent when there is none. In `background`, `job` and `ownTurn` are as in
  * `ChatFold`, and `stopReason` is present only when the user stopped the own turn.
  * `limit` means that a usage limit stopped the agent, and `resetsAt` is an ISO
  * 8601 time with a UTC offset. `limit-cleared` means that the main agent gave
@@ -41,7 +43,7 @@ export type ChatEvent
     | { kind: "permission-resolved"; request: string; outcome: AcpObject; client?: string }
     | { kind: "question"; request: string; question: AcpObject }
     | { kind: "question-resolved"; request: string; answer: AcpObject; client?: string }
-    | { kind: "turn-end"; stopReason: string }
+    | { kind: "turn-end"; stopReason: string; jobs?: string[] }
     | { kind: "background"; job: boolean; ownTurn: boolean; stopReason?: string }
     | { kind: "failed"; reason: string }
     | { kind: "interrupted" }

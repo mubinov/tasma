@@ -275,7 +275,7 @@ describe.skipIf(process.env.TASMA_REAL_CLAUDE !== "1")("a chat with the real Cla
     const waits = log.findIndex((event) => event.kind === "background" && event.job && !event.ownTurn);
     const own = log.findIndex((event) => event.kind === "background" && event.ownTurn);
     const background = claudeAdapter.backgroundCommands?.(() => {});
-    const marker = log.findIndex((event, index) => index > own && event.kind === "update" && background?.ownTurnEnded(event.update) === true);
+    const marker = log.findIndex((event, index) => index > own && event.kind === "update" && background?.ownTurnEnded?.(event.update) === true);
     const clear = log.findIndex((event) => event.kind === "background" && !event.job && !event.ownTurn);
     expect(waits).toBeGreaterThanOrEqual(0);
     expect(log[waits + 1]).toMatchObject({ kind: "turn-end" });

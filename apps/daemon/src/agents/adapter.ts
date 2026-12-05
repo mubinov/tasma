@@ -17,8 +17,12 @@ export type AgentLaunch = { command: string; args: string[]; env: AgentEnv };
  */
 export type LaunchResult = AgentLaunch | { missing: string } | { failed: string };
 
-/** A command that the agent started in the background and that still runs. */
-export type RunningCommand = { mark: "job" | "service" | undefined; name: string };
+/**
+ * A command that the agent started in the background and that still runs.
+ * `toolCallId`: the open ACP tool call that runs the command, when the agent
+ * keeps one open for it.
+ */
+export type RunningCommand = { mark: "job" | "service" | undefined; name: string; toolCallId?: string };
 
 /** `jobsEnded`: the `job` commands that this check found ended. A later check does not count them again. */
 export type BackgroundState = { running: RunningCommand[]; jobsEnded: number };
@@ -26,10 +30,19 @@ export type BackgroundState = { running: RunningCommand[]; jobsEnded: number };
 export type BackgroundCommands = {
   /** Reads one session update of the agent, before `filterUpdate` drops a part of it. */
   note(update: AcpObject): void;
-  /** A command that it cannot check counts as not running. */
+  /**
+   * A command that it cannot check counts as not running. The runner calls it
+   * only while no prompt is open, so a command that is open at a call runs in
+   * the background.
+   */
   running(): Promise<BackgroundState>;
-  /** Whether the update marks the end of an own turn of the agent. */
-  ownTurnEnded(update: AcpObject): boolean;
+  /**
+   * Whether the update marks the end of an own turn of the agent. With no
+   * member, the runner tracks no own turn of the agent.
+   */
+  ownTurnEnded?(update: AcpObject): boolean;
+  /** Whether the update ended a command that a call of `running()` found running. The runner calls it after `note`. */
+  commandEnded?(update: AcpObject): boolean;
 };
 
 /** What a limit watch gives for one update: a limit message, other output of the main agent, or nothing. */
@@ -77,6 +90,11 @@ export type AgentAdapter = {
   sessionMeta?: AcpObject;
   /** The `_meta` of `session/new` and `session/resume` of a project chat. */
   projectSessionMeta?(tag: string): AcpObject;
+  /**
+   * The text that `session/new` and `session/resume` of a step chat append to
+   * the system prompt, in the standard ACP field `systemPrompt`.
+   */
+  stepSystemPrompt?: string;
   /**
    * The text that `session/new` and `session/resume` of a project chat append
    * to the system prompt, in the standard ACP field `systemPrompt`.

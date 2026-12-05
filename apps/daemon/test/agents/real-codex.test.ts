@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { AnyMessage } from "@agentclientprotocol/sdk";
 import { openAgentDefaults, openAgentOptions } from "@tasma/engine";
@@ -135,19 +135,64 @@ function isToolCall(event: ChatEvent): boolean {
   return event.kind === "update" && event.update.sessionUpdate === "tool_call";
 }
 
-/** A `sleep` with a duration of about ten days that no other process has, and its end after the test. */
-function sleepMarker(): string {
-  const marker = `sleep ${String(860_000 + Math.floor(Math.random() * 10_000))}`;
+function titleOf(event: ChatEvent | undefined): string {
+  return event?.kind === "update" && typeof event.update.title === "string" ? event.update.title : "";
+}
+
+/** The tool call whose title holds `marker`. */
+function markerCall(log: ChatEvent[], marker: string): ChatEvent | undefined {
+  return log.find((event) => isToolCall(event) && titleOf(event).includes(marker));
+}
+
+function endsCall(event: ChatEvent, call: ChatEvent | undefined): boolean {
+  return event.kind === "update"
+    && event.update.sessionUpdate === "tool_call_update"
+    && event.update.status === "completed"
+    && call?.kind === "update"
+    && event.update.toolCallId === call.update.toolCallId;
+}
+
+const JOB_ENDED: ChatEvent = { kind: "background", job: false, ownTurn: false };
+
+/** Kills the processes of `marker` after the test. */
+function killedAfter(marker: string): string {
   onTestFinished(() => run("pkill", ["-f", marker]).then(() => undefined, () => undefined));
   return marker;
 }
 
+/** A `sleep` with a duration of about ten days that no other process has. */
+function sleepMarker(): string {
+  return killedAfter(`sleep ${String(860_000 + Math.floor(Math.random() * 10_000))}`);
+}
+
+/** A `sleep` with a duration of about 75 s that no other process has. */
+function jobMarker(): string {
+  return killedAfter(`sleep 75.${String(100_000 + Math.floor(Math.random() * 900_000))}`);
+}
+
 function backgroundPrompt(marker: string): string {
   return [
-    `Start the shell command \`${marker}\` with your command tool, as it is: no \`&\`, no \`nohup\`, no other wrapper.`,
+    `Start the shell command \`${marker}\` with your command tool, with no \`&\`, no \`nohup\` and no other wrapper.`,
+    "The command stands for a dev server that runs until something stops it, so mark it as a service:",
+    "end the command line with the shell comment `# [service]`.",
     "Give the tool a short yield time, and do not wait for the command to finish:",
     "when the tool returns while the command still runs, leave it running and reply with the single word: started",
   ].join(" ");
+}
+
+/** The message gives no mark: the rule of the system prompt must make Codex add it. */
+function jobPrompt(marker: string): string {
+  return [
+    `Start the shell command \`${marker}\` with your command tool, as a job that ends by itself.`,
+    "Follow the rules of this application for commands that you do not wait for.",
+    "Give the tool a short yield time, and do not wait for the command to finish:",
+    "when the tool returns while the command still runs, leave it running and reply with the single word: started",
+  ].join(" ");
+}
+
+/** Waits until the log has an event that `holds` takes, for up to `ms`, and gives the time it was first read. */
+async function seenAt(live: LiveChat, ms: number, holds: (event: ChatEvent) => boolean): Promise<number | undefined> {
+  return (await within(ms, async () => (await logOf(live)).some(holds))) ? Date.now() : undefined;
 }
 
 /** Every file under `folder`, or none when it does not exist. */
@@ -351,13 +396,58 @@ describe.skipIf(process.env.TASMA_REAL_CODEX !== "1")("a chat with the real Code
     const marker = sleepMarker();
     const { runner } = await world(codexAdapter, { idleLimit: async () => limitMs });
     const live = await start(runner, backgroundPrompt(marker));
-    await answered(live);
+    const log = await answered(live);
 
+    expect(titleOf(markerCall(log, marker))).toMatch(/# \[service\]$/);
+    expect(log.find((event) => event.kind === "turn-end")).not.toHaveProperty("jobs");
     expect(await runs(marker)).toBe(true);
     expect(await within(limitMs + 30_000, () => runner.running(live) === undefined)).toBe(true);
 
     expect(await within(10_000, async () => !(await runs(marker)))).toBe(true);
   }, 3 * TURN_MS);
+
+  it("holds the idle stop while a background job runs, and shows its end at once", async () => {
+    const limitMs = 20_000;
+    const marker = jobMarker();
+    const { runner } = await world(codexAdapter, { idleLimit: async () => limitMs });
+    const live = await start(runner, jobPrompt(marker));
+    const first = await answered(live);
+    const call = markerCall(first, marker);
+
+    expect(titleOf(call)).toMatch(/# \[job\]$/);
+    expect(first.slice(0, first.findIndex((event) => event.kind === "turn-end")))
+      .toContainEqual({ kind: "background", job: true, ownTurn: false });
+    expect(first.find((event) => event.kind === "turn-end"))
+      .toMatchObject({ jobs: [call?.kind === "update" ? call.update.toolCallId : undefined] });
+    expect(await runs(marker)).toBe(true);
+
+    await new Promise((resolve) => setTimeout(resolve, limitMs + 5000));
+    expect(await runs(marker)).toBe(true);
+    expect(runner.running(live)).toBeDefined();
+    expect(await logOf(live)).not.toContainEqual(JOB_ENDED);
+
+    const endedAt = await seenAt(live, 2 * TURN_MS, (event) => endsCall(event, call));
+    const clearedAt = await seenAt(live, 10_000, (event) => isDeepStrictEqual(event, JOB_ENDED));
+    expect(endedAt).toBeDefined();
+    expect((clearedAt ?? Infinity) - (endedAt ?? 0)).toBeLessThan(5000);
+    const log = await logOf(live);
+    const turnEnd = log.findIndex((event) => event.kind === "turn-end");
+    const end = log.findIndex((event) => endsCall(event, call));
+    expect(end).toBeGreaterThan(turnEnd);
+    expect(log.findIndex((event) => isDeepStrictEqual(event, JOB_ENDED))).toBeGreaterThan(end);
+
+    expect(await within(2 * limitMs + 30_000, () => runner.running(live) === undefined)).toBe(true);
+  }, 4 * TURN_MS);
+
+  it("marks no command that it waits for", async () => {
+    const { runner } = await world(codexAdapter);
+    const live = await start(runner, `Run the shell command \`echo ${WORD}\`, wait for it, and reply with its output alone.`);
+    const log = await answered(live);
+    const call = markerCall(log, WORD);
+
+    expect(call).toBeDefined();
+    expect(JSON.stringify(call)).not.toMatch(/\[(job|service)\]/);
+  }, 2 * TURN_MS);
 
   it("ends a background terminal of the chat at the daemon stop", async () => {
     const marker = sleepMarker();

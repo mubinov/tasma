@@ -1,19 +1,18 @@
 // The commands that Claude runs in the background for one agent process: each
 // Bash command with `run_in_background` and each Monitor, with the mark that
-// `BACKGROUND_RULE` asks for, and whether it still runs.
+// `CLAUDE_BACKGROUND_RULE` asks for, and whether it still runs.
 
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import type { AcpObject } from "@tasma/protocol";
 import type { BackgroundCommands, BackgroundState, RunningCommand } from "./adapter.js";
+import { commandName, oneLine } from "./background-name.js";
 
-export const BACKGROUND_RULE = "Rule of this application: every time you start a command in the background (the Bash tool with run_in_background, or the Monitor tool), give it a description that begins with one of two marks. Use [job] when the command ends by itself, for example tests or a build. Use [service] when the command runs until something stops it, for example a dev server or a watcher.";
+export const CLAUDE_BACKGROUND_RULE = "Rule of this application: every time you start a command in the background (the Bash tool with run_in_background, or the Monitor tool), give it a description that begins with one of two marks. Use [job] when the command ends by itself, for example tests or a build. Use [service] when the command runs until something stops it, for example a dev server or a watcher.";
 
 const LSOF = "/usr/sbin/lsof";
 
 const LSOF_TIMEOUT_MS = 5000;
-
-const NAME_LIMIT = 80;
 
 const MARK = /^\[(job|service)\]\s*/;
 
@@ -53,20 +52,11 @@ function stringOf(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-/**
- * A name goes into the prompt of the agent and into the failure reason, so it
- * must not break a line or reorder the text around it.
- */
-function oneLine(text: string | undefined): string {
-  return (text ?? "").replace(/[\s\p{Cc}‪-‮⁦-⁩]+/gu, " ").trim();
-}
-
 function described(command: Command): RunningCommand {
   const description = oneLine(command.description);
   const mark = MARK.exec(description);
   const rest = mark === null ? description : description.slice(mark[0].length);
-  const name = rest === "" ? oneLine(command.commandLine) : rest;
-  return { mark: mark?.[1] as RunningCommand["mark"], name: Array.from(name).slice(0, NAME_LIMIT).join("") };
+  return { mark: mark?.[1] as RunningCommand["mark"], name: commandName(rest === "" ? command.commandLine : rest) };
 }
 
 /**

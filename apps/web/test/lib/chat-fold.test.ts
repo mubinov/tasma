@@ -1588,4 +1588,105 @@ describe("foldChatEntries with a background event", () => {
     expect(view.messages).toHaveLength(1);
     expect(view.fold.status).toEqual({ state: "working" });
   });
+
+  describe("a tool that the turn end lists as a job", () => {
+    const OPEN_TOOLS = [
+      userMessage("Run the tests."),
+      toolCall({ toolCallId: "t1", kind: "execute", title: "npm test # [job]", status: "in_progress" }),
+      toolCall({ toolCallId: "t2", kind: "execute", title: "npm run dev # [service]", status: "in_progress" }),
+      background({ job: true }),
+    ];
+
+    const JOB_TURN = [...OPEN_TOOLS, turnEnd("end_turn", ["t1"])];
+
+    it("keeps its status, while the other open tools stop and the message of the turn closes", () => {
+      const view = foldEvents(JOB_TURN);
+
+      expect(toolsOf(view).map(({ id, status, stopped }) => [id, status, stopped])).toEqual([
+        ["t1", "in_progress", false],
+        ["t2", "in_progress", true],
+      ]);
+      expect(agentAt(view, 1)).toMatchObject({ open: false, running: false });
+      expect(view.fold.status).toEqual({ state: "working" });
+    });
+
+    it.each(["cancelled", "max_tokens"])("keeps its status at a turn end with %s", (stopReason) => {
+      const view = foldEvents([...OPEN_TOOLS, turnEnd(stopReason, ["t1"])]);
+
+      expect(toolsOf(view).map(({ id, stopped }) => [id, stopped])).toEqual([
+        ["t1", false],
+        ["t2", true],
+      ]);
+    });
+
+    it.each(["completed", "failed"] as const)("shows a later update with %s as its end", (status) => {
+      const view = foldEvents([...JOB_TURN, toolCallUpdate({ toolCallId: "t1", status }), background()]);
+
+      expect(toolOf(view, "t1")).toMatchObject({ status, stopped: false });
+      expect(view.messages).toHaveLength(2);
+    });
+
+    it("stops at the end of the job wait with no end of the tool", () => {
+      const view = foldEvents([...JOB_TURN, background()]);
+
+      expect(toolOf(view, "t1").stopped).toBe(true);
+    });
+
+    it.each<[string, ChatEvent]>([
+      ["a failure", { kind: "failed", reason: "The agent exited." }],
+      ["an interrupt", { kind: "interrupted" }],
+      ["a move outside", { kind: "continued-outside", where: "terminal" }],
+    ])("stops at %s", (_name, event) => {
+      const view = foldEvents([...JOB_TURN, event]);
+
+      expect(toolOf(view, "t1").stopped).toBe(true);
+    });
+
+    it("keeps its status through a next turn whose end lists it again", () => {
+      const view = foldEvents([
+        ...JOB_TURN,
+        userMessage("Status?"),
+        textChunk("Still running."),
+        background({ job: true }),
+        turnEnd("cancelled", ["t1"]),
+      ]);
+
+      expect(toolOf(view, "t1").stopped).toBe(false);
+    });
+
+    it("stops at the end of a next turn that does not list it", () => {
+      const view = foldEvents([...JOB_TURN, userMessage("Status?"), turnEnd()]);
+
+      expect(toolOf(view, "t1").stopped).toBe(true);
+    });
+
+    it("keeps its message as it is when a job wait with no open tool ends", () => {
+      const before = foldEvents([userMessage("Go."), toolCall({ toolCallId: "t1", status: "completed" }), background({ job: true }), turnEnd()]);
+      const view = foldEvents([background()], before);
+
+      expect(view.messages[1]).toBe(before.messages[1]);
+    });
+  });
+
+  it.each(["end_turn", "cancelled"])("stops each open tool at a turn end with %s that lists no job, also while a job runs", (stopReason) => {
+    const view = foldEvents([
+      userMessage("Run the tests."),
+      toolCall({ toolCallId: "t1", kind: "execute", title: "npm test", status: "in_progress" }),
+      background({ job: true }),
+      turnEnd(stopReason),
+    ]);
+
+    expect(toolOf(view, "t1").stopped).toBe(true);
+  });
+
+  it("keeps a running tool of an own turn when the job ends during the own turn", () => {
+    const view = foldEvents([
+      ...ENDED,
+      background({ job: true, ownTurn: true }),
+      toolCall({ toolCallId: "t1", title: "Read", status: "in_progress" }),
+      background({ ownTurn: true }),
+    ]);
+
+    expect(toolOf(view, "t1").stopped).toBe(false);
+  });
 });

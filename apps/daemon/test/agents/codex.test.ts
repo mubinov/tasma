@@ -7,6 +7,7 @@ import { RequestError } from "@agentclientprotocol/sdk";
 import type { AcpObject } from "@tasma/protocol";
 import type { AgentLaunch } from "../../src/agents/adapter.js";
 import { codexAdapter, createCodexAdapter } from "../../src/agents/codex.js";
+import { CODEX_BACKGROUND_RULE } from "../../src/agents/codex-background.js";
 import { SESSION_ENV, target, untilGone } from "../helpers.js";
 
 /** Counts the evaluations of the adapter entry. The real entry would serve ACP over the stdio of the test worker. */
@@ -72,15 +73,32 @@ describe("codexAdapter", () => {
     expect(codexAdapter.projectSessionGone).toBe("Codex no longer has the conversation of this chat. Start a new chat.");
   });
 
-  it("has no session meta and no check of background commands", () => {
+  it("has no session meta", () => {
     expect(codexAdapter).not.toHaveProperty("sessionMeta");
     expect(codexAdapter).not.toHaveProperty("projectSessionMeta");
-    expect(codexAdapter).not.toHaveProperty("backgroundCommands");
   });
 
-  it("appends the context of the project to the system prompt of a project chat", () => {
+  it("appends the background rule to the system prompt of a step chat", () => {
+    expect(codexAdapter.stepSystemPrompt).toBe(CODEX_BACKGROUND_RULE);
+  });
+
+  it("has a rule that asks for both marks at the end of the command line", () => {
+    expect(CODEX_BACKGROUND_RULE).toContain("`npm test # [job]`");
+    expect(CODEX_BACKGROUND_RULE).toContain("`npm run dev # [service]`");
+  });
+
+  it("gives a new tracker of background commands for each process", async () => {
+    const first = codexAdapter.backgroundCommands?.(() => {});
+    first?.note({ sessionUpdate: "tool_call", toolCallId: "call-1", kind: "execute", status: "in_progress", title: "pnpm test # [job]" });
+
+    expect(await first?.running()).toEqual({ running: [{ mark: "job", name: "pnpm test", toolCallId: "call-1" }], jobsEnded: 0 });
+    expect(await codexAdapter.backgroundCommands?.(() => {}).running()).toEqual({ running: [], jobsEnded: 0 });
+  });
+
+  it("appends the background rule and then the context of the project to the system prompt of a project chat", () => {
     expect(codexAdapter.projectSystemPrompt?.("ALPHA")).toBe(
-      "This chat runs in the Tasma app, a local task manager. The chat belongs to the Tasma project with the tag "
+      `${CODEX_BACKGROUND_RULE}\n\n`
+      + "This chat runs in the Tasma app, a local task manager. The chat belongs to the Tasma project with the tag "
       + "ALPHA, and your working directory is the folder of this project. The chat has no task and no workflow step.\n\n"
       + "Before you act on a request about tasks, comments, projects or workflows, load the tasma skill. If the skill "
       + "is not available, use `tasma --help`.\n\n"

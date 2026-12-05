@@ -71,8 +71,8 @@ export function questionResolved(request: string, answer: AcpObject): ChatEvent 
   return { kind: "question-resolved", request, answer, client: "web-1" };
 }
 
-export function turnEnd(stopReason = "end_turn"): ChatEvent {
-  return { kind: "turn-end", stopReason };
+export function turnEnd(stopReason = "end_turn", jobs?: string[]): ChatEvent {
+  return { kind: "turn-end", stopReason, ...(jobs === undefined ? {} : { jobs }) };
 }
 
 export function background(fields: { job?: boolean; ownTurn?: boolean; stopReason?: string } = {}): ChatEvent {

@@ -9,7 +9,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { AcpObject } from "@tasma/protocol";
 import type { AgentLaunch } from "../../src/agents/adapter.js";
 import { claudeAdapter, createClaudeAdapter } from "../../src/agents/claude.js";
-import { BACKGROUND_RULE } from "../../src/agents/claude-background.js";
+import { CLAUDE_BACKGROUND_RULE } from "../../src/agents/claude-background.js";
 import { SESSION_ENV, target, untilGone, untilPid } from "../helpers.js";
 
 /** Counts the evaluations of the adapter entry. The real entry would serve ACP over the stdio of the test worker. */
@@ -576,7 +576,7 @@ describe("claudeAdapter.projectSessionMeta", () => {
   it("appends the rule, a blank line and the context of the project to the system prompt of a project chat", () => {
     expect(claudeAdapter.projectSessionMeta?.("ALPHA")).toEqual({
       systemPrompt: {
-        append: `${BACKGROUND_RULE}\n\n`
+        append: `${CLAUDE_BACKGROUND_RULE}\n\n`
           + "This chat runs in the Tasma app, a local task manager. The chat belongs to the Tasma project with the tag "
           + "ALPHA, and your working directory is the folder of this project. The chat has no task and no workflow step.\n\n"
           + "Before you act on a request about tasks, comments, projects or workflows, load the tasma skill. If the skill "

@@ -404,6 +404,11 @@ function jobRuns(state: BackgroundState | undefined): boolean {
   return state?.running.some((command) => command.mark === "job") === true;
 }
 
+/** The open tool calls of the jobs that run. */
+function jobCalls(state: BackgroundState | undefined): string[] {
+  return (state?.running ?? []).flatMap(({ mark, toolCallId }) => (mark === "job" && toolCallId !== undefined ? [toolCallId] : []));
+}
+
 function newRun(live: AnyLiveChat): Run {
   return {
     live,
@@ -708,12 +713,12 @@ export function createChatRunner(options: {
   }
 
   /** The agent still waits for an answer to each request that is open at the end of the turn. */
-  async function endTurn(run: Run, stopReason: string): Promise<void> {
+  async function endTurn(run: Run, stopReason: string, jobs: string[] = []): Promise<void> {
     run.turning = false;
     if (run.quiet) return;
     void Promise.allSettled(cancelOpen(run));
     run.idle?.touch();
-    const written = append(run, { kind: "turn-end", stopReason });
+    const written = append(run, { kind: "turn-end", stopReason, ...(jobs.length > 0 ? { jobs } : {}) });
     run.turnEnded?.();
     await written;
   }
@@ -773,7 +778,7 @@ export function createChatRunner(options: {
     }
     // In the log before `turn-end`, so the state does not change to "Needs you" for a moment.
     if (jobRuns(state)) void setBackground(run, true, false);
-    await endTurn(run, result.stopReason);
+    await endTurn(run, result.stopReason, jobCalls(state));
   }
 
   /** Writes a `background` event when a value changes. The write starts in this step, so the event keeps its place. */
@@ -794,6 +799,14 @@ export function createChatRunner(options: {
     if (state === undefined || run.quiet || runs.get(run.live) !== run || run.messages !== messages) return;
     if (!stops && (run.outputs !== outputs || run.stopCheck)) return;
     await setBackground(run, jobRuns(state), false, stopReason);
+  }
+
+  /** Writes the job after a command that a check found running ended outside a turn. */
+  async function settleJob(run: Run): Promise<void> {
+    const { messages } = run;
+    const state = await backgroundState(run);
+    if (run.quiet || runs.get(run.live) !== run || run.messages !== messages) return;
+    await setBackground(run, jobRuns(state), run.ownTurn);
   }
 
   /** Each handler appends before its first await, so the log keeps the order in which the handlers run. */
@@ -821,18 +834,19 @@ export function createChatRunner(options: {
         run.background?.note(update);
         const signal = run.limitWatch?.update?.(update);
         run.options = foldOptions(run.options, update);
-        const ownTurnPossible = !run.turning && run.background !== undefined;
+        const ownTurnPossible = !run.turning && run.background?.ownTurnEnded !== undefined;
         if (ownTurnPossible && !run.settingOption && OWN_TURN_OUTPUT.has(update.sessionUpdate)) {
           run.outputs += 1;
           if (!run.ownTurnStopped) void setBackground(run, run.job, true);
         }
         void append(run, { kind: "update", update: adapter.filterUpdate(update) });
         noteLimit(run, signal);
-        if (ownTurnPossible && run.background?.ownTurnEnded(update) === true) {
+        if (ownTurnPossible && run.background?.ownTurnEnded?.(update) === true) {
           run.ownTurnStopped = false;
           // Two jobs that end together give a marker with no output before the turn that reports them.
           if (run.ownTurn) void settleBackground(run);
         }
+        if (!run.turning && run.job && run.background?.commandEnded?.(update) === true) void settleJob(run);
       },
       permission: ask("permission"),
       question: ask("question"),
@@ -852,7 +866,7 @@ export function createChatRunner(options: {
     const { folder, session: stored } = live.chat;
     const projectChat = isProjectChat(live);
     const meta = projectChat ? run.adapter!.projectSessionMeta?.(live.tag) : run.adapter!.sessionMeta;
-    const systemPrompt = projectChat ? run.adapter!.projectSystemPrompt?.(live.tag) : undefined;
+    const systemPrompt = projectChat ? run.adapter!.projectSystemPrompt?.(live.tag) : run.adapter!.stepSystemPrompt;
     if (stored !== undefined) {
       const resumed = await send(run, () => connection.resume(folder, stored, meta, systemPrompt).catch(
         (error: unknown) => {

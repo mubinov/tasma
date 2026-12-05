@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { AcpObject } from "@tasma/protocol";
 import type { AgentAdapter, AgentEnv } from "./adapter.js";
-import { BACKGROUND_RULE, claudeBackground } from "./claude-background.js";
+import { CLAUDE_BACKGROUND_RULE, claudeBackground } from "./claude-background.js";
 import { claudeLimits } from "./claude-limit.js";
 import {
   adapterLaunch,
@@ -92,8 +92,8 @@ export function createClaudeAdapter(
   const { host = thisHost(), commandTimeoutMs = COMMAND_TIMEOUT_MS, lsof, lsofTimeoutMs } = options;
   return {
     agent: "claude",
-    sessionMeta: { systemPrompt: { append: BACKGROUND_RULE } },
-    projectSessionMeta: (tag) => ({ systemPrompt: { append: `${BACKGROUND_RULE}\n\n${projectChatContext(tag)}` } }),
+    sessionMeta: { systemPrompt: { append: CLAUDE_BACKGROUND_RULE } },
+    projectSessionMeta: (tag) => ({ systemPrompt: { append: `${CLAUDE_BACKGROUND_RULE}\n\n${projectChatContext(tag)}` } }),
     optionsSessionMeta: { claudeCode: { options: { persistSession: false, settingSources: ["user"] } } },
     backgroundCommands: (log) => claudeBackground({ log, lsof, timeoutMs: lsofTimeoutMs }),
     limits: () => claudeLimits(),
