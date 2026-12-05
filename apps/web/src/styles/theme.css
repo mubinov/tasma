@@ -154,6 +154,8 @@
   --animate-chats-ripple-inner: ripple 2.5s ease-out 1.25s 11 both, settle-inner 0.8s ease-out 30s forwards;
   --animate-chats-breathe: breathe 1.5s ease-in-out 20;
   --animate-chats-glow: glow 1.5s ease-in-out 20;
+  /* The dot of a voice recording. */
+  --animate-voice-pulse: voice-pulse 1.2s ease-in-out infinite;
 
   @keyframes ripple {
     from {
@@ -211,6 +213,12 @@
 
     50% {
       opacity: 0.8;
+    }
+  }
+
+  @keyframes voice-pulse {
+    50% {
+      opacity: 0.25;
     }
   }
 

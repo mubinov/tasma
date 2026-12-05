@@ -1,7 +1,7 @@
 import type { AgentSetup, ChatAgent, TransportReply } from "@tasma/protocol";
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CHAT_CLIENT } from "../../src/api/mutations";
 import { chatDraft, NEW_CHAT_DRAFT, useChatDraftStore } from "../../src/store/chat-drafts";
 import { useNoticeStore } from "../../src/store/notices";
@@ -28,6 +28,7 @@ import { heldBack, refusalReply, setupStatus, startOf, stubThreadDom, successRep
 import { stubWindowWidth } from "../setup/match-media";
 import { frame } from "../setup/notice-store";
 import { spoken } from "../update-fixtures";
+import { FakeRecognition, installSpeech, removeSpeech } from "../voice-fixtures";
 
 const STARTED = "Chat 5 of SAGA started.";
 
@@ -136,6 +137,21 @@ describe("the view", () => {
     expect(field().placeholder).toBe("Send a message...");
     expect(document.activeElement).toBe(field());
     expect(isDocked()).toBe(false);
+  });
+
+  it("has the voice button, which puts the words in the field and in the draft of New chat", async () => {
+    installSpeech();
+    onTestFinished(removeSpeech);
+    await open(WITH_PROJECT);
+
+    fireEvent.click(screen.getByRole("button", { name: "Voice input" }));
+    act(() => {
+      FakeRecognition.last().audioStart();
+      FakeRecognition.last().results([{ text: "Plan the release.", final: true }]);
+    });
+
+    expect(field().value).toBe("Plan the release.");
+    expect(chatDraft(NEW_CHAT_DRAFT)).toBe("Plan the release.");
   });
 
   it.each([

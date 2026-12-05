@@ -77,6 +77,9 @@ import {
 // tasma-edit: a user message shows its line breaks as `<br>`, so a copy keeps them
 import { ChatUserText } from "../../../../components/chat-user-text";
 // tasma-edit end
+// tasma-edit: Send shows a spinner while it waits for the last words of a recording
+import { CircleNotchIcon } from "@phosphor-icons/react/CircleNotch";
+// tasma-edit end
 
 export type ThreadGroupPart = MessagePrimitive.GroupedParts.GroupPart;
 
@@ -112,7 +115,29 @@ export type ThreadComponents = {
   // tasma-edit: a slot for the working mark of a running message, which gets the mark as its children
   Indicator?: ComponentType<PropsWithChildren> | undefined;
   // tasma-edit end
+  // tasma-edit: a slot before Send or Stop, and a slot under the card
+  ComposerActionEnd?: ComponentType | undefined;
+  ComposerBelow?: ComponentType | undefined;
+  // tasma-edit end
 };
+// tasma-edit: the host gives the voice input of the composer through `voice` of the runtime extras
+export type ComposerVoice = {
+  /** The placeholder of the message field, or undefined for the placeholder of the kit. */
+  placeholder: string | undefined;
+  /** Send waits for the last words of a recording. */
+  sendBusy: boolean;
+  /** True when the recording took the send, and the kit must not send. */
+  onSend: (steer: boolean) => boolean;
+  /** True when Escape stopped or cancelled a recording. */
+  onEscape: () => boolean;
+};
+const composerVoice =(s: AssistantState): ComposerVoice | undefined => {
+  const extras = s.thread.extras;
+  return typeof extras === "object" && extras !== null && "voice" in extras
+    ? (extras as { voice: ComposerVoice }).voice
+    : undefined;
+};
+// tasma-edit end
 
 const messageGroupBy = groupPartByType({
   reasoning: ["group-chainOfThought", "group-reasoning"],
@@ -518,11 +543,25 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
   // tasma-edit: a message during a run goes into that run
   const isRunning = useAuiState((s) => s.thread.isRunning);
   // tasma-edit end
+  // tasma-edit: the voice input of the host, and a slot under the card
+  const voice = useAuiState(composerVoice);
+  const hasQueue = useAuiState((s) => s.thread.capabilities.queue);
+  const { ComposerBelow } = useContext(ThreadComponentsContext);
+  // tasma-edit end
   return (
-    <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
+    // tasma-edit: a send during a recording waits for its last words
+    <ComposerPrimitive.Root
+      className="aui-composer-root relative flex w-full flex-col"
+      onSubmit={(event) => {
+        if (voice?.onSend(false) === true) {
+          event.preventDefault();
+        }
+      }}
+    >
+    {/* tasma-edit end */}
       <ComposerPrimitive.AttachmentDropzone render={<div data-slot="aui_composer-shell" className="border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-ring flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color] data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]" />}><ComposerAttachments /><ComposerPrimitive.Input
-                      // tasma-edit: a message during a run goes into that run
-                      placeholder={isRunning ? "Queue another message" : "Send a message..."}
+                      // tasma-edit: a message during a run goes into that run, and a recording asks for speech
+                      placeholder={voice?.placeholder ?? (isRunning ? "Queue another message" : "Send a message...")}
                       // tasma-edit end
                       // tasma-edit: Escape in the message field never stops a turn
                       cancelOnEscape={false}
@@ -532,7 +571,22 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
                       autoFocus={autoFocus}
                       enterKeyHint="send"
                       aria-label="Message input"
-                    /><ComposerAction /></ComposerPrimitive.AttachmentDropzone>
+                      // tasma-edit: the steer key during a recording waits for its last words, Escape stops a recording, and the slot under the card
+                      onKeyDown={(event) => {
+                        const { key, shiftKey, metaKey, ctrlKey, defaultPrevented, nativeEvent } = event;
+                        if (defaultPrevented || nativeEvent.isComposing) return;
+                        if (key === "Enter" && shiftKey && (metaKey || ctrlKey) && hasQueue && voice?.onSend(true) === true) {
+                          event.preventDefault();
+                        } else if (key === "Escape" && voice?.onEscape() === true) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                        }
+                      }}
+                    />
+                    <ComposerAction />
+                  </ComposerPrimitive.AttachmentDropzone>
+                  {ComposerBelow && <ComposerBelow />}
+                  {/* tasma-edit end */}
     </ComposerPrimitive.Root>
   );
 };
@@ -540,6 +594,10 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
 const ComposerAction: FC = () => {
   // tasma-edit: a slot at the start of the composer action row
   const { ComposerStart } = useContext(ThreadComponentsContext);
+  // tasma-edit end
+  // tasma-edit: a slot before Send or Stop, and Send that waits for the last words of a recording
+  const { ComposerActionEnd } = useContext(ThreadComponentsContext);
+  const voice = useAuiState(composerVoice);
   // tasma-edit end
   // The stop control only cancels the send while no run it could stop is going.
   const isSending = useAuiState(
@@ -562,7 +620,10 @@ const ComposerAction: FC = () => {
             <ComposerPrimitive.StopDictation render={<TooltipIconButton tooltip="Stop dictation" side="bottom" type="button" variant="ghost" size="icon" className="aui-composer-stop-dictation text-destructive size-7 rounded-full" aria-label="Stop voice input" />}><SquareIcon className="aui-composer-stop-dictation-icon size-3.5 animate-pulse fill-current" /></ComposerPrimitive.StopDictation>
           </AuiIf>
         </AuiIf>
-        {/* tasma-edit: one button, Stop while a run goes and the field is empty, else Send */}
+        {/* tasma-edit: a slot before Send or Stop */}
+        {ComposerActionEnd && <ComposerActionEnd />}
+        {/* tasma-edit end */}
+        {/* tasma-edit: one button, Stop while a run goes and the field is empty, else Send, which waits for the last words of a recording */}
         <AuiIf
           condition={(s) =>
             s.composer.canCancel &&
@@ -581,7 +642,19 @@ const ComposerAction: FC = () => {
               s.composer.submission === undefined)
           }
         >
-          <ComposerPrimitive.Send render={<TooltipIconButton tooltip="Send message" side="bottom" type="button" variant="default" size="icon" className="aui-composer-send size-7 rounded-full" aria-label="Send message" />}><ArrowUpIcon className="aui-composer-send-icon size-4" /></ComposerPrimitive.Send>
+          <ComposerPrimitive.Send
+            render={<TooltipIconButton tooltip="Send message" side="bottom" type="button" variant="default" size="icon" className="aui-composer-send size-7 rounded-full" aria-label="Send message" />}
+            aria-busy={voice?.sendBusy === true || undefined}
+            onClick={(event) => {
+              if (voice?.onSend(false) === true) {
+                event.preventDefault();
+              }
+            }}
+          >
+            {voice?.sendBusy === true
+              ? <CircleNotchIcon className="aui-composer-send-icon size-4 animate-spin motion-reduce:animate-none" />
+              : <ArrowUpIcon className="aui-composer-send-icon size-4" />}
+          </ComposerPrimitive.Send>
         </AuiIf>
         {/* tasma-edit end */}
       </div>

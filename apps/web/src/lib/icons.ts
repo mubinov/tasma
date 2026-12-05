@@ -19,6 +19,7 @@ import { GearIcon } from "@phosphor-icons/react/Gear";
 import { InfoIcon } from "@phosphor-icons/react/Info";
 import { ListChecksIcon } from "@phosphor-icons/react/ListChecks";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/MagnifyingGlass";
+import { MicrophoneIcon } from "@phosphor-icons/react/Microphone";
 import { MonitorIcon } from "@phosphor-icons/react/Monitor";
 import { MoonIcon } from "@phosphor-icons/react/Moon";
 import { PencilSimpleIcon } from "@phosphor-icons/react/PencilSimple";
@@ -28,6 +29,7 @@ import { ProhibitIcon } from "@phosphor-icons/react/Prohibit";
 import { QuestionIcon } from "@phosphor-icons/react/Question";
 import { ShieldIcon } from "@phosphor-icons/react/Shield";
 import { SidebarSimpleIcon } from "@phosphor-icons/react/SidebarSimple";
+import { StopIcon } from "@phosphor-icons/react/Stop";
 import { SunIcon } from "@phosphor-icons/react/Sun";
 import { TrashIcon } from "@phosphor-icons/react/Trash";
 import { WarningIcon } from "@phosphor-icons/react/Warning";
@@ -55,6 +57,7 @@ export {
   InfoIcon,
   ListChecksIcon,
   MagnifyingGlassIcon,
+  MicrophoneIcon,
   MonitorIcon,
   MoonIcon,
   PencilSimpleIcon,
@@ -64,6 +67,7 @@ export {
   QuestionIcon,
   ShieldIcon,
   SidebarSimpleIcon,
+  StopIcon,
   SunIcon,
   TrashIcon,
   WarningIcon,

@@ -8,7 +8,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import type { Chat, ChatEntry, ChatEvent, Diagnostic, TransportRequest } from "@tasma/protocol";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -79,6 +79,7 @@ import { heldBack, refusalReply, stubFocusVisible, stubHitTest, stubResizeObserv
 import { bareBorders, KIT_BORDER_SELECTOR } from "../kit/borders";
 import { colouredTokens, SHIKI_LOAD } from "../kit/shiki";
 import { frame } from "../setup/notice-store";
+import { FakeRecognition, installSpeech, removeSpeech } from "../voice-fixtures";
 
 vi.mock(import("../../src/api/app"), () => ({ appAvailable: vi.fn(() => false) }));
 
@@ -1774,6 +1775,25 @@ it("posts no cancel and keeps the text when Escape is pressed in the composer du
   expect(composer().value).toBe("Split the lexer.");
   expect(composerButtons()).toEqual(["Send message"]);
   expect(composer().placeholder).toBe(TURN_PLACEHOLDER);
+});
+
+it("moves the focus from Stop to the heading when a dictated phrase fills the input during a turn", async () => {
+  installSpeech();
+  onTestFinished(removeSpeech);
+  await renderPanel(logOf(chatEntries([userMessage("Build.")])));
+  (await screen.findByRole("button", { name: "Stop generating" })).focus();
+
+  fireEvent.click(screen.getByRole("button", { name: "Voice input" }));
+  act(() => {
+    FakeRecognition.last().audioStart();
+    FakeRecognition.last().results([{ text: "Split the lexer.", final: true }]);
+  });
+
+  await waitFor(() => {
+    expect(composerButtons()).toEqual(["Send message"]);
+  });
+  expect(composer().value).toBe("Split the lexer.");
+  expect(document.activeElement).toBe(heading());
 });
 
 const SPACES_AND_NEW_LINE = "  {Shift>}{Enter}{/Shift}";

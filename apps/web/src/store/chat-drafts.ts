@@ -7,7 +7,7 @@ export const NEW_CHAT_DRAFT = "new-chat";
 export type ChatDraftPlace = ChatPlace | typeof NEW_CHAT_DRAFT;
 
 type ChatDraftState = {
-  /** The text in the composer of each place, by `draftKey`. */
+  /** The text in the composer of each place, by `chatDraftKey`. */
   drafts: ReadonlyMap<string, string>;
   /** An empty text removes the draft. */
   setDraft: (place: ChatDraftPlace, text: string) => void;
@@ -15,7 +15,7 @@ type ChatDraftState = {
   returnToDraft: (place: ChatDraftPlace, text: string) => void;
 };
 
-function draftKey(place: ChatDraftPlace): string {
+export function chatDraftKey(place: ChatDraftPlace): string {
   return place === NEW_CHAT_DRAFT ? NEW_CHAT_DRAFT : chatPlaceText(place);
 }
 
@@ -23,7 +23,7 @@ function draftKey(place: ChatDraftPlace): string {
 export const useChatDraftStore = create<ChatDraftState>((set, get) => ({
   drafts: new Map(),
   setDraft: (place, text) => {
-    const key = draftKey(place);
+    const key = chatDraftKey(place);
     set((state) => {
       if ((state.drafts.get(key) ?? "") === text) {
         return state;
@@ -43,12 +43,12 @@ export const useChatDraftStore = create<ChatDraftState>((set, get) => ({
 }));
 
 export function chatDraft(place: ChatDraftPlace): string {
-  return useChatDraftStore.getState().drafts.get(draftKey(place)) ?? "";
+  return useChatDraftStore.getState().drafts.get(chatDraftKey(place)) ?? "";
 }
 
 /** Calls `listener` with the draft of the place each time it changes. */
 export function subscribeChatDraft(place: ChatDraftPlace, listener: (text: string) => void): () => void {
-  const key = draftKey(place);
+  const key = chatDraftKey(place);
   return useChatDraftStore.subscribe((state, before) => {
     const text = state.drafts.get(key) ?? "";
     if (text !== (before.drafts.get(key) ?? "")) {

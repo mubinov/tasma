@@ -34,6 +34,7 @@ import { chatOpenMessageId, chatUserSeq, useChatScroll, type ChatScrollInput } f
 import { useChatSeen, type SeenWatch } from "../lib/use-chat-seen";
 import { useChatThreadFocus } from "../lib/use-chat-thread-focus";
 import { useChatWrites } from "../lib/use-chat-writes";
+import { useComposerVoice, type ComposerVoice } from "../lib/use-composer-voice";
 import { focusDropped, useFocusLost } from "../lib/use-focus-lost";
 import { useMinute } from "../lib/use-minute";
 import { chatDraft, subscribeChatDraft, useChatDraftStore, type ChatDraftPlace } from "../store/chat-drafts";
@@ -44,6 +45,7 @@ import { ChatDataViews, ChatEmpty, ChatToolGroup, ChatToolView } from "./chat-to
 import { ChatWorkingLine } from "./chat-working-line";
 import { BUTTON_CLASS, ICON_BUTTON_CLASS } from "./control-classes";
 import { Tooltip } from "./tooltip";
+import { VoiceActions, VoiceBelow } from "./voice-input";
 
 type ChatPanelProps = {
   tag: string;
@@ -82,6 +84,7 @@ type ComposerExtras = ChatOptionPicks & {
   scroll: ScrollInput;
   onFocusLost: () => void;
   requests: RequestPanelInput;
+  voice: ComposerVoice;
 };
 
 function isComposerExtras(extras: unknown): extras is ComposerExtras {
@@ -151,6 +154,8 @@ const THREAD_COMPONENTS: ThreadComponents = {
   ComposerStart: ChatComposerStart,
   ComposerAbove: ChatRequestPanel,
   Indicator: ChatWorkingLine,
+  ComposerActionEnd: VoiceActions,
+  ComposerBelow: VoiceBelow,
 };
 
 const NO_MESSAGES: readonly ChatMessage[] = [];
@@ -404,6 +409,7 @@ function ChatTranscript(
   const sendQueued = (message: AppendMessage) => {
     writes.send(messageText(message)).catch(() => undefined);
   };
+  const voice = useComposerVoice(place);
   const optionPicks = useChatOptionPicks({ tag, task, chat, view, agent, ready, write: writes.pick });
   const extras: ComposerExtras | undefined = opening === null
     ? undefined
@@ -424,6 +430,7 @@ function ChatTranscript(
             return request && chatRequestEnd(request);
           },
         },
+        voice,
       };
   const runtime = useExternalStoreRuntime({
     // One view for the whole log: a message that the kit first sees as running shows its text only

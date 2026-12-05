@@ -17,6 +17,7 @@ import { chatAgentName, messageText } from "../lib/chat-messages";
 import { CHAT_HEADING_MARK, focusInView, KIT_INPUT, NEW_CHAT_MARK } from "../lib/focus-in-view";
 import { CaretDownIcon } from "../lib/icons";
 import { useChatThreadFocus } from "../lib/use-chat-thread-focus";
+import { useComposerVoice, type ComposerVoice } from "../lib/use-composer-voice";
 import { useFocusLost } from "../lib/use-focus-lost";
 import { useNewChatAgent } from "../lib/use-new-chat-agent";
 import { useNewChatOptionPicks, type DroppedPicks, type NewChatOption } from "../lib/use-new-chat-option-picks";
@@ -40,6 +41,7 @@ import {
 } from "./control-classes";
 import { ProjectName } from "./project-select";
 import { RadioIndicator } from "./radio-indicator";
+import { VoiceActions, VoiceBelow } from "./voice-input";
 
 const NO_PROJECTS = "No projects yet. Add one on the Projects screen.";
 
@@ -81,6 +83,7 @@ type NewChatExtras = {
    * removed.
    */
   dropped: DroppedPicks | null;
+  voice: ComposerVoice;
 };
 
 type ProjectPickerProps = Pick<NewChatExtras, "projects" | "selected" | "waiting" | "onPick" | "onFocusLost">;
@@ -262,6 +265,8 @@ function NoWelcome(): null {
 const NEW_CHAT_COMPONENTS: ThreadComponents = {
   Welcome: NoWelcome,
   ComposerStart: NewChatComposerStart,
+  ComposerActionEnd: VoiceActions,
+  ComposerBelow: VoiceBelow,
 };
 
 type NewChatThreadProps = {
@@ -332,6 +337,7 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
   });
   const headingId = useId();
   const pendingFocus = usePendingFocus();
+  const voice = useComposerVoice(NEW_CHAT_DRAFT);
 
   function focusHeading(): void {
     pendingFocus(() => {
@@ -357,6 +363,7 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
       focusInView(headingRef.current);
     },
     dropped,
+    voice,
   };
   const runtime = useExternalStoreRuntime({
     messages: pending === undefined

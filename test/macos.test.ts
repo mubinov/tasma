@@ -227,6 +227,17 @@ describe("the macOS shell", () => {
     expect(schemes).toEqual([rustConstant("main.rs", "LINK_SCHEME")]);
   });
 
+  // WebKit refuses speech recognition when the bundle has no usage text for the microphone or for speech recognition.
+  it("declares a usage text for the microphone and for speech recognition", () => {
+    const plist = readFileSync(join(CRATE, "Info.plist"), "utf8");
+
+    for (const key of ["NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"]) {
+      const [, text = ""] = new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(plist) ?? [];
+
+      expect(text.trim(), key).not.toBe("");
+    }
+  });
+
   it("reads the link the daemon's task link page opens", () => {
     expect(TASK_LINK_PREFIX).toBe(`${rustConstant("main.rs", "LINK_SCHEME")}://${rustConstant("deeplink.rs", "TASK")}/`);
   });
@@ -583,6 +594,13 @@ describe("the release build", () => {
     const entitlements = readFileSync(join(CRATE, config.bundle.macOS.entitlements), "utf8");
 
     expect(entitlements).toMatch(/<key>com\.apple\.security\.cs\.allow-jit<\/key>\s*<true\/>/);
+  });
+
+  // The hardened runtime stops the app at its first microphone request without this entitlement.
+  it("signs with an entitlements file that allows the microphone", () => {
+    const entitlements = readFileSync(join(CRATE, config.bundle.macOS.entitlements), "utf8");
+
+    expect(entitlements).toMatch(/<key>com\.apple\.security\.device\.audio-input<\/key>\s*<true\/>/);
   });
 
   // app:build makes no DMG. app:release asks for one on the command line.

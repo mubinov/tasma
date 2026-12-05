@@ -13,5 +13,9 @@
       </array>
     </dict>
   </array>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Tasma uses the microphone for voice input in the chat composer.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Tasma turns your speech into text for voice input in the chat composer.</string>
 </dict>
 </plist>
