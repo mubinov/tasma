@@ -11,7 +11,15 @@ import { once } from "node:events";
 import type { Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { parseArgs } from "node:util";
-import { openAgentDefaults, openAgentLimits, openAgentOptions, readDefaultAgent, type TreeWatch, watchTree } from "@tasma/engine";
+import {
+  openAgentDefaults,
+  openAgentLimits,
+  openAgentOptions,
+  readContinueAfterLimit,
+  readDefaultAgent,
+  type TreeWatch,
+  watchTree,
+} from "@tasma/engine";
 import { DAEMON_NAME, DEFAULT_DAEMON_HOST, printable } from "@tasma/protocol";
 import type { DaemonRecord } from "@tasma/protocol";
 import manifest from "../../../../package.json" with { type: "json" };
@@ -22,13 +30,14 @@ import { effectiveAgent } from "../agents/default-agent.js";
 import { openAgentLimitState } from "../chats/agent-limits.js";
 import { agentRoutes } from "../chats/agent-routes.js";
 import { idleLimit } from "../chats/idle.js";
-import { chatListRoutes } from "../chats/list-routes.js";
+import { createLimitContinue } from "../chats/limit-continue.js";
+import { chatListRoutes, chatScan } from "../chats/list-routes.js";
 import { createChatRegistry } from "../chats/registry.js";
 import { chatRoutes } from "../chats/routes.js";
 import { createChatRunner } from "../chats/runner.js";
 import { createStepChats } from "../chats/start.js";
 import { configRoutes } from "../config/routes.js";
-import { createFeed } from "../events/feed.js";
+import { createFeed, type Publish } from "../events/feed.js";
 import { type Rescans, startRescans } from "../events/rescan.js";
 import { eventRoutes } from "../events/routes.js";
 import { causeOf } from "../http/failure.js";
@@ -218,8 +227,10 @@ export async function startDaemon(options: {
   env?: AgentEnv;
   /** Where a fault of a chat log is reported. */
   stderr?: Sink;
+  /** How often the chats to continue after a usage limit are checked, in milliseconds. */
+  continueTickMs?: number;
 }): Promise<Start> {
-  const { port, fallback = false, root, env = {}, stderr } = options;
+  const { port, fallback = false, root, env = {}, stderr, continueTickMs } = options;
   const drainMs = options.drainMs ?? DRAIN_MS;
   const pid = process.pid;
 
@@ -249,7 +260,13 @@ export async function startDaemon(options: {
   const { publish } = feed;
   const host = createProjectHost({ root, publish });
   const writes = new WriteQueue();
-  const chats = createChatRegistry({ root, host, writes, publish, stderr });
+  // Bound once the module that continues chats after a usage limit exists, which needs the registry.
+  const continues: { note?: Publish } = {};
+  const publishChat: Publish = (event) => {
+    publish(event);
+    continues.note?.(event);
+  };
+  const chats = createChatRegistry({ root, host, writes, publish: publishChat, stderr });
   const defaults = openAgentDefaults(root);
   const agentOptions = openAgentOptions(root);
   const agentLimits = await openAgentLimitState({ store: openAgentLimits(root), stderr });
@@ -272,6 +289,16 @@ export async function startDaemon(options: {
     stored: () => readDefaultAgent(root),
     ready: (one) => runner.ready(one),
   });
+  const { scan } = chatScan({ root, host, chats });
+  const limitContinue = createLimitContinue({
+    chats,
+    runner,
+    scan: () => scan(),
+    enabled: () => readContinueAfterLimit(root),
+    tickMs: continueTickMs,
+    stderr,
+  });
+  continues.note = (event) => limitContinue.note(event);
   const starts = createStepChats({ root, host, chats, runner, agent });
   const setup = createSetupChecks({ root, host, adapters, env });
   const installer = createSkillInstaller({ adapters, env });
@@ -296,6 +323,7 @@ export async function startDaemon(options: {
   const watching: { tree?: TreeWatch; rescans?: Rescans } = {};
 
   async function closeServing(): Promise<void> {
+    limitContinue.close();
     // Before the holds close, so the reply of each released held read closes its connection.
     connections.closeAfterEachReply();
     feed.close();
@@ -379,6 +407,7 @@ export async function startDaemon(options: {
 
   watching.tree = await watchTree({ root, onChange: publish });
   watching.rescans = startRescans({ feed, tree: watching.tree, host });
+  limitContinue.start();
 
   let stopping: Promise<void> | undefined;
 

@@ -94,9 +94,11 @@ The main configuration file is `$HOME/.tasma/config.yml`. A project that does no
 
 `default_agent` is the agent of each new chat: a step chat, a restart, `tasma chat start` and a project chat. With no value, a new chat takes the only ready agent (installed and logged in), else Claude. A chat that exists keeps its agent.
 
+`continue_after_limit` is `true` when Tasma continues a chat after its usage limit resets. See [Usage limits](chat-agents.md#usage-limits). The built-in default is `false`.
+
 ### `tasma config view`
 
-Print the main configuration file as key and value rows: `file` (the path of the file), then `statuses`, `default_status`, `final_statuses`, `priorities`, `workflows_path` and `default_agent`. A list value continues on the next rows, with an empty key. A key that the file does not set shows its built-in default, marked `(built-in default)`. `default_agent` has no built-in default: it shows `-` when the file does not set it.
+Print the main configuration file as key and value rows: `file` (the path of the file), then `statuses`, `default_status`, `final_statuses`, `priorities`, `workflows_path`, `default_agent` and `continue_after_limit`. A list value continues on the next rows, with an empty key. A key that the file does not set shows its built-in default, marked `(built-in default)`. `default_agent` has no built-in default: it shows `-` when the file does not set it. `continue_after_limit` shows `on` or `off`.
 
 ### `tasma config edit [options]`
 
@@ -104,7 +106,8 @@ Change the main configuration file. Each flag writes one key:
 
 - `--status`, `--final-status` and `--priority` write lists. Repeat a flag for each entry. The list replaces the stored list.
 - `--default-status`, `--workflows-path` and `--default-agent` write one value.
-- `--clear <field>` removes a key: `statuses`, `default_status`, `final_statuses`, `priorities`, `workflows_path` or `default_agent`. A removed key takes its built-in default. With `default_agent` removed, a new chat takes its agent by the rule above.
+- `--continue-after-limit on|off` writes `continue_after_limit`.
+- `--clear <field>` removes a key: `statuses`, `default_status`, `final_statuses`, `priorities`, `workflows_path`, `default_agent` or `continue_after_limit`. A removed key takes its built-in default. With `default_agent` removed, a new chat takes its agent by the rule above.
 
 A relative `--workflows-path` starts at the working directory, and `~/` starts at the home directory. The daemon checks the result before it writes:
 

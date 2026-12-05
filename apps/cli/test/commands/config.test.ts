@@ -33,6 +33,7 @@ const ANSWER = {
   priorities: { value: ["high", "medium", "low"], set: false },
   workflows_path: { value: "/Users/x/flows", set: true },
   default_agent: { value: null, set: false },
+  continue_after_limit: { value: false, set: false },
 };
 
 /** The object the edit sent, which is the last call behind the probe that proved the address. */
@@ -51,17 +52,18 @@ describe("config view", () => {
     expect(code).toBe(0);
     expect(out).toBe(
       [
-        `file            ${FILE}`,
-        "statuses        New",
-        "                Doing",
-        "                Done",
-        "default_status  New   (built-in default)",
-        "final_statuses  Done  (built-in default)",
-        "priorities      high  (built-in default)",
-        "                medium",
-        "                low",
-        "workflows_path  /Users/x/flows",
-        "default_agent   -",
+        `file                  ${FILE}`,
+        "statuses              New",
+        "                      Doing",
+        "                      Done",
+        "default_status        New   (built-in default)",
+        "final_statuses        Done  (built-in default)",
+        "priorities            high  (built-in default)",
+        "                      medium",
+        "                      low",
+        "workflows_path        /Users/x/flows",
+        "default_agent         -",
+        "continue_after_limit  off   (built-in default)",
         "",
       ].join("\n"),
     );
@@ -74,18 +76,32 @@ describe("config view", () => {
       [READ]: ok({ ...ANSWER, default_agent: { value: "claude", set: true } }),
     });
 
-    expect(out).toContain("\ndefault_agent   claude\n");
+    expect(out).toContain("\ndefault_agent         claude\n");
   });
 
-  it("prints default_agent as - with no mark for a daemon of an earlier version, which does not send it", async () => {
-    const earlier: Partial<typeof ANSWER> = { ...ANSWER };
-    delete earlier.default_agent;
+  it.each([
+    [true, "on"],
+    [false, "off"],
+  ])("prints a continue_after_limit the file sets to %s as %s", async (value, shown) => {
+    const { out } = await runConfig(["view"], {
+      [READ]: ok({ ...ANSWER, continue_after_limit: { value, set: true } }),
+    });
 
-    const { code, out } = await runConfig(["view"], { [READ]: ok(earlier) });
-
-    expect(code).toBe(0);
-    expect(out).toContain("\ndefault_agent   -\n");
+    expect(out).toMatch(new RegExp(`\\ncontinue_after_limit  ${shown}\\n$`));
   });
+
+  it.each<keyof typeof ANSWER>(["default_agent", "continue_after_limit"])(
+    "prints %s as - with no mark for a daemon of an earlier version, which does not send it",
+    async (key) => {
+      const earlier: Partial<typeof ANSWER> = { ...ANSWER };
+      delete earlier[key];
+
+      const { code, out } = await runConfig(["view"], { [READ]: ok(earlier) });
+
+      expect(code).toBe(0);
+      expect(out).toMatch(new RegExp(`\\n${key} +-\\n`));
+    },
+  );
 
   it("writes the notes of the read to stderr", async () => {
     const { out, err } = await runConfig(["view"], {
@@ -104,6 +120,7 @@ describe("config view", () => {
       { ...ANSWER, path: 3 },
       { ...ANSWER, priorities: { value: [] } },
       { ...ANSWER, default_agent: { value: null } },
+      { ...ANSWER, continue_after_limit: { value: true } },
     ]) {
       const { code, out, err } = await runConfig(["view"], { [READ]: ok(data) });
 
@@ -134,6 +151,8 @@ describe("config edit", () => {
     [["--priority", "urgent"], { priorities: ["urgent"] }],
     [["--workflows-path", "/srv/flows"], { workflows_path: "/srv/flows" }],
     [["--default-agent", "claude"], { default_agent: "claude" }],
+    [["--continue-after-limit", "on"], { continue_after_limit: true }],
+    [["--continue-after-limit", "off"], { continue_after_limit: false }],
   ])("sends %j as the key it sets", async (flags, body) => {
     expect(await sent(["edit", ...flags])).toEqual(body);
   });
@@ -161,8 +180,19 @@ describe("config edit", () => {
       .toEqual({ workflows_path: null, final_statuses: null });
   });
 
-  it("sends a clear of default_agent as null", async () => {
-    expect(await sent(["edit", "--clear", "default_agent"])).toEqual({ default_agent: null });
+  it.each(["default_agent", "continue_after_limit"])("sends a clear of %s as null", async (key) => {
+    expect(await sent(["edit", "--clear", key])).toEqual({ [key]: null });
+  });
+
+  it.each(["yes", "true", "ON", "1"])("refuses --continue-after-limit %s", async (value) => {
+    await refuses(["edit", "--continue-after-limit", value], `--continue-after-limit needs on or off: ${value}`);
+  });
+
+  it("refuses a clear of continue_after_limit beside --continue-after-limit", async () => {
+    await refuses(
+      ["edit", "--clear", "continue_after_limit", "--continue-after-limit", "on"],
+      "--clear continue_after_limit and --continue-after-limit exclude each other",
+    );
   });
 
   it("makes a relative --workflows-path absolute against the working directory", async () => {
@@ -190,7 +220,11 @@ describe("config edit", () => {
     await refuses(["edit", "--clear", "statuses", "--status", "New"], "--clear statuses and --status exclude each other");
   });
 
-  it.each([["--default-status", "default_status"], ["--default-agent", "default_agent"]])(
+  it.each([
+    ["--default-status", "default_status"],
+    ["--default-agent", "default_agent"],
+    ["--continue-after-limit", "continue_after_limit"],
+  ])(
     "refuses an empty %s",
     async (flag, key) => {
       await refuses(["edit", flag, ""], `${flag} needs a value; --clear ${key} removes the field`);
@@ -227,10 +261,22 @@ describe("config edit", () => {
     const { code, out } = await runConfig(["edit", "--help"]);
 
     expect(code).toBe(0);
-    for (const flag of ["--status", "--default-status", "--final-status", "--priority", "--workflows-path", "--default-agent", "--clear"]) {
+    for (const flag of [
+      "--status",
+      "--default-status",
+      "--final-status",
+      "--priority",
+      "--workflows-path",
+      "--default-agent",
+      "--continue-after-limit",
+      "--clear",
+    ]) {
       expect(out, flag).toContain(`${flag} <`);
     }
-    expect(out).toContain("Remove a field: statuses, default_status, final_statuses, priorities, workflows_path, default_agent");
-    expect(out).toContain("--default-agent <agent>  The agent of a new chat: claude or codex\n");
+    expect(out).toContain(
+      "Remove a field: statuses, default_status, final_statuses, priorities, workflows_path, default_agent, continue_after_limit",
+    );
+    expect(out).toMatch(/--default-agent <agent> +The agent of a new chat: claude or codex\n/);
+    expect(out).toContain("--continue-after-limit <on|off>  Continue a chat after its usage limit resets\n");
   });
 });

@@ -37,10 +37,11 @@ export const STATUS_AND_PRIORITY_KEYS: ReadonlySet<string> = new Set(ENGINE_KEYS
  *
  * `workflows_path` is user-level alone, for the converse reason: the workflows
  * tree is one shared thing per machine, and a project already chooses which of
- * its workflows its tasks may name through `workflows`. `default_agent` is
- * user-level alone too: one user picks one agent for every project.
+ * its workflows its tasks may name through `workflows`. `default_agent` and
+ * `continue_after_limit` are user-level alone too: one user picks one agent, and
+ * one rule for chats a usage limit stopped, for every project.
  */
-const USER_KEYS = new Set([...ENGINE_KEYS, "workflows_path", "default_agent"]);
+const USER_KEYS = new Set([...ENGINE_KEYS, "workflows_path", "default_agent", "continue_after_limit"]);
 const PROJECT_KEYS = new Set([...ENGINE_KEYS, "name", "path", "workflows", "instructions"]);
 
 /** The name a message gives the level a value came from. */
@@ -293,6 +294,17 @@ function declaredString(key: string, levels: Level[]): string | undefined {
   return sourced === undefined ? undefined : stringValue(key, sourced);
 }
 
+/**
+ * One boolean a file states, `false` when no level states it. YAML reads `on`
+ * and `yes` as text, so such a value is refused rather than read as `true`.
+ */
+function declaredBoolean(key: string, levels: Level[]): boolean {
+  const sourced = pick(key, levels);
+  if (sourced === undefined) return false;
+  if (typeof sourced.value !== "boolean") fail("config-invalid", `"${key}" must be true or false`, sourced.from);
+  return sourced.value;
+}
+
 /** One path a file states, resolved against the directory holding that file. */
 function declaredPath(key: string, levels: Level[]): string | undefined {
   const sourced = pick(key, levels);
@@ -380,6 +392,18 @@ export async function resolveDefaultAgent(
   return declaredString("default_agent", [await readLevel(userConfig, USER_KEYS, diagnostics)]);
 }
 
+/**
+ * Whether the user's file turns on the continue of a chat after its usage limit
+ * resets, read on its own, so a fault in another key of the file does not turn
+ * it off.
+ */
+export async function resolveContinueAfterLimit(
+  userConfig: string,
+  diagnostics: StoreDiagnostic[],
+): Promise<boolean> {
+  return declaredBoolean("continue_after_limit", [await readLevel(userConfig, USER_KEYS, diagnostics)]);
+}
+
 /** The workflows a project level declares, empty when it declares none. */
 export function declaredWorkflows(project: Level): string[] {
   return declaredList("workflows", [project]);
@@ -406,11 +430,16 @@ function setting<T>(key: string, level: Level, value: T): UserSetting<T> {
 function resolveUserLevel(
   level: Level,
   changed: ReadonlySet<string>,
-): StatusAndPriorityConfig & { workflows_path: string | undefined; default_agent: string | undefined } {
+): StatusAndPriorityConfig & {
+  workflows_path: string | undefined;
+  default_agent: string | undefined;
+  continue_after_limit: boolean;
+} {
   return {
     ...resolveStatusesAndPriorities([level], changed),
     workflows_path: declaredWorkflowsPath(level),
     default_agent: declaredString("default_agent", [level]),
+    continue_after_limit: declaredBoolean("continue_after_limit", [level]),
   };
 }
 
@@ -437,5 +466,6 @@ export async function resolveUserConfig(
     priorities: setting("priorities", level, resolved.priorities),
     workflows_path: setting("workflows_path", level, workflowsPath(root, resolved.workflows_path)),
     default_agent: setting("default_agent", level, resolved.default_agent ?? null),
+    continue_after_limit: setting("continue_after_limit", level, resolved.continue_after_limit),
   };
 }

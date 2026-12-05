@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import type { UserConfig, UserConfigChange } from "@tasma/protocol";
 import { attempt, refuseAnswer } from "../failure.js";
 import { cell, fieldsOf, keyRows, table } from "../output.js";
-import { noun, wireText } from "../shell.js";
+import { noun, reportUsage, wireText } from "../shell.js";
 import type { Io, Options, Target } from "../types.js";
 import { absolutePath, applyClears, flagsGiven, keyOf, refuseClears, refuseEmpty, refuseNoChange } from "./change.js";
 import type { Fields } from "./change.js";
@@ -23,6 +23,7 @@ const EDIT_OPTIONS = {
   "priority": { type: "string", multiple: true },
   "workflows-path": { type: "string" },
   "default-agent": { type: "string" },
+  "continue-after-limit": { type: "string" },
   "clear": { type: "string", multiple: true },
   ...HELP_OPTION,
 } as const satisfies Options;
@@ -32,14 +33,15 @@ const VIEW_HELP = usageBlock("config view");
 const EDIT_HELP = [
   "Usage: tasma config edit [options]",
   "",
-  "      --status <s>             A status; repeat it for every status; the list replaces the stored one",
-  "      --default-status <s>     The status a new task takes",
-  "      --final-status <s>       A status that closes a task; repeat it for every one; the list replaces the stored one",
-  "      --priority <p>           A priority; repeat it for every priority; the list replaces the stored one",
-  "      --workflows-path <path>  The workflows directory; relative to the working directory",
-  "      --default-agent <agent>  The agent of a new chat: claude or codex",
-  "      --clear <field>          Remove a field: statuses, default_status, final_statuses, priorities, workflows_path, default_agent",
-  "  -h, --help                   Print this help",
+  "      --status <s>                     A status; repeat it for every status; the list replaces the stored one",
+  "      --default-status <s>             The status a new task takes",
+  "      --final-status <s>               A status that closes a task; repeat it for every one; the list replaces the stored one",
+  "      --priority <p>                   A priority; repeat it for every priority; the list replaces the stored one",
+  "      --workflows-path <path>          The workflows directory; relative to the working directory",
+  "      --default-agent <agent>          The agent of a new chat: claude or codex",
+  "      --continue-after-limit <on|off>  Continue a chat after its usage limit resets",
+  "      --clear <field>                  Remove a field: statuses, default_status, final_statuses, priorities, workflows_path, default_agent, continue_after_limit",
+  "  -h, --help                           Print this help",
 ];
 
 /** The keys `view` prints, in the order of the file. */
@@ -50,10 +52,14 @@ const KEYS = [
   "priorities",
   "workflows_path",
   "default_agent",
+  "continue_after_limit",
 ] as const satisfies readonly (keyof UserConfig)[];
 
 /** The keys a daemon of an earlier version does not send. `view` prints them as `-`. */
-const LATER_KEYS: ReadonlySet<string> = new Set(["default_agent"]);
+const LATER_KEYS: ReadonlySet<string> = new Set(["default_agent", "continue_after_limit"]);
+
+/** The words `--continue-after-limit` takes, and the value each sets. */
+const SWITCH_WORDS = { on: true, off: false } as const;
 
 /** What `view` marks a key with whose value the file does not set. */
 const BUILT_IN_MARK = "(built-in default)";
@@ -66,6 +72,7 @@ const FIELD_KEYS: Record<string, string> = {
   "priority": "priorities",
   "workflows-path": "workflows_path",
   "default-agent": "default_agent",
+  "continue-after-limit": "continue_after_limit",
 };
 
 /** The fields an edit sets, every one of which can be removed. */
@@ -101,9 +108,10 @@ async function view(args: string[], io: Io, target: Target): Promise<number> {
       ["file", cell(answer.path)],
       ...KEYS.flatMap((key) => {
         const { value, set } = fieldsOf(answer[key]);
+        const shown = typeof value === "boolean" ? (value ? "on" : "off") : value;
 
         // A `null` value has no built-in default: the key is absent.
-        return keyRows(key, value, set === false && value !== null ? BUILT_IN_MARK : undefined);
+        return keyRows(key, shown, set === false && value !== null ? BUILT_IN_MARK : undefined);
       }),
     ];
 
@@ -139,6 +147,16 @@ async function edit(args: string[], io: Io, target: Target, cwd: string): Promis
     if (typeof path === "number") return path;
 
     change.workflows_path = path;
+  }
+
+  const continueAfterLimit = values["continue-after-limit"];
+
+  if (continueAfterLimit !== undefined) {
+    if (!Object.hasOwn(SWITCH_WORDS, continueAfterLimit)) {
+      return reportUsage(io, `--continue-after-limit needs on or off: ${continueAfterLimit}`);
+    }
+
+    change.continue_after_limit = SWITCH_WORDS[continueAfterLimit as keyof typeof SWITCH_WORDS];
   }
 
   applyClears(change, clears);

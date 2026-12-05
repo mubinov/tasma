@@ -2,7 +2,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { routes } from "@tasma/protocol";
-import type { ChatAgent, Project, UserConfig } from "@tasma/protocol";
+import type { ChatAgent, FeedEvent, Project, UserConfig } from "@tasma/protocol";
 import { configRoutes } from "../../src/config/routes.js";
 import type { HandlerRequest } from "../../src/http/router.js";
 import { createProjectHost } from "../../src/projects/host.js";
@@ -48,6 +48,7 @@ describe("GET /config", () => {
         priorities: { value: ["urgent", "later"], set: true },
         workflows_path: { value: join(root, "workflows"), set: false },
         default_agent: { value: null, set: false },
+        continue_after_limit: { value: false, set: false },
       },
       diagnostics: [],
     });
@@ -81,9 +82,10 @@ describe("PATCH /config", () => {
   });
 
   it.each([
-    ["a key that is not one of the six", async () => ({ workflows: ["dev"] }), 400, "field-not-writable"],
+    ["a key that is not one of the seven", async () => ({ workflows: ["dev"] }), 400, "field-not-writable"],
     ["an empty list", async () => ({ statuses: [] }), 400, "config-change-invalid"],
     ["a default_agent that is no string", async () => ({ default_agent: 5 }), 400, "config-change-invalid"],
+    ["a continue_after_limit that is no boolean", async () => ({ continue_after_limit: "on" }), 400, "config-change-invalid"],
     ["a relative workflows_path", async () => ({ workflows_path: "flows" }), 400, "path-invalid"],
     [
       "a workflows_path that holds no workflow a project lists",
@@ -169,6 +171,23 @@ describe("PATCH /config", () => {
     await expect(failure(response)).resolves.toMatchObject({
       message: '"default_agent" must be an agent that Tasma runs: claude, codex',
     });
+  });
+
+  it("writes continue_after_limit and publishes the config event", async () => {
+    const root = await projectsRoot();
+    const events: FeedEvent[] = [];
+    const server = await startTestServer(configRoutes({
+      root,
+      writes: new WriteQueue(),
+      agents: ["claude"],
+      publish: (event) => events.push(event),
+    }));
+
+    const response = await send(server, "PATCH", "/config", { continue_after_limit: true });
+
+    expect((await success<UserConfig>(response)).data.continue_after_limit).toEqual({ value: true, set: true });
+    expect(await readFile(userConfig(root), "utf8")).toBe("continue_after_limit: true\n");
+    expect(events).toEqual([{ kind: "config" }]);
   });
 
   it("clears a stored agent", async () => {

@@ -77,7 +77,10 @@ type Found<T> = { found: T; diagnostics: Diagnostic[] };
 
 type Row = { item: AnyChatListItem; key: SortKey; diagnostics: Diagnostic[] };
 
-type StatedChats = { listings: Found<Candidate[]>[]; stated: Found<AnyChatListItem>[] };
+/** `unread` when the state of the chat cannot be read. */
+type Stated<T> = Found<T> & { unread?: true };
+
+export type StatedChats = { listings: Found<Candidate[]>[]; stated: Stated<AnyChatListItem>[] };
 
 /** The reads of the workflows of one request, by workflow name. */
 type WorkflowReads = Map<string, Promise<Pick<Workflow, "steps"> | null>>;
@@ -186,7 +189,15 @@ function isOpen(entry: IndexEntry, finalStatuses: readonly string[]): boolean {
   return !finalStatuses.some((final) => final.toLowerCase() === status);
 }
 
-export function chatListRoutes(options: { root?: string; host: ProjectHost; chats: ChatRegistry }): RouteEntry[] {
+/** The reads of the chats with their state, from the records on disk and the chat registry. */
+export type ChatScan = {
+  /** The chats of `project`, or of all projects. The state is read only for the chats that `q` keeps. */
+  scan: (project?: string, q?: string) => Promise<StatedChats>;
+  withState: (candidate: TaskCandidate, reads: WorkflowReads) => Promise<Stated<ChatListItem>>;
+  withProjectState: (candidate: ProjectCandidate) => Promise<Stated<ProjectChatListItem>>;
+};
+
+export function chatScan(options: { root?: string; host: ProjectHost; chats: ChatRegistry }): ChatScan {
   const { root, host, chats } = options;
 
   function leftOut(tag: string, error: unknown, chatFindings: Diagnostic[] = []): Diagnostic[] {
@@ -249,7 +260,7 @@ export function chatListRoutes(options: { root?: string; host: ProjectHost; chat
     return currentStep(frontmatter, await read);
   }
 
-  async function withState(candidate: TaskCandidate, reads: WorkflowReads): Promise<Found<ChatListItem>> {
+  async function withState(candidate: TaskCandidate, reads: WorkflowReads): Promise<Stated<ChatListItem>> {
     const { item } = candidate;
     if (!candidate.stateful) return { found: item, diagnostics: [] };
     try {
@@ -259,7 +270,7 @@ export function chatListRoutes(options: { root?: string; host: ProjectHost; chat
       return { found: marked(item, chatMark(live.chat, step), chatBusy(live.fold)), diagnostics: live.diagnostics };
     } catch (error) {
       const finding = chatFinding(error, chatPath({ project: item.tag, root }, item.task, item.chat));
-      return { found: item, diagnostics: [finding] };
+      return { found: item, diagnostics: [finding], unread: true };
     }
   }
 
@@ -268,7 +279,7 @@ export function chatListRoutes(options: { root?: string; host: ProjectHost; chat
    * so it is not busy. The list does not load a chat that has no mark by its
    * last entry, because a loaded chat stays in memory.
    */
-  async function withProjectState(candidate: ProjectCandidate): Promise<Found<ProjectChatListItem>> {
+  async function withProjectState(candidate: ProjectCandidate): Promise<Stated<ProjectChatListItem>> {
     const { item } = candidate;
     const { tag, chat } = item;
     try {
@@ -286,22 +297,29 @@ export function chatListRoutes(options: { root?: string; host: ProjectHost; chat
       const status = projectChatMark(live.chat, busy, last?.at ?? live.chat.created, Date.now());
       return { found: marked(item, status, busy), diagnostics: live.diagnostics };
     } catch (error) {
-      return { found: item, diagnostics: [chatFinding(error, projectChatPath({ project: tag, root }, chat))] };
+      const finding = chatFinding(error, projectChatPath({ project: tag, root }, chat));
+      return { found: item, diagnostics: [finding], unread: true };
     }
   }
 
-  /** The state is read only for the chats that `q` keeps. */
-  async function statedChats(project?: string, q?: string): Promise<StatedChats> {
+  async function scan(project?: string, q?: string): Promise<StatedChats> {
     const listings = await mapLimited(await host.tags(project), candidatesOf);
     const terms = words(q);
     const matched = listings
       .flatMap((listing) => listing.found)
       .filter((candidate) => terms.every((term) => candidate.text.includes(term)));
     const reads: WorkflowReads = new Map();
-    const stated = await mapLimited(matched, (candidate): Promise<Found<AnyChatListItem>> =>
+    const stated = await mapLimited(matched, (candidate): Promise<Stated<AnyChatListItem>> =>
       "frontmatter" in candidate ? withState(candidate, reads) : withProjectState(candidate));
     return { listings, stated };
   }
+
+  return { scan, withState, withProjectState };
+}
+
+export function chatListRoutes(options: { root?: string; host: ProjectHost; chats: ChatRegistry }): RouteEntry[] {
+  const { root, host } = options;
+  const { scan, withState, withProjectState } = chatScan(options);
 
   return [
     {
@@ -309,7 +327,7 @@ export function chatListRoutes(options: { root?: string; host: ProjectHost; chat
       handler: async (request): Promise<Success<ChatListPage>> => {
         const query = readChatListQuery(request.query);
         const after = query.after === undefined ? undefined : keyOf(query.after);
-        const { listings, stated } = await statedChats(query.project, query.q);
+        const { listings, stated } = await scan(query.project, query.q);
         const rows = stated
           .map(({ found, diagnostics }): Row => ({ item: found, key: sortKeyOf(found), diagnostics }))
           .sort((one, other) => compareKeys(one.key, other.key));
@@ -326,7 +344,7 @@ export function chatListRoutes(options: { root?: string; host: ProjectHost; chat
       route: routes.readAgentState,
       handler: async (request): Promise<Success<AgentStateReply>> => {
         assertNoQuery(request.query);
-        const { listings, stated } = await statedChats();
+        const { listings, stated } = await scan();
         const state = agentState(stated.map(({ found }) => found.status));
         return { data: { state }, diagnostics: listings.flatMap((listing) => listing.diagnostics) };
       },

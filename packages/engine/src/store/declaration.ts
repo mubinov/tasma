@@ -136,6 +136,12 @@ export function checkedString(key: string, stated: unknown): string {
   return stated;
 }
 
+/** A value a caller stated for one key, which is `true` or `false`. */
+export function checkedBoolean(key: string, stated: unknown): boolean {
+  if (typeof stated !== "boolean") fail("config-change-invalid", `"${key}" must be true or false`);
+  return stated;
+}
+
 /**
  * The node that writes `value` over the value `key` holds now. It keeps the
  * comments and the anchor of the old node, and its quotes or flow style where

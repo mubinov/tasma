@@ -65,6 +65,15 @@ fi
 - The next message starts the agent again, and the agent keeps the conversation.
 - A stop of the daemon, for example at an update of the app, interrupts a running answer. Send a message to continue.
 
+## Usage limits
+
+When a usage limit of Claude or Codex stops a chat, for example the 5-hour limit, Tasma can continue the chat when the limit resets. This is off by default. To turn it on, run `tasma config edit --continue-after-limit on`.
+
+- At the reset time, Tasma sends `The usage limit has reset. Continue the work.` to each active chat that the limit stopped.
+- Tasma continues a chat only when the agent gives the reset time. A limit with no reset time, for example "You're out of usage credits", does not end at a set time. Send a message when you can continue.
+- If the Mac sleeps or Tasma does not run at the reset time, Tasma continues the chat when it runs again, but only within 24 hours after the reset.
+- Tasma does not continue a chat that you marked as not active, an old chat of a step that you restarted, or a chat of a closed task.
+
 ## Errors
 
 A chat that cannot run its agent, or whose agent Tasma stops after a long job, fails with one of these texts. After you correct the cause, send a message in the chat. Tasma starts the agent again. In a chat with no task, `Start a new chat for this step.` reads `Start a new chat.`, and you start a new chat of the project.

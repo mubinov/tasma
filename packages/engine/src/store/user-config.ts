@@ -7,6 +7,7 @@ import {
   declaredWorkflowsPath,
   type Level,
   readDeclared,
+  resolveContinueAfterLimit,
   resolveDefaultAgent,
   resolveUserConfig,
   STATUS_AND_PRIORITY_KEYS,
@@ -15,6 +16,7 @@ import {
   appliedValues,
   applyWrites,
   checkAnchor,
+  checkedBoolean,
   checkedList,
   checkedString,
   cleared,
@@ -59,6 +61,15 @@ export async function readDefaultAgent(root?: string): Promise<string | undefine
 }
 
 /**
+ * Whether the user's file of a tree turns on the continue of a chat after its
+ * usage limit resets, `false` when it says nothing. A fault in another key of
+ * the file does not refuse the read.
+ */
+export async function readContinueAfterLimit(root?: string): Promise<boolean> {
+  return resolveContinueAfterLimit(userConfigPath(expandRoot(root)), []);
+}
+
+/**
  * The workflows directory a caller stated, stored as given. A relative value is
  * refused by the path check: the reader would resolve it against the root,
  * which is not what a caller means.
@@ -77,6 +88,7 @@ const VALUE_CHECKS: { [Key in keyof UserConfigChange]-?: (stated: unknown) => un
   priorities: (stated) => checkedList("priorities", stated, false),
   workflows_path: checkedWorkflowsPath,
   default_agent: (stated) => checkedString("default_agent", stated),
+  continue_after_limit: (stated) => checkedBoolean("continue_after_limit", stated),
 };
 
 const USER_WRITABLE = new Set(Object.keys(VALUE_CHECKS));

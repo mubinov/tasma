@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
+  readContinueAfterLimit,
   readDefaultAgent,
   readUserConfig,
   type UserConfigChange,
@@ -38,6 +39,7 @@ function values(info: UserConfigInfo): Record<string, unknown> {
     priorities: info.priorities.value,
     workflows_path: info.workflows_path.value,
     default_agent: info.default_agent.value,
+    continue_after_limit: info.continue_after_limit.value,
   };
 }
 
@@ -50,6 +52,7 @@ function setFlags(info: UserConfigInfo): Record<string, boolean> {
     priorities: info.priorities.set,
     workflows_path: info.workflows_path.set,
     default_agent: info.default_agent.set,
+    continue_after_limit: info.continue_after_limit.set,
   };
 }
 
@@ -67,6 +70,7 @@ const NONE_SET = {
   priorities: false,
   workflows_path: false,
   default_agent: false,
+  continue_after_limit: false,
 };
 
 describe("reading the user's configuration", () => {
@@ -76,7 +80,12 @@ describe("reading the user's configuration", () => {
     const info = await readUserConfig(root);
 
     expect(info.path).toBe(userConfig(root));
-    expect(values(info)).toEqual({ ...BUILT_IN, workflows_path: join(root, "workflows"), default_agent: null });
+    expect(values(info)).toEqual({
+      ...BUILT_IN,
+      workflows_path: join(root, "workflows"),
+      default_agent: null,
+      continue_after_limit: false,
+    });
     expect(setFlags(info)).toEqual(NONE_SET);
     expect(info.diagnostics).toEqual([]);
   });
@@ -91,6 +100,7 @@ describe("reading the user's configuration", () => {
       "priorities: [urgent, later]",
       `workflows_path: ${flows}`,
       "default_agent: codex",
+      "continue_after_limit: true",
       "",
     ].join("\n");
     await plant(userConfig(root), text);
@@ -104,13 +114,21 @@ describe("reading the user's configuration", () => {
       priorities: ["urgent", "later"],
       workflows_path: flows,
       default_agent: "codex",
+      continue_after_limit: true,
     });
-    expect(Object.values(setFlags(info))).toEqual([true, true, true, true, true, true]);
+    expect(Object.values(setFlags(info))).toEqual([true, true, true, true, true, true, true]);
+  });
+
+  it("reads continue_after_limit set to false as set", async () => {
+    const root = await bareRoot();
+    await plant(userConfig(root), "continue_after_limit: false\n");
+
+    expect((await readUserConfig(root)).continue_after_limit).toEqual({ value: false, set: true });
   });
 
   it("reads a key written with no value as not set", async () => {
     const root = await bareRoot();
-    await plant(userConfig(root), "statuses:\ndefault_status: ~\ndefault_agent:\n");
+    await plant(userConfig(root), "statuses:\ndefault_status: ~\ndefault_agent:\ncontinue_after_limit:\n");
 
     expect(setFlags(await readUserConfig(root))).toEqual(NONE_SET);
   });
@@ -137,6 +155,8 @@ describe("reading the user's configuration", () => {
     ["states a default_status the built-in statuses lack", "default_status: Review\n"],
     ["holds a default_agent that is no string", "default_agent: 5\n"],
     ["holds an empty default_agent", 'default_agent: ""\n'],
+    ["holds a continue_after_limit that YAML reads as text", "continue_after_limit: on\n"],
+    ["holds a continue_after_limit that is a number", "continue_after_limit: 1\n"],
   ])("refuses a file that %s", async (_reason, text) => {
     const root = await bareRoot();
     await plant(userConfig(root), text);
@@ -144,11 +164,59 @@ describe("reading the user's configuration", () => {
     expect((await storeError(readUserConfig(root))).code).toBe("config-invalid");
   });
 
-  it("reports default_agent in a project file as a key it does not know", async () => {
-    const root = await tempRoot();
-    await plant(projectConfig(root), "default_agent: codex\n");
+  it.each([
+    ["default_agent", "codex"],
+    ["continue_after_limit", "true"],
+  ])(
+    "reports the user-level key %s in a project file as a key it does not know",
+    async (key, value) => {
+      const root = await tempRoot();
+      await plant(projectConfig(root), `${key}: ${value}\n`);
 
-    expect(codes((await project(root).config()).diagnostics)).toEqual(["config-key-unknown"]);
+      expect(codes((await project(root).config()).diagnostics)).toEqual(["config-key-unknown"]);
+    },
+  );
+});
+
+describe("reading continue_after_limit alone", () => {
+  it.each([
+    ["true", true],
+    ["false", false],
+  ])("gives the stored value %s", async (text, expected) => {
+    const root = await bareRoot();
+    await plant(userConfig(root), `continue_after_limit: ${text}\n`);
+
+    await expect(readContinueAfterLimit(root)).resolves.toBe(expected);
+  });
+
+  it.each([
+    ["the file is absent", undefined],
+    ["the file sets no value", "continue_after_limit:\n"],
+  ])("gives false when %s", async (_reason, text) => {
+    const root = await bareRoot();
+    if (text !== undefined) await plant(userConfig(root), text);
+
+    await expect(readContinueAfterLimit(root)).resolves.toBe(false);
+  });
+
+  it("reads past a fault in another key of the file", async () => {
+    const root = await bareRoot();
+    await plant(userConfig(root), "statuses: New\ndefault_agent: 5\ncontinue_after_limit: true\n");
+
+    await expect(readContinueAfterLimit(root)).resolves.toBe(true);
+  });
+
+  it.each([
+    ["is no valid YAML", "continue_after_limit: [\n"],
+    ["holds a continue_after_limit that YAML reads as text", "continue_after_limit: on\n"],
+  ])("refuses a file that %s", async (_reason, text) => {
+    const root = await bareRoot();
+    await plant(userConfig(root), text);
+
+    const error = await storeError(readContinueAfterLimit(root));
+
+    expect(error.code).toBe("config-invalid");
+    expect(error.path).toBe(userConfig(root));
   });
 });
 
@@ -198,6 +266,7 @@ describe("writing the user's configuration", () => {
     ["final_statuses", { final_statuses: ["Done", "To Do"] }, { final_statuses: ["Done", "To Do"] }],
     ["priorities", { priorities: ["urgent", "later"] }, { priorities: ["urgent", "later"] }],
     ["default_agent", { default_agent: "codex" }, { default_agent: "codex" }],
+    ["continue_after_limit", { continue_after_limit: true }, { continue_after_limit: true }],
   ])("sets %s, which the read answers as set", async (key, change, expected) => {
     const root = await tempRoot();
 
@@ -205,6 +274,15 @@ describe("writing the user's configuration", () => {
 
     expect(values(info)).toMatchObject(expected);
     expect(setFlags(info)[key]).toBe(true);
+  });
+
+  it("stores continue_after_limit as a YAML boolean", async () => {
+    const root = await tempRoot();
+
+    const info = await edit(root, { continue_after_limit: false });
+
+    expect(info.continue_after_limit).toEqual({ value: false, set: true });
+    expect(await read(userConfig(root))).toBe("continue_after_limit: false\n");
   });
 
   it("sets an absolute workflows_path, stored as given", async () => {
@@ -235,6 +313,7 @@ describe("writing the user's configuration", () => {
     "priorities",
     "workflows_path",
     "default_agent",
+    "continue_after_limit",
   ])(
     "clears %s, which then takes its built-in default",
     async (key) => {
@@ -242,7 +321,7 @@ describe("writing the user's configuration", () => {
       const flows = await folderIn(root, "flows");
       await plant(
         userConfig(root),
-        `statuses: [Backlog, To Do, In Progress, Done]\ndefault_status: To Do\nfinal_statuses: [Done]\npriorities: [urgent]\nworkflows_path: ${flows}\ndefault_agent: codex\n`,
+        `statuses: [Backlog, To Do, In Progress, Done]\ndefault_status: To Do\nfinal_statuses: [Done]\npriorities: [urgent]\nworkflows_path: ${flows}\ndefault_agent: codex\ncontinue_after_limit: true\n`,
       );
 
       const info = await edit(root, { [key]: null });
@@ -293,7 +372,7 @@ describe("writing the user's configuration", () => {
     expect(await read(target)).toBe("priorities: [urgent]\n");
   });
 
-  it("refuses a key that is not one of the six", async () => {
+  it("refuses a key that is not one of the seven", async () => {
     const root = await tempRoot();
 
     const change = { workflows: ["review"] } as UserConfigChange;
@@ -310,6 +389,8 @@ describe("writing the user's configuration", () => {
     ["a workflows_path of another type", { workflows_path: 3 as unknown as string }],
     ["an empty default_agent", { default_agent: "" }],
     ["a default_agent of another type", { default_agent: 5 as unknown as string }],
+    ["a continue_after_limit given as text", { continue_after_limit: "on" as unknown as boolean }],
+    ["a continue_after_limit given as a number", { continue_after_limit: 1 as unknown as boolean }],
     ["a default_status the statuses lack", { statuses: ["New", "Done"], default_status: "Doing" }],
     ["statuses that drop the stored default_status", { statuses: ["New", "Done"] }],
   ])("refuses %s as config-change-invalid and writes nothing", async (_reason, change) => {
@@ -327,6 +408,23 @@ describe("writing the user's configuration", () => {
     const error = await storeError(edit(root, { default_agent: "" }));
 
     expect(error.message).toContain('"default_agent" must be a string that is not empty');
+  });
+
+  it("names the rule a refused continue_after_limit breaks", async () => {
+    const root = await tempRoot();
+
+    const error = await storeError(edit(root, { continue_after_limit: "on" as unknown as boolean }));
+
+    expect(error.message).toContain('"continue_after_limit" must be true or false');
+  });
+
+  it("repairs a stored continue_after_limit that the reader refuses", async () => {
+    const root = await tempRoot();
+    await plant(userConfig(root), "continue_after_limit: on\n");
+
+    const info = await edit(root, { continue_after_limit: true });
+
+    expect(info.continue_after_limit).toEqual({ value: true, set: true });
   });
 
   it.each([
@@ -361,6 +459,9 @@ describe("writing the user's configuration", () => {
       priorities: ["urgent"],
     })],
     ["a default_agent the reader refuses, for a change of priorities", "default_agent: 5\n", async () => ({
+      priorities: ["urgent"],
+    })],
+    ["a continue_after_limit the reader refuses, for a change of priorities", "continue_after_limit: on\n", async () => ({
       priorities: ["urgent"],
     })],
   ])("refuses stored %s as config-invalid and writes nothing", async (_reason, text, change) => {

@@ -29,6 +29,7 @@ const CONFIG: UserConfig = {
   priorities: { value: ["high", "low"], set: false },
   workflows_path: { value: "/Users/sample/workflows", set: false },
   default_agent: { value: "codex", set: true },
+  continue_after_limit: { value: false, set: false },
 };
 
 const REFUSED = refusalReply(422, { kind: "store", code: "config-change-invalid", message: "codex is not offered" });

@@ -11,6 +11,7 @@ import type {
   AgentOptions,
   Chat,
   ChatEntry,
+  ChatEvent,
   ChatStart,
   DaemonRecord,
   EventsReply,
@@ -19,6 +20,7 @@ import type {
   SkillInstall,
 } from "@tasma/protocol";
 import type { AgentEnv } from "../../src/agents/adapter.js";
+import { CONTINUE_TEXT } from "../../src/chats/limit-continue.js";
 import { probeDaemon } from "../../src/lifecycle/probe.js";
 import { readRecord, recordPath } from "../../src/lifecycle/record.js";
 import { holdsTree, runDaemon, startDaemon } from "../../src/lifecycle/run.js";
@@ -130,9 +132,9 @@ function capture(): { io: DaemonIo; out: string[]; err: string[] } {
 /** A real daemon over a temp tree, stopped when the test ends. */
 async function daemonOn(
   root: string,
-  options: { port?: number; drainMs?: number; env?: AgentEnv } = {},
+  options: { port?: number; drainMs?: number; env?: AgentEnv; continueTickMs?: number } = {},
 ): Promise<Serving> {
-  const start = await startDaemon({ port: options.port ?? 0, root, drainMs: options.drainMs, env: options.env });
+  const start = await startDaemon({ ...options, port: options.port ?? 0, root });
   if (!start.started) throw new Error(start.message);
   onTestFinished(() => start.stop());
 
@@ -496,19 +498,74 @@ describe("a chat that an earlier daemon left in a turn", () => {
   });
 });
 
-describe("the start of a chat", () => {
-  /**
-   * The environment of a daemon on which no agent is ready: no agent is on PATH
-   * and the login shell fails.
-   */
-  async function noAgentEnv(): Promise<AgentEnv> {
-    const home = await target();
-    const shell = join(home, "shell");
-    await writeFile(shell, "#!/bin/sh\nexit 1\n");
-    await chmod(shell, 0o755);
-    return { SHELL: shell, HOME: home, PATH: "" };
+/**
+ * The environment of a daemon on which no agent is ready: no agent is on PATH
+ * and the login shell fails.
+ */
+async function noAgentEnv(): Promise<AgentEnv> {
+  const home = await target();
+  const shell = join(home, "shell");
+  await writeFile(shell, "#!/bin/sh\nexit 1\n");
+  await chmod(shell, 0o755);
+  return { SHELL: shell, HOME: home, PATH: "" };
+}
+
+describe("a chat that a usage limit stopped", () => {
+  const LIMITED: ChatEvent[] = [
+    { kind: "user", text: "Build the parser", client: "app" },
+    { kind: "limit", resetsAt: new Date(Date.now() - 2 * 60 * 1000).toISOString() },
+    { kind: "turn-end", stopReason: "end_turn" },
+  ];
+
+  async function eventsOf(root: string, digits: string): Promise<ChatEvent[]> {
+    const lines = (await readFile(logFile(root, "ONE", digits, 1), "utf8")).trimEnd().split("\n");
+    return lines.map((line) => (JSON.parse(line) as ChatEntry).event);
   }
 
+  async function continued(root: string): Promise<ChatEvent[]> {
+    let log: ChatEvent[] = [];
+    await until(() => log.length > 3, "the continue message", async () => {
+      log = await eventsOf(root, "1");
+    });
+    return log;
+  }
+
+  it("gets the continue message after its reset, with continue_after_limit on", async () => {
+    const root = await projectsRoot("ONE");
+    await plant(userConfig(root), "continue_after_limit: true\n");
+    await plant(taskFile(root, "ONE", "ONE-1"), taskText("ONE-1"));
+    await plantChat(root, { tag: "ONE", digits: "1", chat: 1 }, {}, LIMITED);
+    await daemonOn(root, { env: await noAgentEnv() });
+
+    const log = await continued(root);
+
+    expect(log[3]).toEqual({ kind: "user", text: CONTINUE_TEXT, client: "tasma" });
+  });
+
+  it("gets the continue message for a limit that reaches the feed while the daemon runs", async () => {
+    const root = await projectsRoot("ONE");
+    await plant(userConfig(root), "continue_after_limit: true\n");
+    await plant(taskFile(root, "ONE", "ONE-1"), taskText("ONE-1", "Planted", "Done"));
+    await plantChat(root, { tag: "ONE", digits: "1", chat: 1 }, {}, LIMITED);
+    await plant(taskFile(root, "ONE", "ONE-2"), taskText("ONE-2"));
+    await plantChat(root, { tag: "ONE", digits: "2", chat: 1 }, {}, [{ kind: "user", text: "Write the tests", client: "app" }]);
+    const start = await daemonOn(root, { env: await noAgentEnv(), continueTickMs: 20 });
+    const server: TestServer = { url: start.url, token: await tokenOf(root), close: start.stop };
+    // The start scan reads the task statuses before it loads the chat of ONE-2, and the load interrupts its turn.
+    let other: ChatEvent[] = [];
+    await until(() => other.at(-1)?.kind === "interrupted", "the load of the chat of ONE-2", async () => {
+      other = await eventsOf(root, "2");
+    });
+
+    expect((await send(server, "PATCH", "/projects/ONE/tasks/ONE-1", { status: "To Do" })).status).toBe(200);
+    expect((await send(server, "POST", "/projects/ONE/tasks/ONE-1/chats/1/seen", { seq: 1, client: "app" })).status).toBe(200);
+    const log = await continued(root);
+
+    expect(log[3]).toEqual({ kind: "user", text: CONTINUE_TEXT, client: "tasma" });
+  });
+});
+
+describe("the start of a chat", () => {
   it("is served, and refuses a project with no folder before any agent starts", async () => {
     const root = await projectsRoot("ONE");
     await plantSteps(root, "flow", "build");

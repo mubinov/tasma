@@ -11,7 +11,9 @@ export type UserSetting<T> = { value: T; set: boolean };
  * none takes. `workflows_path` is a resolved absolute path, the built-in
  * `<root>/workflows` where the file names none. `default_agent` is the agent of
  * a new chat, and `null` where the file names none: a new chat then takes
- * `SetupStatus.defaultAgent`.
+ * `SetupStatus.defaultAgent`. `continue_after_limit` is `true` when the daemon
+ * continues a chat after its usage limit resets, and `false` where the file
+ * states none.
  */
 export type UserConfig = {
   /** The absolute path of the file. */
@@ -22,6 +24,7 @@ export type UserConfig = {
   priorities: UserSetting<string[]>;
   workflows_path: UserSetting<string>;
   default_agent: UserSetting<string | null>;
+  continue_after_limit: UserSetting<boolean>;
 };
 
 /**
@@ -33,8 +36,9 @@ export type UserConfig = {
  * The daemon checks the result before it writes, and a change it refuses writes
  * nothing: `default_status` and each final status must be among the statuses of
  * the file on its own, the change must not break a project that resolves today,
- * each workflow a project lists must load from a new `workflows_path`, and
- * `default_agent` must name an agent that the daemon offers.
+ * each workflow a project lists must load from a new `workflows_path`,
+ * `default_agent` must name an agent that the daemon offers, and
+ * `continue_after_limit` must be `true` or `false`.
  */
 export type UserConfigChange = {
   statuses?: string[] | null;
@@ -43,4 +47,5 @@ export type UserConfigChange = {
   priorities?: string[] | null;
   workflows_path?: string | null;
   default_agent?: string | null;
+  continue_after_limit?: boolean | null;
 };
