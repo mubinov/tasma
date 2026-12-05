@@ -12,6 +12,7 @@ import {
   type QuestionValue,
   type Success,
 } from "@tasma/protocol";
+import { chatChangeKey, type ChatInState } from "../../lib/chat-messages";
 import { CHAT_HEADING_SELECTOR, focusChatHeading, NEW_CHAT_SELECTOR } from "../../lib/focus-in-view";
 import { searchWords } from "../../lib/match-ranges";
 import { sayStartedWords } from "../../lib/started-chat";
@@ -303,7 +304,11 @@ async function openPanel(router: RegisteredRouter, start: StartChat, chat: numbe
 }
 
 function startWords(name: string, { chat, started }: ChatStart, panel: Panel, restart: boolean): string | null {
-  if (chat.state === "failed") {
+  const state = chatChangeKey(chat);
+  if (state === "limit") {
+    return `${name} stopped on a usage limit.`;
+  }
+  if (state === "failed") {
     return `${name} failed.`;
   }
   // The heading is the same for the old chat and the new one.
@@ -537,13 +542,17 @@ export function usePendingChatStart(id: string): StartChat | undefined {
     .findLast((start) => start.id === id);
 }
 
-/** The answered chat of the last start of the task that succeeded, when that chat failed. */
-export function useFailedChatStart(id: string): Pick<Chat, "chat" | "state"> | undefined {
+/** The answered chat of the last start of the task that succeeded, when it failed or stopped on a usage limit. */
+export function useStoppedChatStart(id: string): ChatInState | undefined {
   const answers = useMutationState({
     filters: { mutationKey: chatStartKey(), status: "success" },
     select: ({ state: { variables, data } }) => ({ start: variables as StartChat, answer: data as ChatStart }),
   });
   const last = answers.findLast(({ start }) => start.id === id)?.answer.chat;
+  if (last === undefined) {
+    return undefined;
+  }
+  const state = chatChangeKey(last);
 
-  return last?.state === "failed" ? { chat: last.chat, state: last.state } : undefined;
+  return state === "failed" || state === "limit" ? { chat: last.chat, state } : undefined;
 }

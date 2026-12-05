@@ -17,8 +17,16 @@ import { useChatLog } from "../api/chat-log";
 import { chatQuery, type ChatPlace } from "../api/queries";
 import { chatOpenRequests, chatRequestOf, type RequestPanelInput } from "../lib/chat-approval";
 import type { ChatMessage } from "../lib/chat-fold";
-import { chatAgentName, chatRequestEnd, chatStateText, chatThreadMessage, isChatMissing, messageText } from "../lib/chat-messages";
-import { WarningIcon, XIcon } from "../lib/icons";
+import {
+  chatAgentName,
+  chatLimit,
+  chatRequestEnd,
+  chatStateText,
+  chatThreadMessage,
+  isChatMissing,
+  messageText,
+} from "../lib/chat-messages";
+import { ClockCountdownIcon, WarningIcon, XIcon } from "../lib/icons";
 import { CHAT_HEADING_MARK, CHAT_HEADING_SELECTOR, focusInView, KIT_INPUT } from "../lib/focus-in-view";
 import { sayStartedWords } from "../lib/started-chat";
 import { useChatOptionPicks, type ChatOptionPicks } from "../lib/use-chat-option-picks";
@@ -27,6 +35,7 @@ import { useChatSeen, type SeenWatch } from "../lib/use-chat-seen";
 import { useChatThreadFocus } from "../lib/use-chat-thread-focus";
 import { useChatWrites } from "../lib/use-chat-writes";
 import { focusDropped, useFocusLost } from "../lib/use-focus-lost";
+import { useMinute } from "../lib/use-minute";
 import { chatDraft, subscribeChatDraft, useChatDraftStore, type ChatDraftPlace } from "../store/chat-drafts";
 import { useUiStore } from "../store/ui";
 import { ChatOptionMenu, ChatPickerRow } from "./chat-option-menu";
@@ -148,9 +157,17 @@ const NO_MESSAGES: readonly ChatMessage[] = [];
 
 const NO_QUEUE_ITEMS: readonly QueueItemState[] = [];
 
-export function StateMark({ status }: { status: ChatStatus }): ReactNode {
-  const text = chatStateText(status);
+export function StateMark({ status, now }: { status: ChatStatus; now: number }): ReactNode {
+  const text = chatStateText(status, now);
 
+  if (chatLimit(status) !== undefined) {
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <ClockCountdownIcon size={14} aria-hidden="true" className="shrink-0 text-signal" />
+        {text}
+      </span>
+    );
+  }
   switch (status.state) {
     case "working":
       return (
@@ -176,6 +193,11 @@ export function StateMark({ status }: { status: ChatStatus }): ReactNode {
     case "continued-outside":
       return <span className="text-subtle">{text}</span>;
   }
+}
+
+/** A `StateMark` on a clock of its own, so a header does not render again each minute. */
+export function HeaderStateMark({ status }: { status: ChatStatus }): ReactNode {
+  return <StateMark status={status} now={useMinute()} />;
 }
 
 function statusText(failed: boolean, missing: boolean, log: LogState | null): string {
@@ -230,7 +252,7 @@ function ChatPanelBody({ tag, task, chat, marked, onClose, focusOnMount = false 
           </h2>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             {record !== undefined && <span className="text-subtle">{`Chat ${String(chat)}`}</span>}
-            {log?.threadShown === true && (marked || log.busy) && <StateMark status={log.status} />}
+            {log?.threadShown === true && (marked || log.busy) && <HeaderStateMark status={log.status} />}
           </p>
         </div>
         <Tooltip content="Close the chat">

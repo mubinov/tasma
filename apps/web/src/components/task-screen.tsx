@@ -14,7 +14,7 @@ import {
   type Ref,
   type RefObject,
 } from "react";
-import { taskDeleteOptions, useFailedChatStart, usePendingChatStart } from "../api/mutations";
+import { taskDeleteOptions, usePendingChatStart, useStoppedChatStart } from "../api/mutations";
 import { projectQuery, taskChatsQuery, taskQuery, tasksQuery, workflowQuery } from "../api/queries";
 import { useRefusalNotice } from "../api/refusal-notice";
 import { boardHolds, isFinalStatus, isTopPriority, stepView } from "../lib/board";
@@ -560,7 +560,7 @@ export function TaskScreen(): ReactNode {
   const { chat, opened: chatOpened, close: closeChat } = useTaskChat(scrolledRef);
   // The start write speaks for its own start, so the list holds back the chat it starts.
   const pendingStart = usePendingChatStart(id);
-  const failedStart = useFailedChatStart(id);
+  const stoppedStart = useStoppedChatStart(id);
   const stepNow = currentStep(live, workflow);
   useChatAnnouncements({
     chats,
@@ -569,7 +569,7 @@ export function TaskScreen(): ReactNode {
     currentStep: stepNow,
     openChat: chat,
     quiet: pendingStart !== undefined,
-    seen: failedStart,
+    seen: stoppedStart,
   });
   const step = actionStep(live, workflow);
   // A pending start or restart keeps the control of its press: the list can hold the new chat before the answer.

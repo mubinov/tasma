@@ -42,6 +42,8 @@ function renamed(one: ChatListItem): ChatListItem {
 const NEEDS_YOU: ChatStatus = { state: "needs-you" };
 const FAILED: ChatStatus = { state: "failed" };
 const WORKING: ChatStatus = { state: "working" };
+const LIMIT_NEEDS_YOU: ChatStatus = { state: "needs-you", limit: { resetsAt: "2026-10-01T18:20:00.000Z" } };
+const LIMIT_FAILED: ChatStatus = { state: "failed", limit: {} };
 
 describe("chatListAnnouncements", () => {
   it("announces an item whose state is now Needs you or Failed", () => {
@@ -276,6 +278,43 @@ describe("chatListAnnouncements", () => {
     expect(chatListAnnouncements([], after, undefined)).toEqual(["SAGA-3 needs you", "SAGA-1 needs you", "SAGA-2 failed"]);
   });
 
+  it("announces an item that a usage limit stopped, also one that needed you or failed before", () => {
+    const before = [item("SAGA-3", 1, 5, WORKING), item("SAGA-2", 1, 4, NEEDS_YOU), item("SAGA-1", 1, 3, FAILED)];
+    const after = [item("SAGA-3", 1, 5, LIMIT_FAILED), item("SAGA-2", 1, 4, LIMIT_NEEDS_YOU), item("SAGA-1", 1, 3, LIMIT_FAILED)];
+
+    expect(chatListAnnouncements(before, after, undefined)).toEqual([
+      "SAGA-3 stopped on a usage limit",
+      "SAGA-2 stopped on a usage limit",
+      "SAGA-1 stopped on a usage limit",
+    ]);
+  });
+
+  it("announces nothing for an item that keeps a limit, and announces an item that leaves the limit and needs you", () => {
+    const before = [item("SAGA-3", 1, 5, LIMIT_NEEDS_YOU), item("SAGA-2", 1, 4, LIMIT_NEEDS_YOU)];
+    const after = [item("SAGA-3", 1, 5, LIMIT_FAILED), item("SAGA-2", 1, 4, NEEDS_YOU)];
+
+    expect(chatListAnnouncements(before, after, undefined)).toEqual(["SAGA-2 needs you"]);
+  });
+
+  it("gives the count of the limit after the counts of needs you and failed", () => {
+    const after = [
+      item("SAGA-6", 1, 10, LIMIT_NEEDS_YOU),
+      item("SAGA-5", 1, 9, FAILED),
+      item("SAGA-4", 1, 8, LIMIT_FAILED),
+      item("SAGA-3", 1, 7, NEEDS_YOU),
+    ];
+
+    expect(chatListAnnouncements([], after, undefined)).toEqual([
+      "1 chat needs you",
+      "1 chat failed",
+      "2 chats stopped on a usage limit",
+    ]);
+    expect(chatListAnnouncements([], [...after.slice(1, 3), item("SAGA-2", 1, 6, FAILED), item("SAGA-1", 1, 5, FAILED)], undefined)).toEqual([
+      "3 chats failed",
+      "1 chat stopped on a usage limit",
+    ]);
+  });
+
   it("gives the count of one state as 1 chat needs you", () => {
     const after = [
       item("SAGA-2", 1, 6, NEEDS_YOU),
@@ -296,6 +335,13 @@ describe("chatListAnnouncements of a chat of a project", () => {
     const after = [projectItem("SAGA", 2, 5, NEEDS_YOU), projectItem("SAGA", 1, 4, FAILED), other];
 
     expect(chatListAnnouncements(before, after, undefined)).toEqual(["Chat 2 of SAGA needs you", "Chat 1 of SAGA failed"]);
+  });
+
+  it("names a chat that a usage limit stopped by its number and its tag", () => {
+    const before = [projectItem("SAGA", 2, 5, WORKING), other];
+    const after = [projectItem("SAGA", 2, 5, LIMIT_NEEDS_YOU), other];
+
+    expect(chatListAnnouncements(before, after, undefined)).toEqual(["Chat 2 of SAGA stopped on a usage limit"]);
   });
 
   it("announces nothing for the open chat of a project", () => {

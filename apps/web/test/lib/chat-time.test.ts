@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fullChatTime, shortChatTime } from "../../src/lib/chat-time";
+import { fullChatTime, resetTime, shortChatTime } from "../../src/lib/chat-time";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -120,5 +120,32 @@ describe("fullChatTime", () => {
       "November",
       "December",
     ]);
+  });
+});
+
+describe("resetTime", () => {
+  it("gives the 24-hour time alone on the calendar day of now", () => {
+    vi.stubEnv("TZ", "UTC");
+
+    expect(resetTime("2026-10-22T18:20:00.000Z", NOW)).toBe("18:20");
+    expect(resetTime("2026-10-22T23:59:00.000Z", NOW)).toBe("23:59");
+    expect(resetTime("2026-10-22T05:07:00.000Z", NOW)).toBe("05:07");
+  });
+
+  it("adds the day and the month on another calendar day", () => {
+    vi.stubEnv("TZ", "UTC");
+
+    expect(resetTime("2026-10-23T00:00:00.000Z", NOW)).toBe("23 Oct 00:00");
+    expect(resetTime("2026-11-10T05:00:00.000Z", NOW)).toBe("10 Nov 05:00");
+  });
+
+  it("reads the day in the time zone of the browser", () => {
+    const at = "2026-10-22T20:30:00.000Z";
+
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    expect(resetTime(at, NOW)).toBe("23 Oct 05:30");
+
+    vi.stubEnv("TZ", "America/New_York");
+    expect(resetTime(at, NOW)).toBe("16:30");
   });
 });

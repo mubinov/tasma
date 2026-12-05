@@ -22,6 +22,11 @@ function monthName(date: Date): string {
   return MONTHS[date.getMonth()]!;
 }
 
+/** "12 Mar". */
+function shortDay(date: Date): string {
+  return `${String(date.getDate())} ${monthName(date).slice(0, 3)}`;
+}
+
 /** "now", "12m", "5h", "3d", then "12 Mar", or "12 Mar 2025" in another year than `now`. */
 export function shortChatTime(created: string, now: number): string {
   const date = new Date(created);
@@ -40,14 +45,26 @@ export function shortChatTime(created: string, now: number): string {
     return `${String(Math.floor(ago / DAY))}d`;
   }
 
-  const day = `${String(date.getDate())} ${monthName(date).slice(0, 3)}`;
+  const day = shortDay(date);
   return date.getFullYear() === new Date(now).getFullYear() ? day : `${day} ${String(date.getFullYear())}`;
+}
+
+/** "14:05". */
+function clockTime(date: Date): string {
+  return [date.getHours(), date.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":");
 }
 
 /** "22 October 2026 14:05". */
 export function fullChatTime(created: string): string {
   const date = new Date(created);
-  const time = [date.getHours(), date.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":");
 
-  return `${String(date.getDate())} ${monthName(date)} ${String(date.getFullYear())} ${time}`;
+  return `${String(date.getDate())} ${monthName(date)} ${String(date.getFullYear())} ${clockTime(date)}`;
+}
+
+/** "18:20" on the calendar day of `now`, "10 Nov 05:00" on another day. */
+export function resetTime(at: string, now: number): string {
+  const date = new Date(at);
+  const time = clockTime(date);
+
+  return date.toDateString() === new Date(now).toDateString() ? time : `${shortDay(date)} ${time}`;
 }

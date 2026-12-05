@@ -29,6 +29,10 @@ function chat(number: number, state: ChatState = "working", step = "build"): Cha
   return chatRecord({ chat: number, step, ...status } as Partial<Chat>);
 }
 
+function limitChat(number: number, state: "needs-you" | "failed", step = "build"): Chat {
+  return chatRecord({ chat: number, step, state, limit: { resetsAt: "2026-10-22T18:20:00.000Z" } });
+}
+
 /** The words of each render of these inputs over the base inputs. The first render is the mount. */
 function spoken(...renders: Partial<ChatAnnouncementsInput>[]): (string | null)[] {
   let kept: KeptChats | null = null;
@@ -119,6 +123,51 @@ describe("nextChatAnnouncement", () => {
       { chats: [chat(1)] },
       { chats: [chat(1, "needs-you")], fetching: true },
     )).toEqual([null, "The build chat needs you."]);
+  });
+});
+
+describe("a usage limit", () => {
+  it.each(["needs-you", "failed"] as const)("announces the newest chat that becomes %s with a limit", (state) => {
+    expect(spoken(
+      { chats: [chat(1)] },
+      { chats: [limitChat(1, state, "review")] },
+    )).toEqual([null, "The review chat stopped on a usage limit."]);
+  });
+
+  it("announces a change from needs you to needs you with a limit, with no working between them", () => {
+    expect(spoken(
+      { chats: [chat(1, "needs-you")] },
+      { chats: [limitChat(1, "needs-you")] },
+    )).toEqual([null, "The build chat stopped on a usage limit."]);
+  });
+
+  it("announces nothing more while the chat keeps its limit", () => {
+    expect(spoken(
+      { chats: [chat(1)] },
+      { chats: [limitChat(1, "needs-you")] },
+      { chats: [limitChat(1, "failed")] },
+    )).toEqual([null, "The build chat stopped on a usage limit.", null]);
+  });
+
+  it("announces a chat seen with a limit only after it leaves the limit and comes back", () => {
+    const seen = { chat: 3, state: "limit" } as const;
+
+    expect(spoken(
+      { chats: [chat(2)], seen },
+      { chats: [chat(2), limitChat(3, "failed")], seen },
+      { chats: [chat(2), chat(3)], seen },
+      { chats: [chat(2), limitChat(3, "failed")], seen },
+    )).toEqual([null, null, null, "The build chat stopped on a usage limit."]);
+  });
+
+  it("announces a chat seen failed when it gets a limit", () => {
+    const seen = { chat: 3, state: "failed" } as const;
+
+    expect(spoken(
+      { chats: [chat(2)], seen },
+      { chats: [chat(2), chat(3, "failed")], seen },
+      { chats: [chat(2), limitChat(3, "failed")], seen },
+    )).toEqual([null, null, "The build chat stopped on a usage limit."]);
   });
 });
 

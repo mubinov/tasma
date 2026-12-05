@@ -32,7 +32,7 @@ type ChatRowProps = {
 
 function ChatRow({ tag, task, chat, mark, open, now }: ChatRowProps): ReactNode {
   const { step, created } = chat;
-  const label = [step, ...(mark === undefined ? [] : [chatStateText(mark)]), fullChatTime(created)];
+  const label = [step, ...(mark === undefined ? [] : [chatStateText(mark, now)]), fullChatTime(created)];
 
   return (
     <Link
@@ -53,7 +53,7 @@ function ChatRow({ tag, task, chat, mark, open, now }: ChatRowProps): ReactNode 
     >
       <span className="min-w-0 truncate font-mono text-sm">{step}</span>
       <span className="ml-auto flex shrink-0 items-center gap-3 text-xs">
-        {mark !== undefined && <StateMark status={mark} />}
+        {mark !== undefined && <StateMark status={mark} now={now} />}
         <time dateTime={created} className="text-dim">{shortChatTime(created, now)}</time>
       </span>
     </Link>

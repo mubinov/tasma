@@ -68,6 +68,9 @@ type Router = Awaited<ReturnType<typeof renderDashboard>>;
 
 const OPEN_PATH = "/?task=SAGA-3&chat=2";
 
+/** OPEN, stopped by a usage limit that ends at 18:20 of the day of NOW. */
+const LIMITED = { ...OPEN, status: { state: "failed", limit: { resetsAt: "2026-10-22T18:20:00.000Z" } } } satisfies ChatListItem;
+
 /** The reads of the list of the load, without the read of the agent state of the sidebar. */
 function listReads(paths: readonly string[]): string[] {
   return pathsBeforeFeed(paths).filter((path) => path === "/chats" || path.startsWith("/chats?"));
@@ -233,6 +236,14 @@ describe("the items", () => {
 
     expect(itemLink("ACME-7", 1).getAttribute("aria-label")).toBe("ACME-7 Ship the release, dev:test, Agent works, 22 October 2026 11:58");
     expect(itemLink("SAGA-3", 1).getAttribute("aria-label")).toBe("SAGA-3 Build the parser, dev:research, 22 October 2026 10:30");
+  });
+
+  it("shows the limit mark of an item that a usage limit stopped, with the same text in its name", async () => {
+    await renderDashboard(stubDashboard({ "/chats": pageReply([ITEMS[0]!, LIMITED, ITEMS[2]!]) }));
+
+    expect(itemState("SAGA-3", 2)).toBe("Limit until 18:20");
+    expect(itemLink("SAGA-3", 2).lastElementChild!.lastElementChild!.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    expect(itemLink("SAGA-3", 2).getAttribute("aria-label")).toBe("SAGA-3 Build the parser, dev:review, Limit until 18:20, 22 October 2026 11:55");
   });
 
   it("states the total of all pages as the size of the list", async () => {
@@ -655,6 +666,14 @@ describe("the header", () => {
     expect(screen.getByRole("link", { name: "Open task" }).getAttribute("href")).toBe("/tasks/SAGA/SAGA-3");
     expect(screen.queryByRole("button", { name: "Close the chat" })).toBeNull();
     expect(within(screen.getByRole("main")).queryByRole("link", { name: "Chats" })).toBeNull();
+  });
+
+  it("shows the limit mark of an item that a usage limit stopped", async () => {
+    await renderDashboard(stubDashboard({ "/chats": pageReply([ITEMS[0]!, LIMITED, ITEMS[2]!]) }), OPEN_PATH);
+
+    const line = chatHeading().nextElementSibling!;
+    expect(line.textContent).toBe("Claude · dev:review · Chat 2Limit until 18:20");
+    expect(line.lastElementChild!.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("shows no state for an item that has none", async () => {

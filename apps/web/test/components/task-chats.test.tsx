@@ -3,7 +3,7 @@ import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SELECTED_ROW_CLASS } from "../../src/components/control-classes";
-import { fullChatTime, shortChatTime } from "../../src/lib/chat-time";
+import { fullChatTime, resetTime, shortChatTime } from "../../src/lib/chat-time";
 import { useNoticeStore } from "../../src/store/notices";
 import { useUiStore } from "../../src/store/ui";
 import { chatRecord } from "../chat-daemon";
@@ -140,6 +140,17 @@ describe("the list", () => {
     expect(rows().map(stateOf)).toEqual([text, null]);
     const state = text === null ? "" : `${text}, `;
     expect(rows()[0]!.getAttribute("aria-label")).toBe(`research, ${state}${fullChatTime(newest.created)}`);
+  });
+
+  it.each(["needs-you", "failed"] as const)("shows the limit mark of a newest chat that is %s, with the same text in its name", async (state) => {
+    const resetsAt = new Date(Date.now() + 60 * 60_000).toISOString();
+    const text = `Limit until ${resetTime(resetsAt, Date.now())}`;
+    const newest = { ...chat(2, state, "research"), limit: { resetsAt } } as Chat;
+    await openPage(stubTaskChats([chat(1), newest]));
+
+    expect(rows().map(stateOf)).toEqual([text, null]);
+    expect(rows()[0]!.lastElementChild!.firstElementChild!.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    expect(rows()[0]!.getAttribute("aria-label")).toBe(`research, ${text}, ${fullChatTime(newest.created)}`);
   });
 
   it("shows no state on any row while the status of the task is final", async () => {

@@ -1,8 +1,18 @@
 import type { AppendMessage, ThreadMessageLike, ToolCallMessagePartStatus } from "@assistant-ui/react";
-import { agentActive, ProtocolError, turnRuns, type ChatAgent, type ChatOutside, type ChatStatus } from "@tasma/protocol";
+import {
+  agentActive,
+  ProtocolError,
+  turnRuns,
+  type ChatAgent,
+  type ChatLimit,
+  type ChatOutside,
+  type ChatState,
+  type ChatStatus,
+} from "@tasma/protocol";
 import { diffLines } from "diff";
 import type { ChatActivity } from "./chat-activity";
 import type { ChatRequest } from "./chat-approval";
+import { resetTime } from "./chat-time";
 import type {
   ChatAgentMessage,
   ChatMessage,
@@ -81,10 +91,31 @@ export function chatOutsideName(where: ChatOutside): string {
   return OUTSIDE_NAMES[where];
 }
 
-export function chatStateText(status: ChatStatus): string {
+/** The limit of a status that a usage limit stopped. */
+export function chatLimit(status: ChatStatus): ChatLimit | undefined {
+  return status.state === "needs-you" || status.state === "failed" ? status.limit : undefined;
+}
+
+/** The state of a mark, or "limit" for a mark of a usage limit. A change of the key is a change of the mark. */
+export type ChatChangeKey = ChatState | "limit";
+
+export function chatChangeKey(status: ChatStatus): ChatChangeKey {
+  return chatLimit(status) === undefined ? status.state : "limit";
+}
+
+export type ChatInState = { chat: number; state: ChatChangeKey };
+
+export const CHAT_WORKING_TEXT = "Agent works";
+
+/** `now` changes only the text of a limit. */
+export function chatStateText(status: ChatStatus, now: number): string {
+  const limit = chatLimit(status);
+  if (limit !== undefined) {
+    return limitText(limit, now);
+  }
   switch (status.state) {
     case "working":
-      return "Agent works";
+      return CHAT_WORKING_TEXT;
     case "needs-you":
       return "Needs you";
     case "failed":
@@ -92,6 +123,13 @@ export function chatStateText(status: ChatStatus): string {
     case "continued-outside":
       return `Continued in ${chatOutsideName(status.where)}`;
   }
+}
+
+function limitText({ resetsAt }: ChatLimit, now: number): string {
+  if (resetsAt === undefined) {
+    return "Limit reached";
+  }
+  return Date.parse(resetsAt) > now ? `Limit until ${resetTime(resetsAt, now)}` : "Limit ended";
 }
 
 const MISSING_CODES: ReadonlySet<string> = new Set(["chat-not-found", "task-not-found", "project-not-found"]);
@@ -376,10 +414,14 @@ export function chatAnnouncements(
   }
   const was = before.fold.status.state;
   const status = after.fold.status;
-  const failed = status.state === "failed" && was !== "failed"
+  const limited = chatLimit(status) !== undefined && chatLimit(before.fold.status) === undefined;
+  const failed = status.state === "failed" && was !== "failed" && !limited
     ? findNotice(agentParts(after.messages), (notice) => notice.kind === "failed")
     : undefined;
 
+  if (limited) {
+    words.push(`${name} stopped on a usage limit`);
+  }
   if (failed !== undefined) {
     words.push(noticeText(failed, spoken));
   }
@@ -394,7 +436,7 @@ export function chatAnnouncements(
   if (turnRuns(before.fold) && !turnRuns(after.fold) && after.fold.job) {
     words.push(`${name} waits for a background job`);
   }
-  if (agentActive(before.fold) && !agentActive(after.fold) && status.state === "needs-you" && notices.length === 0) {
+  if (agentActive(before.fold) && !agentActive(after.fold) && status.state === "needs-you" && notices.length === 0 && !limited) {
     words.push(`${name} finished the turn`);
   }
   if (announceOptions) {

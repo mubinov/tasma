@@ -1,5 +1,5 @@
 import { ProtocolError, type ChatEntry, type ChatEvent } from "@tasma/protocol";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatRequest } from "../../src/lib/chat-approval";
 import {
   CHAT_VIEW_START,
@@ -533,6 +533,46 @@ describe("chatAnnouncements", () => {
     expect(chatAnnouncements(before, after, "claude")).toEqual([`The chat failed: The agent ${"y".repeat(109)}…`]);
   });
 
+  describe("with a usage limit", () => {
+    const LIMIT: ChatEvent = { kind: "limit", resetsAt: "2026-10-22T18:20:00.000Z" };
+
+    it("announces a failure with a limit as a stop on the limit, with no failure notice", () => {
+      const [before, after] = views([userMessage("Build.")], [LIMIT, { kind: "failed", reason: "Usage limit reached." }]);
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual(["Claude stopped on a usage limit"]);
+    });
+
+    it("announces the end of a turn with a limit as a stop on the limit, in place of the end of the turn", () => {
+      const [before, after] = views([userMessage("Build."), textChunk("Building."), LIMIT], [turnEnd()]);
+
+      expect(chatAnnouncements(before, after, "codex")).toEqual(["Codex stopped on a usage limit"]);
+    });
+
+    it("announces a limit with no reset time that comes after the turn ended", () => {
+      const [before, after] = views([userMessage("Build."), turnEnd()], [{ kind: "limit" }]);
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual(["Claude stopped on a usage limit"]);
+    });
+
+    it("keeps the other words of the change", () => {
+      const [before, after] = views([userMessage("Build.")], [
+        permissionRequest("r1", { toolCallId: "t1", title: "pnpm build" }, []),
+        LIMIT,
+      ]);
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual([
+        "Claude asks for permission: pnpm build",
+        "Claude stopped on a usage limit",
+      ]);
+    });
+
+    it("announces nothing more for a chat that keeps its limit", () => {
+      const [before, after] = views([userMessage("Build."), LIMIT, turnEnd()], [{ kind: "limit", resetsAt: "2026-10-22T19:00:00.000Z" }]);
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual([]);
+    });
+  });
+
   it.each([
     ["vscode", "The chat continued in VS Code"],
     ["terminal", "The chat continued in terminal"],
@@ -819,11 +859,28 @@ describe("chatOutsideName", () => {
 });
 
 describe("chatStateText", () => {
+  const NOW = Date.UTC(2026, 9, 22, 12, 0, 0);
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("gives the text of each state", () => {
-    expect(chatStateText({ state: "working" })).toBe("Agent works");
-    expect(chatStateText({ state: "needs-you" })).toBe("Needs you");
-    expect(chatStateText({ state: "failed" })).toBe("Failed");
-    expect(chatStateText({ state: "continued-outside", where: "vscode" })).toBe("Continued in VS Code");
+    expect(chatStateText({ state: "working" }, NOW)).toBe("Agent works");
+    expect(chatStateText({ state: "needs-you" }, NOW)).toBe("Needs you");
+    expect(chatStateText({ state: "failed" }, NOW)).toBe("Failed");
+    expect(chatStateText({ state: "continued-outside", where: "vscode" }, NOW)).toBe("Continued in VS Code");
+  });
+
+  it.each(["needs-you", "failed"] as const)("gives the text of a usage limit to a %s status with a limit", (state) => {
+    vi.stubEnv("TZ", "UTC");
+    const resetsAt = "2026-10-22T18:20:00.000Z";
+
+    expect(chatStateText({ state, limit: { resetsAt } }, NOW)).toBe("Limit until 18:20");
+    expect(chatStateText({ state, limit: { resetsAt: "2026-11-10T05:00:00.000Z" } }, NOW)).toBe("Limit until 10 Nov 05:00");
+    expect(chatStateText({ state, limit: { resetsAt } }, Date.parse(resetsAt))).toBe("Limit ended");
+    expect(chatStateText({ state, limit: { resetsAt } }, Date.parse(resetsAt) + 60_000)).toBe("Limit ended");
+    expect(chatStateText({ state, limit: {} }, NOW)).toBe("Limit reached");
   });
 });
 

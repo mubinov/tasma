@@ -846,6 +846,27 @@ describe("a chat that fails at once", () => {
   });
 });
 
+describe("a chat that a usage limit stops at once", () => {
+  function limitChat(state: "needs-you" | "failed"): Chat {
+    return { ...chat(1, state), limit: { resetsAt: "2026-10-22T18:20:00.000Z" } } as Chat;
+  }
+
+  it.each(["needs-you", "failed"] as const)("is said one time, by the start, when it is %s", async (state) => {
+    const user = userEvent.setup();
+    const daemon = stub([]);
+    await openPage(daemon);
+    const send = await pressHeld(user, daemon);
+    await openEditor(user);
+
+    await answer(send, answerWith(daemon, limitChat(state)));
+    await daemon.change([limitChat(state)]);
+    await frame();
+
+    expect(spoken()).toContain("The research chat of SAGA-3 stopped on a usage limit.");
+    expect(spoken().filter((words) => ["usage limit", "failed", "needs you"].some((part) => words.includes(part)))).toHaveLength(1);
+  });
+});
+
 describe("a restart", () => {
   function dialog(): HTMLElement {
     return screen.getByRole("alertdialog");

@@ -1,10 +1,11 @@
 import { isActiveChat, type AnyChatListItem, type ChatListPage } from "@tasma/protocol";
 import { idNumber } from "./board";
+import { chatChangeKey } from "./chat-messages";
 
 /** The chat that the dashboard shows: a chat of a task, or a chat of a project, which has no task. */
 export type OpenChat = { task: string; chat: number } | { tag: string; task?: undefined; chat: number };
 
-type Announced = "needs-you" | "failed";
+type Announced = "needs-you" | "failed" | "limit";
 
 /** More announcements than this from one result give their counts in their place. */
 const MOST_ONE_BY_ONE = 3;
@@ -57,9 +58,9 @@ export function chatListItems(pages: readonly { data: ChatListPage }[]): AnyChat
   return [...items.values()];
 }
 
-function announcedState(item: AnyChatListItem): Announced | null {
-  const state = item.status?.state;
-  return state === "needs-you" || state === "failed" ? state : null;
+function announcedState({ status }: AnyChatListItem): Announced | null {
+  const key = status === undefined ? undefined : chatChangeKey(status);
+  return key === "needs-you" || key === "failed" || key === "limit" ? key : null;
 }
 
 /** What a new search or filter result announces: its number of chats. */
@@ -71,10 +72,25 @@ export function resultCountWords(total: number): string {
 }
 
 function countWords(count: number, state: Announced): string {
-  if (state === "needs-you") {
-    return count === 1 ? "1 chat needs you" : `${String(count)} chats need you`;
+  switch (state) {
+    case "needs-you":
+      return count === 1 ? "1 chat needs you" : `${String(count)} chats need you`;
+    case "failed":
+      return count === 1 ? "1 chat failed" : `${String(count)} chats failed`;
+    case "limit":
+      return count === 1 ? "1 chat stopped on a usage limit" : `${String(count)} chats stopped on a usage limit`;
   }
-  return count === 1 ? "1 chat failed" : `${String(count)} chats failed`;
+}
+
+function itemWords(name: string, state: Announced): string {
+  switch (state) {
+    case "needs-you":
+      return `${name} needs you`;
+    case "failed":
+      return `${name} failed`;
+    case "limit":
+      return `${name} stopped on a usage limit`;
+  }
 }
 
 /** The latest item of each chat that the results of one filter held. */
@@ -123,9 +139,10 @@ function announcedName(item: AnyChatListItem): string {
 
 /**
  * What a new result of the list of all chats announces after the last one: an
- * item, not the open chat, that is now "Needs you" or "Failed" and that `known`
- * holds with another state. A chat that a failed read left out of the last
- * result, or that a rename gave a new id, keeps its state in `known`.
+ * item, not the open chat, that is now "Needs you", "Failed" or stopped on a
+ * usage limit and that `known` holds with another state. A chat that a failed
+ * read left out of the last result, or that a rename gave a new id, keeps its
+ * state in `known`.
  *
  * The daemon sorts the active chats first, so a last result that is empty or
  * holds an item outside Active held every active chat. An item that `known`
@@ -162,9 +179,9 @@ export function chatListAnnouncements(
   }
 
   if (found.length <= MOST_ONE_BY_ONE) {
-    return found.map(({ name, state }) => (state === "needs-you" ? `${name} needs you` : `${name} failed`));
+    return found.map(({ name, state }) => itemWords(name, state));
   }
 
-  const counts = (["needs-you", "failed"] as const).map((state) => [state, found.filter((one) => one.state === state).length] as const);
+  const counts = (["needs-you", "failed", "limit"] as const).map((state) => [state, found.filter((one) => one.state === state).length] as const);
   return counts.filter(([, count]) => count > 0).map(([state, count]) => countWords(count, state));
 }

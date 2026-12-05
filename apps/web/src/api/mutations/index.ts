@@ -13,11 +13,11 @@ export {
   openRestartSkipped,
   projectChatStartKey,
   projectChatStartOptions,
-  useFailedChatStart,
   usePendingChatInactive,
   usePendingChatOptions,
   usePendingChatStart,
   usePendingProjectChatStart,
+  useStoppedChatStart,
 } from "./chats";
 export type {
   ChatOptionWrite,

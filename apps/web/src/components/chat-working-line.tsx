@@ -2,10 +2,8 @@ import { useAuiState } from "@assistant-ui/react";
 import type { PropsWithChildren, ReactNode } from "react";
 import { chatActivityText, type ChatActivity } from "../lib/chat-activity";
 import { hasRequests } from "../lib/chat-approval";
-import { chatMessageActivity, chatStateText } from "../lib/chat-messages";
+import { CHAT_WORKING_TEXT, chatMessageActivity } from "../lib/chat-messages";
 import { useNow } from "../lib/use-minute";
-
-const WORKING_WORDS = chatStateText({ state: "working" });
 
 /**
  * The working mark of a running agent message, which the kit gives as the
@@ -37,7 +35,7 @@ function WorkingLine({ activity, since, children }: WorkingLineProps): ReactNode
     <div className="flex items-baseline gap-2">
       {children}
       {lead === ""
-        ? <span className="sr-only">{WORKING_WORDS}</span>
+        ? <span className="sr-only">{CHAT_WORKING_TEXT}</span>
         : (
             <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-sm text-subtle">
               <span>{lead}</span>

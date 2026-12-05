@@ -180,6 +180,23 @@ async function readStarted(log: ChatLogStub, path: string, count = 1): Promise<v
   });
 }
 
+async function tick(ms: number): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+/** The panel with the entries of the log, on a fake clock at the time of the entry `seq`. */
+async function renderAt(entries: readonly ChatEntry[], seq: number): Promise<ChatLogStub> {
+  const log = stubChatLog({ [chatPath()]: successReply(chatRecord({ seq: entries.length })) });
+  await renderPanel(log);
+  await readStarted(log, eventsPath(0));
+  vi.useFakeTimers({ now: Date.parse(atSeq(seq)) });
+  log.answer(0, { cursor: entries.length, entries: [...entries] });
+  await tick(0);
+  return log;
+}
+
 const COMPOSER = { name: "Message input" };
 
 function composer(): HTMLTextAreaElement {
@@ -266,6 +283,8 @@ it.each<[string, readonly ChatEvent[], string]>([
   ["failed", [userMessage("Build."), { kind: "failed", reason: "The agent exited." }], "Failed"],
   ["continued-outside", [userMessage("Build."), { kind: "continued-outside", where: "vscode" }], "Continued in VS Code"],
   ["continued-outside", [userMessage("Build."), { kind: "continued-outside", where: "terminal" }], "Continued in terminal"],
+  ["needs-you with a limit", [userMessage("Build."), { kind: "limit" }, turnEnd()], "Limit reached"],
+  ["failed with a limit", [userMessage("Build."), { kind: "limit" }, { kind: "failed", reason: "Usage limit reached." }], "Limit reached"],
 ])("shows the state %s of a log as text", async (_state, events, text) => {
   await renderPanel(logOf(chatEntries(events)));
 
@@ -276,6 +295,23 @@ it.each<[string, readonly ChatEvent[], string]>([
 function header(): HTMLElement {
   return heading().parentElement!;
 }
+
+it("shows a chat that a usage limit stopped with a hidden clock icon and the reset time, and Limit ended a minute after it", async () => {
+  vi.stubEnv("TZ", "UTC");
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  await renderAt(chatEntries([userMessage("Build."), { kind: "limit", resetsAt: "2026-09-01T10:30:00.000Z" }, turnEnd()]), 3);
+
+  const mark = within(header()).getByText("Limit until 10:30");
+  expect(mark.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+
+  await tick(29 * 60_000);
+  expect(within(header()).getByText("Limit until 10:30")).toBeTruthy();
+
+  await tick(2 * 60_000);
+  expect(within(header()).getByText("Limit ended")).toBeTruthy();
+});
 
 const QUESTION = questionRequest("r1", { message: "Which one?" });
 
@@ -1279,23 +1315,6 @@ describe("the working mark", () => {
   /** The text of the line next to the mark. */
   function lineText(): HTMLElement {
     return line().lastElementChild as HTMLElement;
-  }
-
-  async function tick(ms: number): Promise<void> {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(ms);
-    });
-  }
-
-  /** The panel with the entries of the log, on a fake clock at the time of the entry `seq`. */
-  async function renderAt(entries: readonly ChatEntry[], seq: number): Promise<ChatLogStub> {
-    const log = stubChatLog({ [chatPath()]: successReply(chatRecord({ seq: entries.length })) });
-    await renderPanel(log);
-    await readStarted(log, eventsPath(0));
-    vi.useFakeTimers({ now: Date.parse(atSeq(seq)) });
-    log.answer(0, { cursor: entries.length, entries: [...entries] });
-    await tick(0);
-    return log;
   }
 
   const RUNNING_TOOL = chatEntries([
@@ -2793,12 +2812,6 @@ describe("the request panel", () => {
     questionRequest("q1", { message: "Publish the preview to the team?", requestedSchema: { type: "object", properties: {} } }),
   ]);
   const ALLOWED = permissionResolved("r1", { outcome: "selected", optionId: "allow-once" });
-
-  async function tick(ms: number): Promise<void> {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(ms);
-    });
-  }
 
   it("shows the oldest of two open requests with its count, and after its answer focuses the group of the next one", async () => {
     const user = userEvent.setup();

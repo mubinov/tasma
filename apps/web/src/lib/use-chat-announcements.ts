@@ -1,9 +1,8 @@
 import { chatMark } from "@tasma/protocol";
-import type { Chat, ChatState, ChatStatus } from "@tasma/protocol";
+import type { Chat } from "@tasma/protocol";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useNoticeStore } from "../store/notices";
-
-export type ChatInState = { chat: number; state: ChatState };
+import { chatChangeKey, type ChatChangeKey, type ChatInState } from "./chat-messages";
 
 export type ChatAnnouncementsInput = {
   /** The chats of the task as read, oldest first. */
@@ -35,8 +34,8 @@ export type ChatAnnouncementsInput = {
 };
 
 export type KeptChats = {
-  /** The newest chat and the state of its mark, undefined for no mark. */
-  newest: { chat: number; markState: ChatState | undefined } | null;
+  /** The newest chat and the change key of its mark, undefined for no mark. */
+  newest: { chat: number; markState: ChatChangeKey | undefined } | null;
   /** While quiet, the number of the newest chat when quiet began, or 0 for none. */
   quietAfter: number | null;
   seen: ChatInState | undefined;
@@ -48,11 +47,17 @@ function sameChatState(one: ChatInState | undefined, other: ChatInState | undefi
   return one?.chat === other?.chat && one?.state === other?.state;
 }
 
-function announcement(step: string, mark: ChatStatus | undefined): string | null {
-  if (mark?.state === "needs-you") {
-    return `The ${step} chat needs you.`;
+function announcement(step: string, markState: ChatChangeKey | undefined): string | null {
+  switch (markState) {
+    case "needs-you":
+      return `The ${step} chat needs you.`;
+    case "failed":
+      return `The ${step} chat failed.`;
+    case "limit":
+      return `The ${step} chat stopped on a usage limit.`;
+    default:
+      return null;
   }
-  return mark?.state === "failed" ? `The ${step} chat failed.` : null;
 }
 
 function nextSeenPhase(kept: KeptChats | null, seen: ChatInState | undefined, chats: readonly Chat[]): KeptChats["seenPhase"] {
@@ -64,7 +69,7 @@ function nextSeenPhase(kept: KeptChats | null, seen: ChatInState | undefined, ch
   if (lastPhase === "spent" || listed === undefined) {
     return lastPhase;
   }
-  if (listed.state === seen.state) {
+  if (chatChangeKey(listed) === seen.state) {
     return "shown";
   }
   return lastPhase === "shown" ? "spent" : "waiting";
@@ -84,7 +89,8 @@ export function nextChatAnnouncement(
 
   const newest = chats.at(-1);
   const mark = newest === undefined ? undefined : chatMark(newest, currentStep);
-  const current = newest === undefined ? null : { chat: newest.chat, markState: mark?.state };
+  const markState = mark === undefined ? undefined : chatChangeKey(mark);
+  const current = newest === undefined ? null : { chat: newest.chat, markState };
   const floor = kept === null ? current : kept.newest;
   const quietAfter = quiet ? kept?.quietAfter ?? floor?.chat ?? 0 : null;
   const seenPhase = nextSeenPhase(kept, seen, chats);
@@ -97,18 +103,18 @@ export function nextChatAnnouncement(
   const before = kept.newest;
   const changed = before === null
     || newest.chat > before.chat
-    || (newest.chat === before.chat && mark?.state !== before.markState);
+    || (newest.chat === before.chat && markState !== before.markState);
   const held = quietAfter !== null && newest.chat > quietAfter;
   const released = quietAfter === null && kept.quietAfter !== null && newest.chat > kept.quietAfter;
-  const known = seenPhase !== "spent" && sameChatState(seen, newest);
+  const known = seenPhase !== "spent" && sameChatState(seen, { chat: newest.chat, state: chatChangeKey(newest) });
   const announced = (changed || released) && stateful && newest.chat !== openChat && !held && !known;
 
-  return { kept: next, words: announced ? announcement(newest.step, mark) : null };
+  return { kept: next, words: announced ? announcement(newest.step, markState) : null };
 }
 
 /**
  * Announces the newest chat of a task when its mark changes to a state that
- * needs a human, or comes in with one.
+ * needs a human or to a usage limit, or comes in with one.
  */
 export function useChatAnnouncements(input: ChatAnnouncementsInput): void {
   const keptRef = useRef<KeptChats | null>(null);

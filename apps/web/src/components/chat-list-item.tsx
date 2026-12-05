@@ -120,7 +120,7 @@ export function ChatListItem({ item, selected, now, tabIndex, words, band }: Cha
   const label = [
     `${owner} ${title}`,
     ofTask ? item.step : `Chat ${String(chat)}`,
-    ...(status === undefined ? [] : [chatStateText(status)]),
+    ...(status === undefined ? [] : [chatStateText(status, now)]),
     fullChatTime(created),
   ];
 
@@ -177,7 +177,7 @@ export function ChatListItem({ item, selected, now, tabIndex, words, band }: Cha
                 {ofTask && <span className="min-w-0 truncate text-xs text-subtle"><Marked text={item.step} words={words} /></span>}
                 {status !== undefined && (
                   <span className="ml-auto flex shrink-0 text-xs">
-                    <StateMark status={status} />
+                    <StateMark status={status} now={now} />
                   </span>
                 )}
               </span>

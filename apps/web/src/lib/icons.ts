@@ -11,6 +11,7 @@ import { ChatCircleIcon } from "@phosphor-icons/react/ChatCircle";
 import { CheckIcon } from "@phosphor-icons/react/Check";
 import { CheckCircleIcon } from "@phosphor-icons/react/CheckCircle";
 import { CircleNotchIcon } from "@phosphor-icons/react/CircleNotch";
+import { ClockCountdownIcon } from "@phosphor-icons/react/ClockCountdown";
 import { DotsThreeVerticalIcon } from "@phosphor-icons/react/DotsThreeVertical";
 import { FlowArrowIcon } from "@phosphor-icons/react/FlowArrow";
 import { FoldersIcon } from "@phosphor-icons/react/Folders";
@@ -46,6 +47,7 @@ export {
   CheckIcon,
   CheckCircleIcon,
   CircleNotchIcon,
+  ClockCountdownIcon,
   DotsThreeVerticalIcon,
   FlowArrowIcon,
   FoldersIcon,

@@ -36,7 +36,7 @@ import { usePendingFocus } from "../lib/use-pending-focus";
 import { stepMoveFailure } from "../lib/write-failure";
 import { useNoticeStore } from "../store/notices";
 import { MarkInactiveItem } from "./chat-list-item";
-import { ChatBody, StateMark } from "./chat-panel";
+import { ChatBody, HeaderStateMark } from "./chat-panel";
 import { ChatsLink } from "./chats-link";
 import { BUTTON_CLASS, CHAT_COLUMN_CLASS, ICON_BUTTON_CLASS, MENU_ITEM_CLASS, POPUP_CLASS, POSITIONER_CLASS } from "./control-classes";
 import { NewChat } from "./new-chat";
@@ -248,7 +248,7 @@ function ChatSide({ open, listed, wide, headingRef, onBack }: ChatSideProps): Re
             {item !== undefined && (
               <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                 <span className="text-subtle">{chatLine(item)}</span>
-                {item.status !== undefined && <StateMark status={item.status} />}
+                {item.status !== undefined && <HeaderStateMark status={item.status} />}
               </p>
             )}
           </div>
