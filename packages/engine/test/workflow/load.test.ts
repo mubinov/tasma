@@ -44,10 +44,33 @@ describe("read", () => {
     const { steps } = (await workflows(root).read("dev")).workflow;
 
     expect(steps[1]?.custom).toEqual({ retries: 2 });
-    // An entry that states nothing beyond the three defined keys carries no
-    // custom at all, which is also where an owner would land if it were kept.
+    // An entry that states nothing beyond the keys this format defines carries
+    // no custom at all, which is also where an owner would land if it were kept.
     expect(steps[0]?.custom).toBeUndefined();
     expect(steps[2]?.custom).toBeUndefined();
+  });
+
+  it("reads the agent of a step and whether it is required, and leaves both out of a step that states neither", async () => {
+    const root = await bareRoot();
+    await plantFixture(root, "dev", "valid", "full.yml");
+
+    const { steps } = (await workflows(root).read("dev")).workflow;
+
+    expect(steps[0]).toMatchObject({ name: "dev:research", agent: "claude" });
+    expect(steps[0]).not.toHaveProperty("agent_required");
+    expect(steps[1]).toMatchObject({ name: "dev:implement", agent: "codex", agent_required: true });
+    expect(steps[2]).not.toHaveProperty("agent");
+    expect(steps[2]).not.toHaveProperty("agent_required");
+  });
+
+  it("reads agent_required: false as stated", async () => {
+    const root = await bareRoot();
+    await plantWorkflow(root, "dev", "steps:\n  - {name: one, file: one.md, owner: agent, agent: codex, agent_required: false}\n");
+
+    const [step] = (await workflows(root).read("dev")).workflow.steps;
+
+    expect(step).toMatchObject({ agent: "codex", agent_required: false });
+    expect(step?.custom).toBeUndefined();
   });
 
   it("leaves title and instructions out of a file that declares steps alone", async () => {
@@ -115,6 +138,10 @@ describe("a file the loader refuses", () => {
     ["a step owner written with no value", "step-owner-empty.yml", '"owner"'],
     ["a step owner that is not a string", "step-owner-type.yml", '"owner"'],
     ["a step owner outside the two the format states", "step-owner-value.yml", '"owner"'],
+    ["a step agent that is not a string", "step-agent-type.yml", '"agent"'],
+    ["a step agent that is empty", "step-agent-empty.yml", '"agent"'],
+    ["an agent_required that is not a boolean", "step-agent-required-type.yml", '"agent_required"'],
+    ["an agent_required without an agent", "step-agent-required-alone.yml", '"agent_required"'],
     ["instructions that are not a list", "instructions-not-list.yml", '"instructions"'],
     ["an instructions entry that is not a string", "instructions-entry-type.yml", '"instructions"'],
     ["a title that is not a string", "title-type.yml", '"title"'],
@@ -130,6 +157,20 @@ describe("a file the loader refuses", () => {
 
     expect(error.code).toBe("workflow-invalid");
     expect(error.path).toBe(workflowFile(root, "dev"));
+    expect(error.message).toContain(expected);
+  });
+
+  it.each([
+    ["an agent written with no value", "agent:", '"agent"'],
+    ["an agent_required written with no value", "agent: codex, agent_required:", '"agent_required"'],
+  ])("reports workflow-invalid for %s, naming the step", async (_name, keys, expected) => {
+    const root = await bareRoot();
+    await plantWorkflow(root, "dev", `steps:\n  - {name: one, file: one.md, owner: agent, ${keys}}\n`);
+
+    const error = await storeError(workflows(root).read("dev"));
+
+    expect(error.code).toBe("workflow-invalid");
+    expect(error.message).toContain('the step "one"');
     expect(error.message).toContain(expected);
   });
 

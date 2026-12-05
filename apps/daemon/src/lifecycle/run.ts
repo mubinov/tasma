@@ -312,7 +312,7 @@ export async function startDaemon(options: {
       defaults,
       refresh: (agent, entry) => runner.refreshOptions(agent, entry),
     }),
-    ...workflowRoutes({ root, writes, publish }),
+    ...workflowRoutes({ root, writes, publish, agents: offered }),
     ...configRoutes({ root, writes, publish, agents: offered }),
     ...setupRoutes(setup, installer),
     ...eventRoutes(feed),

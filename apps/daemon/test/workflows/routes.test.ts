@@ -1,7 +1,7 @@
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { routes, type Project, type Workflow, type WorkflowReceipt } from "@tasma/protocol";
+import { type ChatAgent, routes, type Project, type Workflow, type WorkflowReceipt } from "@tasma/protocol";
 import type { HandlerRequest } from "../../src/http/router.js";
 import { createProjectHost, type ProjectHost } from "../../src/projects/host.js";
 import { projectRoutes } from "../../src/projects/routes.js";
@@ -29,9 +29,13 @@ import {
 } from "../helpers.js";
 import type { TestServer } from "../helpers.js";
 
-/** A daemon serving the workflow routes over a tree. */
-async function serving(root: string, writes = new WriteQueue()): Promise<TestServer> {
-  return startTestServer(workflowRoutes({ root, writes }));
+/** A daemon serving the workflow routes over a tree, offering `agents`. */
+async function serving(
+  root: string,
+  writes = new WriteQueue(),
+  agents: readonly ChatAgent[] = ["claude", "codex"],
+): Promise<TestServer> {
+  return startTestServer(workflowRoutes({ root, writes, agents }));
 }
 
 describe("GET /workflows", () => {
@@ -250,6 +254,46 @@ describe("POST /workflows", () => {
     await expect(failure(response)).resolves.toMatchObject({ kind: "store", code: "workflow-exists" });
   });
 
+  it("writes the agents of the steps", async () => {
+    const root = await projectsRoot();
+    const file = await stepDocument(root, "one");
+    const server = await serving(root);
+
+    const response = await send(server, "POST", "/workflows", {
+      name: "flow-a",
+      steps: [{ name: "a:one", owner: "agent", file }],
+      step_agents: { "a:one": { agent: "codex", agent_required: true } },
+    });
+
+    expect(response.status).toBe(200);
+    await expect(success<Workflow>(response)).resolves.toMatchObject({
+      data: { steps: [{ name: "a:one", agent: "codex", agent_required: true }] },
+    });
+  });
+
+  it.each([
+    ["an agent the daemon does not offer", "gemini"],
+    ["an empty agent", ""],
+  ])("refuses %s, names the offered agents, and makes no directory", async (_case, agent) => {
+    const root = await projectsRoot();
+    const file = await stepDocument(root, "one");
+    const server = await serving(root);
+
+    const response = await send(server, "POST", "/workflows", {
+      name: "flow-a",
+      steps: [{ name: "a:one", owner: "agent", file }],
+      step_agents: { "a:one": { agent } },
+    });
+
+    expect(response.status).toBe(400);
+    await expect(failure(response)).resolves.toMatchObject({
+      kind: "store",
+      code: "workflow-change-invalid",
+      message: 'the agent of the step "a:one" must be an agent that Tasma runs: claude, codex',
+    });
+    await expect(readdir(workflowDir(root, "flow-a"))).rejects.toThrow();
+  });
+
   it.each<[string, unknown, number, string]>([
     ["a body with no name", { steps: [] }, 400, "workflow-unknown"],
     ["an owner outside the set", { name: "flow-a", owner: "robot" }, 400, "workflow-change-invalid"],
@@ -275,6 +319,62 @@ describe("PATCH /workflows/{workflow}", () => {
     const { data, diagnostics } = await success<Workflow>(response);
     expect(data.title).toBeUndefined();
     expect(diagnostics).toEqual([]);
+  });
+
+  it("sets the agent of a step and answers with it", async () => {
+    const root = await projectsRoot();
+    await plantWorkflow(root, "flow-a", stepsOnly("one", "two"));
+    const server = await serving(root, new WriteQueue(), ["codex"]);
+
+    const response = await send(server, "PATCH", "/workflows/flow-a", {
+      step_agents: { two: { agent: "codex", agent_required: true } },
+    });
+
+    expect(response.status).toBe(200);
+    const { data } = await success<Workflow>(response);
+    expect(data.steps[0]).not.toHaveProperty("agent");
+    expect(data.steps[1]).toMatchObject({ name: "two", agent: "codex", agent_required: true });
+    await expect(success<Workflow>(await get(server, "/workflows/flow-a"))).resolves.toMatchObject({
+      data: { steps: [{ name: "one" }, { name: "two", agent: "codex", agent_required: true }] },
+    });
+  });
+
+  it.each([
+    ["an agent the daemon does not offer", "gemini"],
+    ["an empty agent", ""],
+  ])("refuses %s, names the offered agents, and leaves the file alone", async (_case, agent) => {
+    const root = await projectsRoot();
+    await plantWorkflow(root, "flow-a", stepsOnly("one"));
+    const server = await serving(root, new WriteQueue(), ["claude"]);
+
+    const response = await send(server, "PATCH", "/workflows/flow-a", {
+      step_agents: { one: null, two: { agent } },
+    });
+
+    expect(response.status).toBe(400);
+    await expect(failure(response)).resolves.toMatchObject({
+      kind: "store",
+      code: "workflow-change-invalid",
+      message: 'the agent of the step "two" must be an agent that Tasma runs: claude',
+    });
+    expect(await readFile(workflowFile(root, "flow-a"), "utf8")).toBe(stepsOnly("one"));
+  });
+
+  it.each([
+    ["a list of names", ["one"]],
+    ["a list that holds an agent the daemon does not offer", [{ agent: "gemini" }]],
+  ])("leaves a step_agents that is %s to the engine", async (_case, stepAgents) => {
+    const root = await projectsRoot();
+    await plantWorkflow(root, "flow-a", stepsOnly("one"));
+    const server = await serving(root);
+
+    const response = await send(server, "PATCH", "/workflows/flow-a", { step_agents: stepAgents });
+
+    expect(response.status).toBe(400);
+    await expect(failure(response)).resolves.toMatchObject({
+      code: "workflow-change-invalid",
+      message: '"step_agents" must be a mapping from step names to agents',
+    });
   });
 
   it("refuses a missing workflow with 400", async () => {
@@ -441,7 +541,7 @@ describe("DELETE /workflows/{workflow}", () => {
     const writes = new WriteQueue();
     // The project write is held until the delete has entered its handler, so
     // the order below is the queue's decision.
-    const entries = workflowRoutes({ root, writes }).map((entry) => {
+    const entries = workflowRoutes({ root, writes, agents: ["claude"] }).map((entry) => {
       if (entry.route !== routes.deleteWorkflow) return entry;
       return {
         ...entry,

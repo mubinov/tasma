@@ -148,6 +148,24 @@ describe("creating a workflow", () => {
     expect(await readFile(workflowFile(root, "flow-a"), "utf8")).toContain("file: ~/flow-a-step.md");
   });
 
+  it("writes the agents of the steps on the new entries", async () => {
+    const root = await tempRoot();
+    const [one, two] = await steps(root, "a:one", "a:two");
+
+    const { workflow } = await create(root, "flow-a", {
+      steps: [one!, two!],
+      step_agents: { "a:one": { agent: "codex", agent_required: true }, "a:two": { agent: "claude", agent_required: false } },
+    });
+
+    expect(await readFile(workflowFile(root, "flow-a"), "utf8")).toBe(
+      "steps:\n"
+      + `  - { name: a:one, file: ${one!.file}, owner: agent, agent: codex, agent_required: true }\n`
+      + `  - { name: a:two, file: ${two!.file}, owner: agent, agent: claude }\n`,
+    );
+    expect(workflow.steps[0]).toMatchObject({ agent: "codex", agent_required: true });
+    expect(workflow.steps[1]).toMatchObject({ agent: "claude" });
+  });
+
   it("creates the built-in workflows directory when it is not there", async () => {
     const root = await tempRoot();
 
@@ -180,6 +198,12 @@ describe("creating a workflow", () => {
     ["instructions that are no list", async (root) => ({ instructions: "x" as never, steps: await steps(root, "one") }), "list"],
     ["an empty instruction", async (root) => ({ instructions: [""], steps: await steps(root, "one") }), "not empty"],
     ["an input that is no mapping", () => Promise.resolve(null as never), "mapping"],
+    [
+      "the agent of a step it does not state",
+      async (root) => ({ steps: await steps(root, "one"), step_agents: { two: { agent: "codex" } } }),
+      'declares no step "two"',
+    ],
+    ["cleared step agents", async (root) => ({ steps: await steps(root, "one"), step_agents: null as never }), "cleared"],
   ])("refuses %s with workflow-change-invalid and leaves no directory", async (_case, input, fragment) => {
     const root = await tempRoot();
 
@@ -704,6 +728,227 @@ describe("editing a workflow", () => {
     const error = await storeError(edit(root, "flow-a", { steps: [{ name: "one", owner: "agent", file: "/nowhere.md" }] }));
 
     expect(error.code).toBe("path-invalid");
+  });
+});
+
+/** A hand-written workflow file in the layout the writer gives, with relative step paths and comments. */
+const WRITER_LAYOUT = `# The flow of the saga team.
+title: Flow A # the display name
+steps:
+  # The first step.
+  - { name: a:one, file: steps/one.md, owner: agent, retries: 2 }
+  - { name: a:two, file: steps/two.md, owner: human } # a person
+colour: red
+`;
+
+/** The same workflow in a layout of its own: no spaces inside the braces, and a list with no indent. */
+const OWN_LAYOUT = `# The flow of the saga team.
+title: Flow A # the display name
+steps:
+# The first step.
+- {name: "a:one", file: steps/one.md, owner: agent, retries: 2}
+- {name: "a:two", file: steps/two.md, owner: human} # a person
+colour: red
+`;
+
+/** A workflow whose first step states its keys as a block mapping. */
+const BLOCK_ENTRY = `steps:
+  - name: a:one
+    file: steps/one.md
+    owner: agent
+    agent: claude # the default
+    agent_required: true
+  - { name: a:two, file: steps/two.md, owner: human }
+`;
+
+describe("setting the agent of a step", () => {
+  it("adds the agent keys at the end of the named entry and changes nothing else of a file in the layout of the writer", async () => {
+    const root = await tempRoot();
+    await plantWorkflow(root, "flow-a", WRITER_LAYOUT);
+
+    const { workflow, removedSteps } = await edit(root, "flow-a", {
+      step_agents: { "a:one": { agent: "codex", agent_required: true } },
+    });
+
+    expect(await readFile(workflowFile(root, "flow-a"), "utf8")).toBe(WRITER_LAYOUT.replace(
+      "retries: 2 }",
+      "retries: 2, agent: codex, agent_required: true }",
+    ));
+    expect(workflow.steps[0]).toEqual({
+      name: "a:one",
+      file: join(workflowDir(root, "flow-a"), "steps", "one.md"),
+      owner: "agent",
+      agent: "codex",
+      agent_required: true,
+      custom: { retries: 2 },
+    });
+    expect(removedSteps).toEqual([]);
+  });
+
+  it("keeps the values, the relative paths, the comments and the key order of a file in another layout", async () => {
+    const root = await tempRoot();
+    await plantWorkflow(root, "flow-a", OWN_LAYOUT);
+
+    await edit(root, "flow-a", { step_agents: { "a:two": { agent: "claude" } } });
+
+    expect(await readFile(workflowFile(root, "flow-a"), "utf8")).toBe(`# The flow of the saga team.
+title: Flow A # the display name
+steps:
+  # The first step.
+  - { name: "a:one", file: steps/one.md, owner: agent, retries: 2 }
+  - { name: "a:two", file: steps/two.md, owner: human, agent: claude } # a person
+colour: red
+`);
+  });
+
+  it("writes the file for an empty mapping, which changes no value", async () => {
+    const root = await tempRoot();
+    await plantWorkflow(root, "flow-a", OWN_LAYOUT);
+
+    const { workflow } = await edit(root, "flow-a", { step_agents: {} });
+
+    expect(await readFile(workflowFile(root, "flow-a"), "utf8")).toBe(
+      WRITER_LAYOUT.replaceAll("a:one,", '"a:one",').replaceAll("a:two,", '"a:two",'),
+    );
+    expect(workflow.steps.map((step) => step.agent)).toEqual([undefined, undefined]);
+  });
+
+  it("removes agent_required for a value that states false or does not state it", async () => {
+    const root = await tempRoot();
+    await plantWorkflow(root, "flow-a", BLOCK_ENTRY);
+
+    await edit(root, "flow-a", { step_agents: { "a:one": { agent: "codex", agent_required: false } } });
+    expect(await readFile(workflowFile(root, "flow-a"), "utf8")).not.toContain("agent_required");
+
+    await edit(root, "flow-a", { step_agents: { "a:one": { agent: "codex", agent_required: true } } });
+    const { workflow } = await edit(root, "flow-a", { step_agents: { "a:one": { agent: "codex" } } });
+    expect(await readFile(workflowFile(root, "flow-a"), "utf8")).not.toContain("agent_required");
+    expect(workflow.steps[0]).not.toHaveProperty("agent_required");
+  });
+
+  it("keeps the place and the comment of an agent it changes", async () => {
+    const root = await tempRoot();
+    await plantWorkflow(root, "flow-a", BLOCK_ENTRY);
+
+    await edit(root, "flow-a", { step_agents: { "a:one": { agent: "codex", agent_required: true } } });
+
+    expect(await readFile(workflowFile(root, "flow-a"), "utf8")).toBe(BLOCK_ENTRY.replace("claude", "codex"));
+  });
+
+  it("removes both keys for null, and changes no value of a step that states neither", async () => {
+    const root = await tempRoot();
+    await plantWorkflow(root, "flow-a", BLOCK_ENTRY);
+
+    const { workflow } = await edit(root, "flow-a", { step_agents: { "a:one": null, "a:two": null } });
+
+    expect(await readFile(workflowFile(root, "flow-a"), "utf8")).toBe(
+      BLOCK_ENTRY.replace("    agent: claude # the default\n    agent_required: true\n", ""),
+    );
+    expect(workflow.steps[0]).not.toHaveProperty("agent");
+    expect(workflow.steps[0]).not.toHaveProperty("agent_required");
+  });
+
+  it("keeps the agent keys of a kept step when the steps are stated again, and drops them on a renamed step", async () => {
+    const root = await tempRoot();
+    const [one, two] = await steps(root, "a:one", "a:two");
+    await plantWorkflow(root, "flow-a", BLOCK_ENTRY.replace("steps/one.md", one!.file));
+
+    const kept = await edit(root, "flow-a", { steps: [one!, { ...two!, owner: "human" }] });
+    expect(kept.workflow.steps[0]).toMatchObject({ agent: "claude", agent_required: true });
+    expect(kept.workflow.steps[0]!.custom).toBeUndefined();
+
+    const renamed = await edit(root, "flow-a", { steps: [{ ...one!, name: "a:first" }, two!] });
+    expect(renamed.workflow.steps[0]).not.toHaveProperty("agent");
+    expect(renamed.workflow.steps[0]).not.toHaveProperty("agent_required");
+  });
+
+  it("sets the agents on the stated steps in the same write", async () => {
+    const root = await tempRoot();
+    const [one, three] = await steps(root, "a:one", "a:three");
+    await plantWorkflow(root, "flow-a", WRITER_LAYOUT);
+
+    const { workflow } = await edit(root, "flow-a", {
+      steps: [one!, three!],
+      step_agents: { "a:one": null, "a:three": { agent: "codex" } },
+    });
+
+    expect(workflow.steps[0]).toMatchObject({ name: "a:one", custom: { retries: 2 } });
+    expect(workflow.steps[0]).not.toHaveProperty("agent");
+    expect(workflow.steps[1]).toMatchObject({ name: "a:three", agent: "codex" });
+  });
+
+  it("refuses a step that only the replaced list holds, and leaves the file alone", async () => {
+    const root = await tempRoot();
+    const [one] = await steps(root, "a:one");
+    await plantWorkflow(root, "flow-a", WRITER_LAYOUT);
+
+    const error = await storeError(edit(root, "flow-a", { steps: [one!], step_agents: { "a:two": { agent: "codex" } } }));
+
+    expect(error.code).toBe("workflow-change-invalid");
+    expect(error.description).toBe('the workflow "flow-a" declares no step "a:two"');
+    expect(await readFile(workflowFile(root, "flow-a"), "utf8")).toBe(WRITER_LAYOUT);
+  });
+
+  it.each<[string, string, WorkflowChange, string]>([
+    ["a step the workflow does not declare", WRITER_LAYOUT, { step_agents: { "a:three": { agent: "codex" } } }, 'declares no step "a:three"'],
+    ["a step of a file whose steps are no list", "steps: broken\n", { step_agents: { one: { agent: "codex" } } }, 'declares no step "one"'],
+    ["a file whose steps hold an entry that is no mapping", "steps: [broken, {name: one, file: one.md, owner: agent}]\n", { step_agents: { one: { agent: "codex" } } }, "must be a mapping"],
+    ["step agents that are no mapping", WRITER_LAYOUT, { step_agents: ["a:one"] as never }, '"step_agents" must be a mapping'],
+    ["cleared step agents", WRITER_LAYOUT, { step_agents: null as never }, '"step_agents" cannot be cleared'],
+    ["an agent that is no mapping", WRITER_LAYOUT, { step_agents: { "a:one": "codex" as never } }, 'the agent of the step "a:one" must be a mapping or null'],
+    ["an unknown key of an agent", WRITER_LAYOUT, { step_agents: { "a:one": { agent: "codex", model: "x" } as never } }, '"model" is not a key'],
+    ["an agent with no agent", WRITER_LAYOUT, { step_agents: { "a:one": {} as never } }, 'the "agent" of the step "a:one" must be a string that is not empty'],
+    ["an empty agent", WRITER_LAYOUT, { step_agents: { "a:one": { agent: "" } } }, 'the "agent" of the step "a:one" must be a string that is not empty'],
+    ["an agent that is no string", WRITER_LAYOUT, { step_agents: { "a:one": { agent: 5 as never } } }, 'the "agent" of the step "a:one" must be a string that is not empty'],
+    ["an agent_required that is no boolean", WRITER_LAYOUT, { step_agents: { "a:one": { agent: "codex", agent_required: "yes" as never } } }, '"agent_required" of the step "a:one" must be true or false'],
+    ["a step entry of steps that states agent", WRITER_LAYOUT, { steps: [{ name: "a:one", owner: "agent", file: "/one.md", agent: "codex" } as never] }, '"agent" is not a key of a step'],
+  ])("refuses %s with workflow-change-invalid and leaves the file alone", async (_case, text, change, fragment) => {
+    const root = await tempRoot();
+    await plantWorkflow(root, "flow-a", text);
+
+    const error = await storeError(edit(root, "flow-a", change));
+
+    expect(error.code).toBe("workflow-change-invalid");
+    expect(error.description).toContain(fragment);
+    expect(await readFile(workflowFile(root, "flow-a"), "utf8")).toBe(text);
+  });
+
+  it.each([
+    ["steps that are an alias", "base: &s [{name: one, file: one.md, owner: agent}]\nsteps: *s\n", 'the key "steps" is an alias'],
+    ["a steps list whose anchor an alias reads", "steps: &s [{name: one, file: one.md, owner: agent}]\nbackup: *s\n", "anchor"],
+    ["an anchor inside the steps list that an alias reads", "steps: [{name: one, file: &f one.md, owner: agent}]\nbackup: *f\n", "anchor"],
+    ["a named entry that is an alias", "base: &e {name: one, file: one.md, owner: agent}\nsteps: [*e]\n", 'the step "one" is an alias'],
+    [
+      "a named entry that resolves a merge key",
+      "%YAML 1.1\n---\nbase: &b {owner: agent, agent: claude, agent_required: true}\nsteps: [{<<: *b, name: one, file: one.md}]\n",
+      'the step "one" resolves a YAML merge key',
+    ],
+    [
+      "a named entry that carries a key written as an alias",
+      "k: &k agent\nsteps:\n  - name: one\n    file: one.md\n    owner: agent\n    *k : claude\n",
+      'the step "one" carries a key written as an alias',
+    ],
+    ["a named entry that is a pair of a !!pairs list", "%YAML 1.1\n---\nsteps: !!pairs [name: one]\n", 'the step "one" is no mapping'],
+  ])("refuses %s with workflow-invalid and leaves the file alone", async (_case, text, fragment) => {
+    const root = await tempRoot();
+    await plantWorkflow(root, "flow-a", text);
+
+    for (const value of [{ agent: "codex" }, null]) {
+      const error = await storeError(edit(root, "flow-a", { step_agents: { one: value } }));
+
+      expect(error.code).toBe("workflow-invalid");
+      expect(error.description).toContain(fragment);
+      expect(await readFile(workflowFile(root, "flow-a"), "utf8")).toBe(text);
+    }
+  });
+
+  it("sets the agent of an entry beside an alias entry it does not name", async () => {
+    const root = await tempRoot();
+    await plantWorkflow(root, "flow-a", "base: &e {name: one, file: one.md, owner: agent}\nsteps: [*e, {name: two, file: two.md, owner: agent}]\n");
+
+    const { workflow } = await edit(root, "flow-a", { step_agents: { two: { agent: "codex" } } });
+
+    expect(workflow.steps.map((step) => step.agent)).toEqual([undefined, "codex"]);
   });
 });
 

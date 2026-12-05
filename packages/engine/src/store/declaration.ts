@@ -52,7 +52,7 @@ export async function openDeclaration(filename: string, options: DeclarationOpti
   // The reader resolves a name such a file gives while no key of it carries that
   // text, so a write here would state the key a second time, or take nothing
   // away and report that it did.
-  const unaddressable = unaddressableKey(doc);
+  const unaddressable = unaddressableKey(doc.contents);
   if (unaddressable !== undefined) fail(code, UNADDRESSABLE[unaddressable], filename);
   return doc;
 }
@@ -143,14 +143,13 @@ export function checkedBoolean(key: string, stated: unknown): boolean {
 }
 
 /**
- * The node that writes `value` over the value `key` holds now. It keeps the
- * comments and the anchor of the old node, and its quotes or flow style where
- * the new node is of the same kind, but never its tag: a kept tag would store
- * another value than the one given.
+ * The node that writes `value` over the node `old`. It keeps the comments and
+ * the anchor of the old node, and its quotes or flow style where the new node is
+ * of the same kind, but never its tag: a kept tag would store another value than
+ * the one given.
  */
-function replacement(doc: Document, key: string, value: unknown): Node {
+export function replacement(doc: Document, old: unknown, value: unknown): Node {
   const node = doc.createNode(value);
-  const old = doc.get(key, true);
   if (!isNode(old)) return node;
   node.commentBefore = old.commentBefore;
   node.comment = old.comment;
@@ -170,7 +169,7 @@ export function applyWrites(doc: Document, writes: Map<string, unknown>): boolea
   let written = false;
   for (const [key, value] of writes) {
     if (value !== undefined) {
-      doc.set(key, replacement(doc, key, value));
+      doc.set(key, replacement(doc, doc.get(key, true), value));
       written = true;
       // A document that holds no collection — an empty file, or one carrying
       // nothing but comments — has no key to take away, and `delete` refuses it

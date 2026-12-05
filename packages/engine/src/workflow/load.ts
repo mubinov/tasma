@@ -60,6 +60,8 @@ const STEP_KEYS = new Set(Object.keys({
   name: true,
   file: true,
   owner: true,
+  agent: true,
+  agent_required: true,
 } satisfies Record<Exclude<keyof WorkflowStep, "custom">, true>));
 
 /**
@@ -188,10 +190,21 @@ function readSteps(content: Record<string, unknown>, directory: string, file: st
     if (typeof stated !== "string") fail("workflow-invalid", `the step "${name}" needs a "file" that is a string`, file);
     const owner = entry.owner;
     if (!isStepOwner(owner)) fail("workflow-invalid", `the step "${name}" needs an "owner" that is ${STEP_OWNER_EXPECTATION}`, file);
+    const { agent, agent_required: required } = entry;
+    const statesAgent = Object.hasOwn(entry, "agent");
+    if (statesAgent && (typeof agent !== "string" || agent === "")) {
+      fail("workflow-invalid", `the "agent" of the step "${name}" must be a string that is not empty`, file);
+    }
+    if (Object.hasOwn(entry, "agent_required")) {
+      if (typeof required !== "boolean") fail("workflow-invalid", `the "agent_required" of the step "${name}" must be true or false`, file);
+      if (!statesAgent) fail("workflow-invalid", `the step "${name}" states "agent_required" without "agent"`, file);
+    }
     seen.add(name);
     const step: WorkflowStep = { name, file: resolveAgainst(directory, stated), owner };
+    if (typeof agent === "string") step.agent = agent;
+    if (typeof required === "boolean") step.agent_required = required;
     // A key this format does not define survives the load, under a name of its
-    // own rather than beside the three the format checks.
+    // own rather than beside the keys the format checks.
     const custom = Object.fromEntries(Object.entries(entry).filter(([key]) => !STEP_KEYS.has(key)));
     if (Object.keys(custom).length > 0) step.custom = custom;
     steps.push(step);

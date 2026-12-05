@@ -6,7 +6,8 @@ import type { StoreDiagnostic } from "../store/types.js";
 export type StepOwner = "agent" | "human";
 
 /**
- * One step a workflow declares: identity, location and owner, and nothing else.
+ * One step a workflow declares: identity, location, owner and the agent that
+ * runs its chat.
  *
  * `file` is a resolved absolute path.
  */
@@ -14,11 +15,14 @@ export type WorkflowStep = {
   name: string;
   file: string;
   owner: StepOwner;
+  /** The agent that runs the chat of the step, as the file states it. The reader does not check the name. */
+  agent?: string;
+  /** Present only when the entry states it. `true`: the step requires `agent`; else it prefers it. */
+  agent_required?: boolean;
   /**
-   * Every key the entry states beyond `name`, `file` and `owner`, exactly as
-   * read, and absent when it states none. The entry is the one reserved place
-   * for a per-step property a later component needs; they stand under a name of
-   * their own so that a key this format does define stays type-checked.
+   * Every key the entry states beyond the keys this format defines, exactly as
+   * read, and absent when it states none. They stand under a name of their own
+   * so that a key this format does define stays type-checked.
    */
   custom?: Record<string, unknown>;
 };
@@ -51,15 +55,30 @@ export type InstructionsResult = { documents: InstructionDocument[]; diagnostics
  */
 export type StepInput = { name: string; owner: StepOwner; file: string };
 
+/** The agent of one step. `agent_required` is written to the file only when it is true. */
+export type StepAgent = { agent: string; agent_required?: boolean };
+
+/**
+ * The agents a write sets, by step name: `null` removes the agent of the step.
+ * Each name must be a step of the steps the write leaves.
+ */
+export type StepAgents = Record<string, StepAgent | null>;
+
 /** What a create states. `instructions` entries follow the rule of `StepInput.file`. */
-export type WorkflowInput = { title?: string; instructions?: string[]; steps: StepInput[] };
+export type WorkflowInput = { title?: string; instructions?: string[]; steps: StepInput[]; step_agents?: StepAgents };
 
 /**
  * One change of a `workflow.yml`. A key present with `null` removes the key from
  * the file, and an absent key leaves it alone. A list replaces the stored list.
- * `steps` cannot be removed.
+ * `steps` and `step_agents` cannot be removed. `step_agents` changes the named
+ * entries in place, after a stated `steps` list replaced the stored one.
  */
-export type WorkflowChange = { title?: string | null; instructions?: string[] | null; steps?: StepInput[] };
+export type WorkflowChange = {
+  title?: string | null;
+  instructions?: string[] | null;
+  steps?: StepInput[];
+  step_agents?: StepAgents;
+};
 
 /** The workflow an edit left, and the step names of the old file that the new list no longer holds. */
 export type WorkflowUpdateResult = WorkflowResult & { removedSteps: string[] };

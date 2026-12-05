@@ -41,6 +41,7 @@ async function tree(): Promise<Tree> {
   const server = await startTestServer(workflowRoutes({
     root,
     writes: new WriteQueue(),
+    agents: ["claude"],
     publish: (event) => {
       events.push(event);
     },

@@ -17,6 +17,7 @@ import type {
   RenameProjectInput,
   ResolvedConfig,
   SNAPSHOT,
+  StepAgent as EngineStepAgent,
   StepInput as EngineStepInput,
   StepOwner as EngineStepOwner,
   StoreDiagnostic,
@@ -54,6 +55,7 @@ import type {
   ProjectRename,
   ProjectSummary,
   SerializeErrorCode,
+  StepAgent,
   StepInput,
   StepOwner,
   StoreErrorCode,
@@ -123,6 +125,7 @@ describe("the wire contract", () => {
     expectTypeOf<UserConfig>().toEqualTypeOf<Omit<UserConfigInfo, "diagnostics">>();
     expectTypeOf<UserConfigChange>().toEqualTypeOf<EngineUserConfigChange>();
     expectTypeOf<StepInput>().toEqualTypeOf<EngineStepInput>();
+    expectTypeOf<StepAgent>().toEqualTypeOf<EngineStepAgent>();
     // The name is a separate argument of the engine create.
     expectTypeOf<Omit<WorkflowInput, "name">>().toEqualTypeOf<EngineWorkflowInput>();
     expectTypeOf<WorkflowChange>().toEqualTypeOf<EngineWorkflowChange>();

@@ -112,6 +112,7 @@ export type {
   WriteResult,
 } from "./task.js";
 export type {
+  StepAgent,
   StepInput,
   StepOwner,
   Workflow,

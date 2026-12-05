@@ -45,7 +45,7 @@ async function serving(root: string, holdMs = LONG_HOLD_MS): Promise<TestServer>
   return startTestServer([
     ...projectRoutes(host, writes),
     ...taskRoutes(host),
-    ...workflowRoutes({ root, writes, publish }),
+    ...workflowRoutes({ root, writes, publish, agents: ["claude"] }),
     ...configRoutes({ root, writes, publish, agents: ["claude"] }),
     ...eventRoutes(feed),
   ]);

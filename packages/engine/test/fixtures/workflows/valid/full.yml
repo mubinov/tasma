@@ -4,6 +4,6 @@ instructions:
   - common.md
   - ~/notes/house-rules.md
 steps:
-  - {name: "dev:research", file: steps/research.md, owner: agent}
-  - {name: "dev:implement", file: steps/implement.md, owner: agent, retries: 2}
+  - {name: "dev:research", file: steps/research.md, owner: agent, agent: claude}
+  - {name: "dev:implement", file: steps/implement.md, owner: agent, agent: codex, agent_required: true, retries: 2}
   - {name: "user:review", file: /srv/flows/shared/user-review.md, owner: human}

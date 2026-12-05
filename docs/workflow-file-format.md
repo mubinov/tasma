@@ -76,8 +76,8 @@ instructions:
   - common.md
   - ~/notes/house-rules.md
 steps:
-  - {name: "dev:research", file: steps/research.md, owner: agent}
-  - {name: "dev:implement", file: steps/implement.md, owner: agent, retries: 2}
+  - {name: "dev:research", file: steps/research.md, owner: agent, agent: claude}
+  - {name: "dev:implement", file: steps/implement.md, owner: agent, agent: codex, agent_required: true, retries: 2}
   - {name: "user:review", file: /srv/flows/shared/user-review.md, owner: human}
 ```
 
@@ -92,23 +92,29 @@ its own is a file with no title.
 
 ### `steps`
 
-`steps` is a non-empty list of mappings. Each mapping carries three keys, all
-required:
+`steps` is a non-empty list of mappings. Each mapping carries three required
+keys and two optional keys:
 
-| Key | Type | Meaning |
-|---|---|---|
-| `name` | string | The name of the step. Section 4. |
-| `file` | string | The document of the step, a path. Section 5. |
-| `owner` | `agent` or `human` | Who performs the step. |
+| Key | Required | Type | Meaning |
+|---|---|---|---|
+| `name` | yes | string | The name of the step. Section 4. |
+| `file` | yes | string | The document of the step, a path. Section 5. |
+| `owner` | yes | `agent` or `human` | Who performs the step. |
+| `agent` | no | string, not empty | The agent that runs the chat of the step, for example `claude` or `codex`. |
+| `agent_required` | no | boolean | Only with `agent`. `true`: the step requires the agent. Absent or `false`: the step prefers it. |
 
-An entry states identity, location and who performs the step, and nothing else.
+An entry states identity, location, who performs the step and the agent that
+runs its chat.
 
-`agent` is a step an agent runs; `human` is a step a person performs.
+`owner: agent` is a step an agent runs; `owner: human` is a step a person
+performs.
+
+A reader does not check the name in `agent`. A hand edit can name any agent.
 
 The order of the list is the order of the steps.
 
-A key an entry states that this format does not define is kept. The entry is the
-one reserved place for a per-step property another component needs.
+A key an entry states that this format does not define is kept. The entry is
+where a per-step property another component needs is stated.
 
 ### Value limits
 
@@ -362,6 +368,9 @@ Two behaviors are defined, as in [Task file format](task-file-format.md):
 | A step entry has no `name`, or holds `name` as a value that is not a string. |
 | A step entry has no `file`, or holds `file` as a value that is not a string. |
 | A step entry has no `owner`, or holds `owner` as a value other than `agent` or `human`. |
+| A step entry holds `agent` as a value that is not a string, or as the empty string. |
+| A step entry holds `agent_required` as a value that is not a boolean. |
+| A step entry holds `agent_required` and no `agent`. |
 | A step name breaks the rule in section 4. |
 | Two step entries carry the same name. |
 | `title` is present and is not a string. |
@@ -417,15 +426,27 @@ reader before it is written, and a change that fails a rule writes nothing.
 A write:
 
 - keeps the comments, the key order and the unknown top-level keys of the file;
-- replaces the whole `steps` list, and loses a comment inside it;
-- keeps the other keys of a step entry whose name stays the same, and drops them
-  when the name changes;
+- replaces the whole `steps` list when it states steps, and loses a comment
+  inside it;
+- keeps the other keys of a step entry whose name stays the same, `agent` and
+  `agent_required` included, and drops them when the name changes;
 - writes each step entry as a flow mapping of `name`, `file`, `owner`, then the
   kept keys;
 - stores each path as absolute or starting with `~/`, and refuses a step
   document or an instruction document that is not a regular file;
 - refuses a `workflow.yml` that is a symbolic link, because the write replaces
   the file.
+
+A write that sets the agent of a step changes only `agent` and `agent_required`
+of that entry, and writes `agent_required` only when it is true. When the write
+states no steps, the list and its comments stay. It refuses a step that the
+steps of the result do not hold, and an agent that the daemon does not offer.
+When it states no steps, it also refuses a file where the edit would change a
+value that it does not name: a `steps` key that is an alias, a `steps` list that
+holds an anchor an alias reads, and a named entry that is an alias. It also
+refuses a named entry that holds a merge key (`<<`) or a key written as an
+alias, because the edit cannot change the agent keys that such an entry
+resolves.
 
 `tasma workflow install` is the exception to the path rule. It writes the shipped
 `workflow.yml` unchanged, with paths relative to the workflow directory, and the

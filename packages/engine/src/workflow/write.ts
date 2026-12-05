@@ -1,5 +1,6 @@
 import { dirname, isAbsolute, join, normalize } from "node:path";
-import { Document, type Node, type YAMLMap } from "yaml";
+import { Document, isAlias, isMap, type Node, type YAMLMap, type YAMLSeq } from "yaml";
+import { type UnaddressableKey, unaddressableKey } from "../format/anchors.js";
 import { isPlainMapping } from "../format/values.js";
 import {
   createExclusive,
@@ -13,12 +14,14 @@ import {
   syncDirectory,
 } from "../store/atomic.js";
 import { declaredWorkflows, readDeclared, resolveWorkflowsPath } from "../store/config.js";
-import { applyWrites, checkAnchor, cleared, openDeclaration, storedValues } from "../store/declaration.js";
+import { applyWrites, checkAnchor, cleared, openDeclaration, replacement, storedValues } from "../store/declaration.js";
 import { asStoreRefusal, errnoOf, fail } from "../store/errors.js";
 import { checkedFilePath, expandRoot, projectPaths, userConfigPath } from "../store/paths.js";
 import { discoverProjects } from "../store/projects.js";
-import { openWorkflows, readWorkflowText, shapeWorkflow, WORKFLOW_FILE } from "./load.js";
+import { noSuchStep, openWorkflows, readWorkflowText, shapeWorkflow, WORKFLOW_FILE } from "./load.js";
 import type {
+  StepAgent,
+  StepAgents,
   StepInput,
   StepOwner,
   Workflow,
@@ -72,20 +75,47 @@ function checkedSteps(stated: unknown): StepInput[] {
   });
 }
 
-const VALUE_CHECKS: { [Key in keyof WorkflowChange]-?: (stated: unknown) => unknown } = {
+/** The keys of the agent of one step a write states. */
+const STEP_AGENT_KEYS = new Set(["agent", "agent_required"]);
+
+/** The agents a write states, checked for shape. The agent name is checked by the caller that knows the agents. */
+function checkedStepAgents(stated: unknown): StepAgents {
+  if (!isPlainMapping(stated)) refuse('"step_agents" must be a mapping from step names to agents');
+  for (const [step, value] of Object.entries(stated)) {
+    if (value === null) continue;
+    if (!isPlainMapping(value)) refuse(`the agent of the step "${step}" must be a mapping or null`);
+    const unknown = Object.keys(value).find((key) => !STEP_AGENT_KEYS.has(key));
+    if (unknown !== undefined) refuse(`"${unknown}" is not a key of the agent of a step`);
+    const { agent, agent_required: required } = value;
+    if (typeof agent !== "string" || agent === "") {
+      refuse(`the "agent" of the step "${step}" must be a string that is not empty`);
+    }
+    if (required !== undefined && typeof required !== "boolean") {
+      refuse(`the "agent_required" of the step "${step}" must be true or false`);
+    }
+  }
+  return stated as StepAgents;
+}
+
+const VALUE_CHECKS: Record<Exclude<keyof WorkflowChange, "step_agents">, (stated: unknown) => unknown> = {
   title: checkedTitle,
   instructions: checkedInstructions,
   steps: checkedSteps,
 };
 
 /**
- * The value each key of a write sets, `undefined` for a key it removes, in the
- * order the file states its keys when it is created.
+ * A checked write: `writes` holds the value each key of the file takes,
+ * `undefined` for a key it removes, in the order the file states its keys when
+ * it is created. `stepAgents` names no key of the file.
  */
-function checkedWrites(stated: unknown, clearable: boolean): Map<string, unknown> {
+type CheckedWrite = { writes: Map<string, unknown>; stepAgents: StepAgents | undefined };
+
+function checkedWrites(stated: unknown, clearable: boolean): CheckedWrite {
   if (!isPlainMapping(stated)) refuse("a workflow write must be a mapping");
   for (const key of Object.keys(stated)) {
-    if (!Object.hasOwn(VALUE_CHECKS, key)) refuse(`"${key}" is not a field of a workflow a write sets`);
+    if (!Object.hasOwn(VALUE_CHECKS, key) && key !== "step_agents") {
+      refuse(`"${key}" is not a field of a workflow a write sets`);
+    }
   }
   const writes = new Map<string, unknown>();
   for (const [key, check] of Object.entries(VALUE_CHECKS)) {
@@ -95,7 +125,9 @@ function checkedWrites(stated: unknown, clearable: boolean): Map<string, unknown
     else if (clearable && key !== "steps") writes.set(key, undefined);
     else refuse(`"${key}" cannot be cleared`);
   }
-  return writes;
+  if (!Object.hasOwn(stated, "step_agents")) return { writes, stepAgents: undefined };
+  if (cleared(stated.step_agents)) refuse('"step_agents" cannot be cleared');
+  return { writes, stepAgents: checkedStepAgents(stated.step_agents) };
 }
 
 /** Refuses a step file or an instruction document that is not a regular file. The stated value is kept. */
@@ -140,6 +172,63 @@ function withStepNodes(
   if (steps !== undefined) writes.set("steps", steps.map((step) => stepNode(doc, step, keptKeys.get(step.name))));
 }
 
+/** What a refusal states about a named step entry whose key no edit in place reaches by its name. */
+const UNADDRESSABLE_ENTRY: Record<UnaddressableKey, string> = {
+  "merge-key": "resolves a YAML merge key, so its agent cannot be set",
+  "key-unaddressable": "carries a key written as an alias, so its agent cannot be set",
+};
+
+/** Sets `agent`, and `agent_required` only when it is true, on one entry, or removes both for `null`. */
+function setAgentKeys(doc: Document, entry: YAMLMap, value: StepAgent | null): void {
+  if (value === null) {
+    entry.delete("agent");
+    entry.delete("agent_required");
+    return;
+  }
+  entry.set("agent", replacement(doc, entry.get("agent", true), value.agent));
+  if (value.agent_required === true) entry.set("agent_required", replacement(doc, entry.get("agent_required", true), true));
+  else entry.delete("agent_required");
+}
+
+/**
+ * Sets and removes the agent keys of the named step entries in place, so every
+ * other key, entry and comment of the list stays. `replaced` is true when the
+ * write states the steps, whose new nodes no alias reads.
+ *
+ * An edit in place of a list that is an alias, of a named entry that is an
+ * alias, or of a list that holds an anchor an alias reads would change a value
+ * that the write does not name. A named entry with a merge key or a key written
+ * as an alias can resolve an agent key that it does not hold as a pair, which
+ * the edit cannot change.
+ */
+function setStepAgents(
+  doc: Document,
+  stepAgents: StepAgents,
+  paths: WorkflowPaths,
+  name: string,
+  replaced: boolean,
+): void {
+  const node = doc.get("steps", true);
+  if (!replaced) {
+    if (isAlias(node)) fail("workflow-invalid", 'the key "steps" is an alias, so the agent of a step cannot be set', paths.file);
+    checkAnchor(doc, "steps", false, paths.file, "workflow-invalid");
+  }
+  // The resolved list, not the `name` nodes: a hand-written name can be an alias.
+  const resolved = storedValues(doc).steps;
+  const entries: unknown[] = Array.isArray(resolved) ? resolved : [];
+  for (const [step, value] of Object.entries(stepAgents)) {
+    const index = entries.findIndex((entry) => isPlainMapping(entry) && entry.name === step);
+    if (index === -1) refuse(noSuchStep(name, step));
+    const entry = (node as YAMLSeq).items[index];
+    if (isAlias(entry)) fail("workflow-invalid", `the step "${step}" is an alias, so its agent cannot be set`, paths.file);
+    // A `!!pairs` list resolves each pair to a mapping of one key.
+    if (!isMap(entry)) fail("workflow-invalid", `the step "${step}" is no mapping, so its agent cannot be set`, paths.file);
+    const unaddressable = unaddressableKey(entry);
+    if (unaddressable !== undefined) fail("workflow-invalid", `the step "${step}" ${UNADDRESSABLE_ENTRY[unaddressable]}`, paths.file);
+    setAgentKeys(doc, entry, value);
+  }
+}
+
 /**
  * Refuses a text the reader would refuse, and returns the workflow the reader
  * shapes from it. The message is the reader's, under the code of a bad request:
@@ -177,12 +266,13 @@ export async function createWorkflow(
   input: WorkflowInput,
 ): Promise<WorkflowResult> {
   const paths = workflows.pathsOf(name);
-  const writes = checkedWrites(input, false);
+  const { writes, stepAgents } = checkedWrites(input, false);
   if (!writes.has("steps")) refuse('a workflow needs "steps"');
   await checkDocuments(writes);
   const doc = new Document({});
   withStepNodes(doc, writes, new Map());
   applyWrites(doc, writes);
+  if (stepAgents !== undefined) setStepAgents(doc, stepAgents, paths, name, true);
   const text = doc.toString({ lineWidth: 0 });
   checkShape(text, paths, name);
 
@@ -326,6 +416,8 @@ export async function createWorkflowFolder(
  * Sets and removes the keys of one change, leaving every other key and every
  * comment of the file alone. A new `steps` list gives an entry the kept keys of
  * the old entry of the same name; a comment inside the old list is lost.
+ * `step_agents` edits the named entries in place, after a new list replaced the
+ * old one.
  */
 export async function updateWorkflow(
   workflows: Workflows,
@@ -333,11 +425,11 @@ export async function updateWorkflow(
   change: WorkflowChange,
 ): Promise<WorkflowUpdateResult> {
   const paths = workflows.pathsOf(name);
-  const writes = checkedWrites(change, true);
+  const { writes, stepAgents } = checkedWrites(change, true);
   await checkDocuments(writes);
   // The reader's refusal of a directory or a file that is not there.
   await readWorkflowText(paths, name);
-  if (writes.size === 0) return { ...(await workflows.read(name)), removedSteps: [] };
+  if (writes.size === 0 && stepAgents === undefined) return { ...(await workflows.read(name)), removedSteps: [] };
 
   const doc = await openDeclaration(paths.file, { code: "workflow-invalid", required: true });
   const keptKeys = keptKeysByStep(doc);
@@ -345,6 +437,7 @@ export async function updateWorkflow(
   withStepNodes(doc, writes, keptKeys);
   for (const [key, value] of writes) checkAnchor(doc, key, value === undefined, paths.file, "workflow-invalid");
   applyWrites(doc, writes);
+  if (stepAgents !== undefined) setStepAgents(doc, stepAgents, paths, name, steps !== undefined);
   const text = doc.toString({ lineWidth: 0 });
   checkShape(text, paths, name);
   await replaceFile(paths.file, text);

@@ -1,28 +1,29 @@
 /**
  * The rules a key of a user-placed YAML file is written under: the anchor it
  * carries, and whether a write reaches it by its name at all. They are stated
- * here because two writers of this engine meet them: the regions of a task file,
- * and a project's own configuration file.
+ * here because several writers of this engine meet them: the regions of a task
+ * file, a configuration file, and a workflow file with its step entries.
  */
 
 import { type Document, isAlias, isMap, isNode, isScalar, visit } from "yaml";
 
-/** How a top-level key can stand so that no write reaches it by its name. */
+/** How a key of a mapping can stand so that no write reaches it by its name. */
 export type UnaddressableKey = "merge-key" | "key-unaddressable";
 
 /**
- * The first top-level key no write reaches by its name, or `undefined` where
- * every key is one a write reaches. A write addresses a key by a plain string,
- * so a key written as a number, a boolean or a null names no key it addresses
- * and is left where it stands. Two constructs are different, because either can
+ * The first key of the mapping `node` that no write reaches by its name, or
+ * `undefined` where every key is one a write reaches, or `node` is no mapping.
+ * A write addresses a key by a plain string, so a key written as a number, a
+ * boolean or a null names no key it addresses and is left where it stands. Two
+ * constructs are different, because either can
  * report the name of a key while the mapping carries no key written under it: a
  * merge key (`<<`) lends the mapping the keys of another one, and a key written
  * as an alias resolves to the text its anchor holds. A write over either loses a
  * removal, or states the key a second time.
  */
-export function unaddressableKey(doc: Document): UnaddressableKey | undefined {
-  if (!isMap(doc.contents)) return undefined;
-  for (const { key } of doc.contents.items) {
+export function unaddressableKey(node: unknown): UnaddressableKey | undefined {
+  if (!isMap(node)) return undefined;
+  for (const { key } of node.items) {
     // A resolved merge key is the one key the library represents as a scalar
     // that holds a symbol.
     if (isScalar(key) && typeof key.value === "symbol") return "merge-key";

@@ -57,7 +57,7 @@ function nodeFor(doc: Document, spec: FieldSpec, value: unknown): unknown {
 
 /** Rejects a region holding a key the writer cannot address by its name. */
 function checkAddressable(doc: Document, faults: Faults): void {
-  const unaddressable = unaddressableKey(doc);
+  const unaddressable = unaddressableKey(doc.contents);
   if (unaddressable === undefined) return;
   const reason
     = unaddressable === "merge-key" ? "resolves a YAML merge key" : "carries a key the writer cannot address";
