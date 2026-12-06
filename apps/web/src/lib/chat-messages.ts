@@ -363,10 +363,10 @@ function stoppedText(reason: string, shorten: (text: string) => string): string 
   }
 }
 
-/** The text cut to `SPOKEN_LIMIT` characters, the last of them an ellipsis. */
-function spoken(text: string): string {
+/** The text cut to `limit` characters, the last of them an ellipsis. */
+export function spoken(text: string, limit = SPOKEN_LIMIT): string {
   const characters = [...text];
-  return characters.length > SPOKEN_LIMIT ? `${characters.slice(0, SPOKEN_LIMIT - 1).join("")}…` : text;
+  return characters.length > limit ? `${characters.slice(0, limit - 1).join("")}…` : text;
 }
 
 const PICKER_CATEGORIES = ["mode", "model"] as const;

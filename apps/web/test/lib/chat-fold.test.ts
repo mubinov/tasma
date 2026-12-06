@@ -4,6 +4,7 @@ import {
   CHAT_VIEW_START,
   foldChatEntries,
   type ChatAgentMessage,
+  type ChatCommand,
   type ChatOption,
   type ChatOptionValue,
   type ChatPart,
@@ -20,6 +21,7 @@ import {
   BOOLEAN_OPTION,
   CHAT_FIXTURES,
   chatEntries,
+  commandsUpdate,
   EDIT_LOG,
   MODEL_OPTION,
   modeOption,
@@ -1320,6 +1322,96 @@ describe("foldChatEntries: the view", () => {
     expect(view.messages).toEqual(before.messages);
     expect(view.fold).toBe(before.fold);
     expect(view.seq).toBe(2);
+  });
+});
+
+describe("foldChatEntries: commands", () => {
+  const REVIEW = { name: "review", description: "Review the open changes.", input: { hint: "optional instructions" } };
+  const INIT = { name: "init", description: "Write a file of instructions for this project.", input: null };
+
+  it("starts with no commands", () => {
+    expect(CHAT_VIEW_START.commands).toEqual([]);
+  });
+
+  it("gives no commands for a log with no command events", () => {
+    const view = foldChatEntries(CHAT_VIEW_START, TEXT_LOG);
+
+    expect(view.commands).toBe(CHAT_VIEW_START.commands);
+  });
+
+  it("takes the commands of an available_commands_update, with the hint of each input", () => {
+    const view = foldEvents([commandsUpdate(REVIEW, INIT, { name: "mcp:docs:search", description: "Search the docs." })]);
+
+    expect(view.commands).toEqual<ChatCommand[]>([
+      { name: "review", description: "Review the open changes.", hint: "optional instructions" },
+      { name: "init", description: "Write a file of instructions for this project." },
+      { name: "mcp:docs:search", description: "Search the docs." },
+    ]);
+  });
+
+  it("replaces the commands with each later list", () => {
+    const view = foldEvents([commandsUpdate(REVIEW, INIT), userMessage("Hi."), commandsUpdate(INIT)]);
+
+    expect(view.commands.map(({ name }) => name)).toEqual(["init"]);
+  });
+
+  it("keeps the commands for an update with no list, and keeps their identity for other entries", () => {
+    const before = foldEvents([commandsUpdate(REVIEW)]);
+    const view = foldEvents([
+      agentUpdate({ sessionUpdate: "available_commands_update" }),
+      agentUpdate({ sessionUpdate: "available_commands_update", availableCommands: "review" }),
+      textChunk("Hi."),
+    ], before);
+
+    expect(view.commands).toBe(before.commands);
+  });
+
+  it("skips an item with no name of text or no description of text", () => {
+    const view = foldEvents([commandsUpdate(
+      { name: 3, description: "A number." },
+      { name: "", description: "No name." },
+      { description: "No name at all." },
+      { name: "plain" },
+      { name: "nulled", description: null },
+      "init",
+      null,
+      INIT,
+    )]);
+
+    expect(view.commands).toEqual<ChatCommand[]>([{ name: "init", description: "Write a file of instructions for this project." }]);
+  });
+
+  it("keeps the first item of a name that the list holds more than once", () => {
+    const view = foldEvents([commandsUpdate(REVIEW, INIT, { name: "review", description: "Another review." })]);
+
+    expect(view.commands.map(({ description }) => description)).toEqual([
+      "Review the open changes.",
+      "Write a file of instructions for this project.",
+    ]);
+  });
+
+  it("takes a hint only from a hint of text that is not empty", () => {
+    const view = foldEvents([commandsUpdate(
+      { name: "a", description: "A.", input: { hint: "" } },
+      { name: "b", description: "B.", input: { hint: 4 } },
+      { name: "c", description: "C.", input: "hint" },
+      { name: "d", description: "D.", input: {} },
+      { name: "e", description: "", input: { hint: "<page>" } },
+    )]);
+
+    expect(view.commands).toEqual<ChatCommand[]>([
+      { name: "a", description: "A." },
+      { name: "b", description: "B." },
+      { name: "c", description: "C." },
+      { name: "d", description: "D." },
+      { name: "e", description: "", hint: "<page>" },
+    ]);
+  });
+
+  it("adds no message", () => {
+    const view = foldEvents([commandsUpdate(REVIEW)]);
+
+    expect(view.messages).toEqual([]);
   });
 });
 

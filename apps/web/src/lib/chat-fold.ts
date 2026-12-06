@@ -8,7 +8,12 @@ export type ChatView = {
   messages: readonly ChatMessage[];
   /** The `select` config options of the agent, from the last `config_option_update`. */
   options: readonly ChatOption[];
+  /** The commands and the skills of the agent, from the last `available_commands_update`. */
+  commands: readonly ChatCommand[];
 };
+
+/** A Claude name has no `/`, and a Codex skill has the name `$<skill>`. */
+export type ChatCommand = { name: string; description: string; hint?: string };
 
 export type ChatOption = {
   id: string;
@@ -162,7 +167,7 @@ export type ChatNotice
     | { kind: "resumed" }
     | { kind: "continued-outside"; where: ChatOutside };
 
-export const CHAT_VIEW_START: ChatView = { seq: 0, fold: CHAT_START, messages: [], options: [] };
+export const CHAT_VIEW_START: ChatView = { seq: 0, fold: CHAT_START, messages: [], options: [], commands: [] };
 
 /**
  * One entry as the fold applies it: the list it changes, whether a turn ran
@@ -202,7 +207,7 @@ const CODEX_OTHER_CHOICE = "None of the above";
  * skipped.
  */
 export function foldChatEntries(view: ChatView, entries: readonly ChatEntry[]): ChatView {
-  let { seq, fold, options } = view;
+  let { seq, fold, options, commands } = view;
   let messages: ChatMessage[] | undefined;
 
   for (const entry of entries) {
@@ -212,11 +217,43 @@ export function foldChatEntries(view: ChatView, entries: readonly ChatEntry[]): 
     messages ??= [...view.messages];
     applyEvent({ messages, entry, running: turnRuns(fold), ownTurn: fold.ownTurn, job: fold.job, open: fold.open });
     options = foldOptions(options, entry.event);
+    commands = foldCommands(commands, entry.event);
     fold = foldChat(fold, entry.event);
     seq = entry.seq;
   }
 
-  return messages === undefined ? view : { seq, fold, messages, options };
+  return messages === undefined ? view : { seq, fold, messages, options, commands };
+}
+
+function foldCommands(commands: readonly ChatCommand[], event: ChatEntry["event"]): readonly ChatCommand[] {
+  if (event.kind !== "update" || !isRecord(event.update)) {
+    return commands;
+  }
+
+  const { sessionUpdate, availableCommands } = event.update;
+  if (sessionUpdate !== "available_commands_update" || !Array.isArray(availableCommands)) {
+    return commands;
+  }
+
+  // The name of a command is its identity in the menu.
+  const names = new Set<string>();
+  return availableCommands.flatMap(chatCommand).filter(({ name }) => {
+    if (names.has(name)) {
+      return false;
+    }
+    names.add(name);
+    return true;
+  });
+}
+
+function chatCommand(item: unknown): ChatCommand[] {
+  const { name, description, input } = recordOf(item);
+  if (!isFilledString(name) || typeof description !== "string") {
+    return [];
+  }
+
+  const { hint } = recordOf(input);
+  return [{ name, description, ...(isFilledString(hint) ? { hint } : {}) }];
 }
 
 function foldOptions(options: readonly ChatOption[], event: ChatEntry["event"]): readonly ChatOption[] {

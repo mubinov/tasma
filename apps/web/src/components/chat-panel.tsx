@@ -8,7 +8,7 @@ import {
   type AppendMessage,
   type QueueItemState,
 } from "@assistant-ui/react";
-import { Thread, type ThreadComponents } from "@kit/components/assistant-ui/elements/thread.aui";
+import { Thread, type ComposerPopoverProps, type ThreadComponents } from "@kit/components/assistant-ui/elements/thread.aui";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { chatBusy, turnRuns, type Chat, type ChatStatus, type Client, type ProjectChat } from "@tasma/protocol";
@@ -44,6 +44,7 @@ import { ChatRequestPanel } from "./chat-request-panel";
 import { ChatDataViews, ChatEmpty, ChatToolGroup, ChatToolView } from "./chat-tool";
 import { ChatWorkingLine } from "./chat-working-line";
 import { BUTTON_CLASS, ICON_BUTTON_CLASS } from "./control-classes";
+import { SlashCommandMenu, type SlashCommandInput } from "./slash-command-menu";
 import { Tooltip } from "./tooltip";
 import { VoiceActions, VoiceBelow } from "./voice-input";
 
@@ -85,6 +86,7 @@ type ComposerExtras = ChatOptionPicks & {
   onFocusLost: () => void;
   requests: RequestPanelInput;
   voice: ComposerVoice;
+  commands: SlashCommandInput;
 };
 
 function isComposerExtras(extras: unknown): extras is ComposerExtras {
@@ -147,6 +149,13 @@ function ChatComposerStart(): ReactNode {
   );
 }
 
+/** The `/` menu of the composer. */
+function ChatComposerPopover(props: ComposerPopoverProps): ReactNode {
+  const extras = useAuiState((s) => s.thread.extras);
+
+  return isComposerExtras(extras) && <SlashCommandMenu {...props} {...extras.commands} />;
+}
+
 const THREAD_COMPONENTS: ThreadComponents = {
   ToolFallback: ChatToolView,
   ToolGroup: ChatToolGroup,
@@ -156,6 +165,7 @@ const THREAD_COMPONENTS: ThreadComponents = {
   Indicator: ChatWorkingLine,
   ComposerActionEnd: VoiceActions,
   ComposerBelow: VoiceBelow,
+  ComposerPopover: ChatComposerPopover,
 };
 
 const NO_MESSAGES: readonly ChatMessage[] = [];
@@ -431,6 +441,7 @@ function ChatTranscript(
           },
         },
         voice,
+        commands: { agent, commands: view.commands, running },
       };
   const runtime = useExternalStoreRuntime({
     // One view for the whole log: a message that the kit first sees as running shows its text only

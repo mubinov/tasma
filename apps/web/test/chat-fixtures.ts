@@ -641,6 +641,11 @@ export function modeUpdate(currentModeId: string): ChatEvent {
   return agentUpdate({ sessionUpdate: "current_mode_update", currentModeId });
 }
 
+/** The commands and the skills of the agent, as the adapter sends them. */
+export function commandsUpdate(...availableCommands: readonly unknown[]): ChatEvent {
+  return agentUpdate({ sessionUpdate: "available_commands_update", availableCommands });
+}
+
 export const CHAT_FIXTURES: Readonly<Record<string, readonly ChatEntry[]>> = {
   text: TEXT_LOG,
   edit: EDIT_LOG,

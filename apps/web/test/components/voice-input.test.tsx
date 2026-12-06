@@ -5,12 +5,14 @@ import {
   type QueueItemState,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
-import { Thread, type ThreadComponents } from "@kit/components/assistant-ui/elements/thread.aui";
+import { Thread, type ComposerPopoverProps, type ThreadComponents } from "@kit/components/assistant-ui/elements/thread.aui";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useLayoutEffect, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SlashCommandMenu } from "../../src/components/slash-command-menu";
 import { VoiceActions, VoiceBelow } from "../../src/components/voice-input";
+import type { ChatCommand } from "../../src/lib/chat-fold";
 import { messageText } from "../../src/lib/chat-messages";
 import { useComposerVoice } from "../../src/lib/use-composer-voice";
 import { NEW_CHAT_DRAFT } from "../../src/store/chat-drafts";
@@ -19,6 +21,16 @@ import { stubThreadDom } from "../helpers";
 import { FakeRecognition, installSpeech, removeSpeech } from "../voice-fixtures";
 
 const COMPONENTS: ThreadComponents = { ComposerActionEnd: VoiceActions, ComposerBelow: VoiceBelow };
+
+const COMMANDS: readonly ChatCommand[] = [{ name: "review", description: "Review the changes of the current branch" }];
+
+function CommandMenu(props: ComposerPopoverProps): ReactNode {
+  return <SlashCommandMenu {...props} agent="claude" commands={COMMANDS} running={false} />;
+}
+
+const WITH_MENU: ThreadComponents = { ...COMPONENTS, ComposerPopover: CommandMenu };
+
+type ComposerOptions = { canSend?: boolean; components?: ThreadComponents };
 
 const NO_MESSAGES: readonly ThreadMessageLike[] = [];
 
@@ -34,7 +46,7 @@ type Sent = { text: string; steer: boolean };
 
 let sent: Sent[] = [];
 
-function Composer({ canSend = true }: { canSend?: boolean }): ReactNode {
+function Composer({ canSend = true, components = COMPONENTS }: ComposerOptions): ReactNode {
   const voice = useComposerVoice(NEW_CHAT_DRAFT);
   const runtime = useExternalStoreRuntime({
     messages: NO_MESSAGES,
@@ -59,7 +71,7 @@ function Composer({ canSend = true }: { canSend?: boolean }): ReactNode {
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <Thread components={COMPONENTS} />
+      <Thread components={components} />
     </AssistantRuntimeProvider>
   );
 }
@@ -84,7 +96,7 @@ function engine(): FakeRecognition {
   return FakeRecognition.last();
 }
 
-async function open(options: { canSend?: boolean } = {}) {
+async function open(options: ComposerOptions = {}) {
   const view = render(<Composer {...options} />);
   await screen.findByRole("textbox", { name: "Message input" });
   return { view, user: userEvent.setup() };
@@ -306,6 +318,21 @@ describe("Escape", () => {
     fireEvent.keyDown(voiceButton(), { key: "Escape", isComposing: true });
 
     expect(engine().stopped).toBe(false);
+  });
+
+  it("closes an open / menu first, and stops the recording at the second press", async () => {
+    const { user } = await open({ components: WITH_MENU });
+    record();
+    await user.type(field(), "/");
+    expect(screen.getByRole("listbox", { name: "Commands" })).toBeTruthy();
+
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(engine().stopped).toBe(false);
+
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(engine().stopped).toBe(true);
+    expect(field().value).toBe("/");
   });
 
   it("goes on to other handlers at rest", async () => {

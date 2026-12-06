@@ -36,6 +36,7 @@ import {
   background,
   BASH_OPTIONS,
   chatEntries,
+  commandsUpdate,
   CONFIRM_LOG,
   EDIT_LOG,
   FORM_LOG,
@@ -4174,4 +4175,49 @@ it("takes the smooth scroll off the viewport under reduced motion", async () => 
 
   await findComposer();
   expect(threadViewport().className).toContain("motion-reduce:scroll-auto");
+});
+
+describe("the / menu", () => {
+  async function menuRows(): Promise<string[]> {
+    const user = userEvent.setup();
+    await user.type(await findComposer(), "/");
+    const list = screen.getByRole("listbox", { name: "Commands" });
+    return within(list).getAllByRole("option").map((row) => row.getAttribute("aria-label")!);
+  }
+
+  it("shows the commands of the log of an open chat", async () => {
+    await renderPanel(logOf(chatEntries([
+      commandsUpdate({ name: "init", description: "Write a file of instructions.", input: null }),
+      userMessage("Build."),
+      textChunk("Built."),
+      commandsUpdate(
+        { name: "review", description: "Review the changes of the current branch", input: null },
+        { name: "compact", description: "Make the conversation shorter.", input: { hint: "[instructions]" } },
+      ),
+      turnEnd(),
+    ])));
+
+    expect(await menuRows()).toEqual([
+      "/review, Review the changes of the current branch",
+      "/compact, [instructions], Make the conversation shorter.",
+    ]);
+  });
+
+  it("shows no logout and no plan of Codex, and a skill as $<skill>", async () => {
+    await renderPanel(logOf(CODEX_COMMAND_LOG, { agent: "codex" }));
+
+    expect((await menuRows()).map((row) => row.split(", ")[0])).toEqual([
+      "/mcp",
+      "/skills",
+      "/status",
+      "/review",
+      "/review-branch",
+      "/review-commit",
+      "/compact",
+      "/goal",
+      "/rename",
+      "$release-notes",
+      "$seed-data",
+    ]);
+  });
 });

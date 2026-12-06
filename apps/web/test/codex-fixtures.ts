@@ -17,7 +17,7 @@ import {
 // live chat, except `CODEX_ASYNC_QUESTION_LOG`, which is written by hand. The
 // recording keeps the events of each log in their order, with these edits:
 // - ids, paths, times and client ids are invented ones in the same form;
-// - the commands of `available_commands_update`, and the models, the effort
+// - the skills of `available_commands_update`, and the models, the effort
 //   levels and the fast mode texts of `config_option_update`, are invented,
 //   as they come from the skills and the account of the machine;
 // - the text chunks of one message are joined;
@@ -100,14 +100,32 @@ function codexOptions(mode: string): ChatEvent {
   });
 }
 
-const COMMANDS_UPDATE = agentUpdate({
-  sessionUpdate: "available_commands_update",
-  availableCommands: [
-    { name: "review", description: "Review the open changes.", input: { hint: "optional instructions" } },
-    { name: "status", description: "Show the settings of the session.", input: null },
-    { name: "$release-notes", description: "Write the release notes of a version.", input: null },
-  ],
-});
+/** The built-in commands of codex-acp 2.6.0, then the skills, as `$<skill>`. */
+const CODEX_COMMANDS: readonly AcpObject[] = [
+  { name: "plan", description: "Turn plan mode on.", input: null },
+  { name: "mcp", description: "Show the status of the MCP servers, or reconnect them.", input: { hint: "[reconnect]" } },
+  { name: "skills", description: "List available skills.", input: null },
+  { name: "status", description: "Display session configuration and token usage.", input: null },
+  {
+    name: "review",
+    description: "Review uncommitted changes, or review with custom instructions.",
+    input: { hint: "optional review instructions" },
+  },
+  { name: "review-branch", description: "Review changes relative to a base branch.", input: { hint: "branch name" } },
+  { name: "review-commit", description: "Review a specific commit.", input: { hint: "commit sha" } },
+  { name: "compact", description: "Summarize conversation to avoid hitting the context limit.", input: null },
+  { name: "goal", description: "Set a goal to keep pursuing.", input: { hint: "[<objective>|clear|pause|resume]" } },
+  { name: "rename", description: "Rename the current session.", input: { hint: "new name" } },
+  {
+    name: "logout",
+    description: "Sign out of Codex. This option is available when you are logged in via ChatGPT.",
+    input: null,
+  },
+  { name: "$release-notes", description: "Write the release notes of a version.", input: null },
+  { name: "$seed-data", description: "Make sample rows for a table of the shop database.", input: null },
+];
+
+const COMMANDS_UPDATE = agentUpdate({ sessionUpdate: "available_commands_update", availableCommands: CODEX_COMMANDS });
 
 function threadStatus(type: "active" | "idle", activeFlags?: readonly string[]): ChatEvent {
   const status = type === "active" ? { type, activeFlags: activeFlags ?? [] } : { type };

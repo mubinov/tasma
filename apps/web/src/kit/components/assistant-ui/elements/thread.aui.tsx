@@ -80,6 +80,11 @@ import { ChatUserText } from "../../../../components/chat-user-text";
 // tasma-edit: Send shows a spinner while it waits for the last words of a recording
 import { CircleNotchIcon } from "@phosphor-icons/react/CircleNotch";
 // tasma-edit end
+// tasma-edit: a popover above the card, which the message field controls
+import { useCallback, useMemo, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
+import { isCompositionKey } from "../../../../lib/composition-key";
+// tasma-edit end
 
 export type ThreadGroupPart = MessagePrimitive.GroupedParts.GroupPart;
 
@@ -119,7 +124,31 @@ export type ThreadComponents = {
   ComposerActionEnd?: ComponentType | undefined;
   ComposerBelow?: ComponentType | undefined;
   // tasma-edit end
+  // tasma-edit: a popover above the card, which the message field controls
+  ComposerPopover?: ComponentType<ComposerPopoverProps> | undefined;
+  // tasma-edit end
 };
+// tasma-edit: a popover above the card, which the message field controls
+/** The open popover of the `ComposerPopover` slot. */
+export type ComposerPopoverState = {
+  /** The id of the element that the field controls: the listbox while the popover has rows, else the popover. */
+  controlsId: string;
+  /** The id of the highlighted row, undefined when the popover has no row. */
+  activeId: string | undefined;
+  /** Closes the popover. The field calls it inside `flushSync`, so the kit already sees it closed when it takes the key. */
+  release: () => void;
+};
+export type ComposerPopoverProps = {
+  /** The card of the composer, which the popover stands above. Its positioned ancestor is the thread footer. */
+  card: RefObject<HTMLDivElement | null>;
+  /** Gets the state of the popover of a trigger character, null while it is closed. */
+  onState: (char: string, state: ComposerPopoverState | null) => void;
+};
+const ComposerPopoverContext = createContext<{
+  card: RefObject<HTMLDivElement | null>;
+  popover: ComposerPopoverState | null;
+} | null>(null);
+// tasma-edit end
 // tasma-edit: the host gives the voice input of the composer through `voice` of the runtime extras
 export type ComposerVoice = {
   /** The placeholder of the message field, or undefined for the placeholder of the kit. */
@@ -296,27 +325,18 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean; autoScroll: boolean
           <ThreadPrimitive.ViewportFooter
             className={cn(
               "aui-thread-viewport-footer bg-background flex flex-col gap-4 overflow-visible pb-4 md:pb-6",
-              !isEmpty &&
-                "sticky bottom-0 mt-auto rounded-t-(--composer-radius)",
+              // tasma-edit: the footer is the positioned box of the popover above the card, also with no messages
+              isEmpty
+                ? "relative"
+                : "sticky bottom-0 mt-auto rounded-t-(--composer-radius)",
+              // tasma-edit end
             )}
           >
             <ThreadScrollToBottom />
             <ThreadFollowupSuggestions />
-            {/* tasma-edit: a disabled thread shows no composer, and the slot above the composer shows with it. A host
-                with the slot is a size container. The slot and the composer leave the bottom padding and some of the
-                log inside its height: the slot gives up its height down to its own minimum, the message field grows
-                to a quarter of that height at most, and when the two still do not fit, they scroll. */}
+            {/* tasma-edit: a disabled thread shows no composer, and the slot above the composer shows with it */}
             <AuiIf condition={(s) => !s.thread.isDisabled}>
-              <ThreadComponentsContext.Consumer>
-                {({ ComposerAbove }) => ComposerAbove
-                  ? (
-                      <div className="flex max-h-[calc(100cqh-3rem)] flex-col gap-4 overflow-y-auto [&_.aui-composer-input]:max-h-[min(12rem,25cqh)]">
-                        <ComposerAbove />
-                        <Composer autoFocus={autoFocus} />
-                      </div>
-                    )
-                  : <Composer autoFocus={autoFocus} />}
-              </ThreadComponentsContext.Consumer>
+              <ThreadComposer autoFocus={autoFocus} />
             </AuiIf>
             {/* tasma-edit end */}
             <AuiIf condition={(s) => isNewChatView(s) && s.composer.isEmpty}>
@@ -539,9 +559,77 @@ const ThreadSuggestionItem: FC = () => {
   );
 };
 
+// tasma-edit: the slot above the composer, and a popover above the card, which the message field controls
+/*
+ * A host with the slot above the composer is a size container. The slot and the composer leave the bottom padding and
+ * some of the log inside its height: the slot gives up its height down to its own minimum, the message field grows to
+ * a quarter of that height at most, and when the two still do not fit, they scroll. The popover stands next to that
+ * box, so the scroll does not cut it off.
+ */
+const ThreadComposer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
+  const { ComposerAbove, ComposerPopover } = useContext(ThreadComponentsContext);
+  const composer = <Composer autoFocus={autoFocus} />;
+
+  return (
+    <ComposerPrimitive.TriggerPopoverRoot>
+      <ComposerPopoverAnchor Popover={ComposerPopover}>
+        {ComposerAbove
+          ? (
+              <div className="flex max-h-[calc(100cqh-3rem)] flex-col gap-4 overflow-y-auto [&_.aui-composer-input]:max-h-[min(12rem,25cqh)]">
+                <ComposerAbove />
+                {composer}
+              </div>
+            )
+          : composer}
+      </ComposerPopoverAnchor>
+    </ComposerPrimitive.TriggerPopoverRoot>
+  );
+};
+
+/*
+ * The popover joins a root of its own. The field reads the root around it, which no popover joins, so the kit puts
+ * none of its own combobox attributes on the field, and the field takes those of the open popover from the context.
+ * The two roots share the key handlers of the field.
+ */
+const ComposerPopoverAnchor: FC<PropsWithChildren<{ Popover: ComponentType<ComposerPopoverProps> | undefined }>> = ({
+  Popover,
+  children,
+}) => {
+  const card = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState<{ char: string; state: ComposerPopoverState } | null>(null);
+  const value = useMemo(() => ({ card, popover: open?.state ?? null }), [open]);
+  // A closed trigger reports null on each change of the text, which must not close the popover of another trigger.
+  const onState = useCallback((char: string, state: ComposerPopoverState | null) => {
+    setOpen((last) => {
+      if (state === null) {
+        return last?.char === char ? null : last;
+      }
+      return last?.char === char && last.state.controlsId === state.controlsId && last.state.activeId === state.activeId
+        ? last
+        : { char, state };
+    });
+  }, []);
+
+  return (
+    <ComposerPopoverContext.Provider value={value}>
+      {children}
+      {Popover && (
+        <ComposerPrimitive.TriggerPopoverRoot>
+          <Popover card={card} onState={onState} />
+        </ComposerPrimitive.TriggerPopoverRoot>
+      )}
+    </ComposerPopoverContext.Provider>
+  );
+};
+
+// tasma-edit end
 const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
   // tasma-edit: a message during a run goes into that run
   const isRunning = useAuiState((s) => s.thread.isRunning);
+  // tasma-edit end
+  // tasma-edit: the card is the anchor of the popover, and the field controls the open popover
+  const { card, popover } = useContext(ComposerPopoverContext)!;
+  const emptyPopover = popover?.activeId === undefined ? popover : null;
   // tasma-edit end
   // tasma-edit: the voice input of the host, and a slot under the card
   const voice = useAuiState(composerVoice);
@@ -559,7 +647,15 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
       }}
     >
     {/* tasma-edit end */}
-      <ComposerPrimitive.AttachmentDropzone render={<div data-slot="aui_composer-shell" className="border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-ring flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color] data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]" />}><ComposerAttachments /><ComposerPrimitive.Input
+      {/* tasma-edit: the card is the anchor of the popover */}
+      <ComposerPrimitive.AttachmentDropzone render={<div ref={card} data-slot="aui_composer-shell" className="border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-ring flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color] data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]" />}><ComposerAttachments /><ComposerPrimitive.Input
+                      // tasma-edit end
+                      // tasma-edit: the field controls the open popover, which has no aria-expanded
+                      aria-autocomplete={popover === null ? undefined : "list"}
+                      aria-controls={popover?.controlsId}
+                      aria-haspopup={popover?.activeId === undefined ? undefined : "listbox"}
+                      aria-activedescendant={popover?.activeId}
+                      // tasma-edit end
                       // tasma-edit: a message during a run goes into that run, and a recording asks for speech
                       placeholder={voice?.placeholder ?? (isRunning ? "Queue another message" : "Send a message...")}
                       // tasma-edit end
@@ -571,11 +667,18 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
                       autoFocus={autoFocus}
                       enterKeyHint="send"
                       aria-label="Message input"
-                      // tasma-edit: the steer key during a recording waits for its last words, Escape stops a recording, and the slot under the card
+                      // tasma-edit: Enter and Tab in an open popover with no row, the steer key during a recording waits for its last words, Escape stops a recording, and the slot under the card
                       onKeyDown={(event) => {
                         const { key, shiftKey, metaKey, ctrlKey, defaultPrevented, nativeEvent } = event;
                         if (defaultPrevented || nativeEvent.isComposing) return;
-                        if (key === "Enter" && shiftKey && (metaKey || ctrlKey) && hasQueue && voice?.onSend(true) === true) {
+                        // The kit takes Enter and Tab in an open popover also when it has no row.
+                        const emptyPopoverKey = emptyPopover !== null && !shiftKey && !isCompositionKey(nativeEvent);
+                        if (emptyPopoverKey && key === "Enter") {
+                          event.preventDefault();
+                          event.currentTarget.form?.requestSubmit();
+                        } else if (emptyPopoverKey && key === "Tab") {
+                          flushSync(emptyPopover.release);
+                        } else if (key === "Enter" && shiftKey && (metaKey || ctrlKey) && hasQueue && voice?.onSend(true) === true) {
                           event.preventDefault();
                         } else if (key === "Escape" && voice?.onEscape() === true) {
                           event.preventDefault();
