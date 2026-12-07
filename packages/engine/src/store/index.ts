@@ -4,6 +4,8 @@ export { openAgentLimits } from "./agent-limits.js";
 export type { AgentLimitEntry, AgentLimitsRead, AgentLimitsStore } from "./agent-limits.js";
 export { openAgentOptions } from "./agent-options.js";
 export type { AgentOptionsEntry, AgentOptionsRead, AgentOptionsStore } from "./agent-options.js";
+export { attachmentPath, attachmentsDirectory, readAttachment, writeAttachment } from "./attachments.js";
+export type { StoredAttachment } from "./attachments.js";
 export {
   chatFinding,
   chatPath,

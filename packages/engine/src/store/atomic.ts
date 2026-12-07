@@ -20,6 +20,12 @@ export function checkOpenFlags(defined: Record<string, unknown>): void {
 
 checkOpenFlags(constants);
 
+/**
+ * The macOS flag that refuses a symbolic link at any component of a path, where
+ * `O_NOFOLLOW` checks the last one alone. `fs.constants` does not name it.
+ */
+const O_NOFOLLOW_ANY = 0x20000000;
+
 /** The mode of a file this layer creates: readable by the account that owns the tree alone. */
 export const FILE_MODE = 0o600;
 
@@ -63,19 +69,32 @@ export async function entryAt(path: string): Promise<Stats | undefined> {
  * A handle it returns belongs to the caller, which closes it. This is the one
  * place the rules above are stated, so every read of this engine holds them.
  */
-export async function openRegularEntry(
-  path: string,
-  follow = false,
-): Promise<{ handle: FileHandle; entry: Stats } | "absent" | "irregular"> {
+export async function openRegularEntry(path: string, follow = false): Promise<OpenedEntry> {
   let flags = constants.O_RDONLY | constants.O_NONBLOCK;
   if (!follow) flags |= constants.O_NOFOLLOW;
+  return openEntry(path, flags);
+}
+
+/**
+ * `openRegularEntry` that also gives `irregular` for a symbolic link at any
+ * folder of `path`, in the one open, so a folder swapped for a link after a check
+ * cannot take the read outside. The caller resolves the folders above the part
+ * of the path that another writer can change.
+ */
+export async function openConfinedEntry(path: string): Promise<OpenedEntry> {
+  return openEntry(path, constants.O_RDONLY | constants.O_NONBLOCK | O_NOFOLLOW_ANY);
+}
+
+type OpenedEntry = { handle: FileHandle; entry: Stats } | "absent" | "irregular";
+
+async function openEntry(path: string, flags: number): Promise<OpenedEntry> {
   let handle;
   try {
     handle = await open(path, flags);
   } catch (error) {
     const code = errnoOf(error);
     if (code === "ENOENT") return "absent";
-    // What `O_NOFOLLOW` reports for a symbolic link.
+    // What `O_NOFOLLOW` and `O_NOFOLLOW_ANY` report for a symbolic link.
     if (code === "ELOOP") return "irregular";
     throw error;
   }
@@ -283,6 +302,27 @@ export async function createExclusive(path: string, text: string, mode?: number)
   } finally {
     await handle.close();
     if (!written) await discard(path);
+  }
+  await syncDirectory(dirname(path));
+}
+
+/**
+ * Writes a file that must not exist yet, refused for a symbolic link at any
+ * folder of `path` by the rule of `openConfinedEntry`. A write that fails
+ * empties the file through its handle and leaves it: an unlink by path follows
+ * a link that another writer puts at a folder of the path after the open.
+ */
+export async function createConfined(path: string, content: Uint8Array): Promise<void> {
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_ANY;
+  const handle = await open(path, flags, FILE_MODE);
+  try {
+    await handle.writeFile(content);
+    await handle.sync();
+  } catch (error) {
+    await handle.truncate(0);
+    throw error;
+  } finally {
+    await handle.close();
   }
   await syncDirectory(dirname(path));
 }

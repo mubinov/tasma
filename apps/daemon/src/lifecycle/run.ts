@@ -29,6 +29,7 @@ import { codexAdapter } from "../agents/codex.js";
 import { effectiveAgent } from "../agents/default-agent.js";
 import { openAgentLimitState } from "../chats/agent-limits.js";
 import { agentRoutes } from "../chats/agent-routes.js";
+import { attachmentRoutes } from "../chats/attachment-routes.js";
 import { idleLimit } from "../chats/idle.js";
 import { createLimitContinue } from "../chats/limit-continue.js";
 import { chatListRoutes, chatScan } from "../chats/list-routes.js";
@@ -306,6 +307,7 @@ export async function startDaemon(options: {
     ...projectRoutes(host, writes, chats),
     ...taskRoutes(host, { writes, chats }),
     ...chatRoutes(chats, runner, starts),
+    ...attachmentRoutes({ root }),
     ...chatListRoutes({ root, host, chats }),
     ...agentRoutes({
       options: agentOptions,

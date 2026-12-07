@@ -10,6 +10,8 @@ export {
   TREE_DIRNAME,
 } from "./address.js";
 export type { DaemonRecord } from "./address.js";
+export { ATTACHMENT_LIMITS, attachmentKind } from "./attachments.js";
+export type { AttachmentKind } from "./attachments.js";
 export {
   agentActive,
   AGENT_OPTION_RULES,

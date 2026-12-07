@@ -2,14 +2,24 @@ import { describe, expect, it } from "vitest";
 import { buildPath, routes } from "@tasma/protocol";
 import type { Route } from "@tasma/protocol";
 import { match } from "../../src/http/router.js";
-import type { Match, RouteEntry } from "../../src/http/router.js";
+import type { AnyRouteEntry, ByteRouteEntry, Match, RouteEntry } from "../../src/http/router.js";
 
 const handler = () => Promise.resolve({ data: null, diagnostics: [] });
 
 const entries: RouteEntry[] = Object.values(routes).map((route) => ({ route, handler }));
 
 /** A value for every placeholder any template names, so one call builds every path. */
-const SAMPLE = { project: "SAGA", id: "SAGA-3", commentId: 7, chat: 2, request: "req-1", workflow: "dev", agent: "claude" };
+const SAMPLE = {
+  project: "SAGA",
+  id: "SAGA-3",
+  commentId: 7,
+  chat: 2,
+  request: "req-1",
+  workflow: "dev",
+  agent: "claude",
+  attachment: "0b8f3a52-6d1e-4c7a-9f20-5e4b3c2a1d0e",
+  name: "notes.txt",
+};
 
 function refusal(found: Match): { code: string; allow?: string[] } {
   if (found.ok) throw new Error("the router matched a route where the test expected a refusal");
@@ -138,5 +148,36 @@ describe("the router", () => {
     const only: RouteEntry[] = [{ route: routes.health, handler }];
 
     expect(refusal(match("GET", "/projects", only)).code).toBe("route-not-found");
+  });
+});
+
+describe("a byte route", () => {
+  const bytes = () => Promise.resolve({ bytes: new Uint8Array(), mediaType: "text/plain; charset=utf-8" });
+
+  const byteEntry: ByteRouteEntry = { route: routes.readProjectChatAttachment, bytes };
+
+  const path = buildPath(routes.readProjectChatAttachment, SAMPLE);
+
+  it("serves GET with its byte entry", () => {
+    const found = match("GET", path, [byteEntry]);
+
+    expect(found.ok && found.entry).toBe(byteEntry);
+    expect(found.ok && found.params).toEqual({ project: "SAGA", chat: "2", attachment: SAMPLE.attachment, name: "notes.txt" });
+  });
+
+  it("serves HEAD with the byte entry of its GET route", () => {
+    const found = match("HEAD", path, [byteEntry]);
+
+    expect(found.ok && found.entry).toBe(byteEntry);
+  });
+
+  it("names GET and HEAD for a method it does not serve", () => {
+    expect(refusal(match("POST", path, [byteEntry]))).toEqual({ code: "method-not-allowed", allow: ["GET", "HEAD"] });
+  });
+
+  it("leaves HEAD refused on a route with an envelope beside it", () => {
+    const mixed: AnyRouteEntry[] = [byteEntry, { route: routes.health, handler }];
+
+    expect(refusal(match("HEAD", "/health", mixed))).toEqual({ code: "method-not-allowed", allow: ["GET"] });
   });
 });

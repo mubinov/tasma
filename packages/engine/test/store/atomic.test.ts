@@ -1,9 +1,9 @@
 import { execFile as execFileCallback } from "node:child_process";
 import { constants } from "node:fs";
-import { chmod, link, lstat, mkdir, readdir, stat, symlink } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, open, readdir, readFile, realpath, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { parseTask } from "@tasma/engine";
 import {
   appendLine,
@@ -12,10 +12,12 @@ import {
   carriedMode,
   checkOpenFlags,
   copyEntry,
+  createConfined,
   createExclusive,
   discardDirectory,
   makeDirectory,
   moveEntry,
+  openConfinedEntry,
   readRegularFile,
   readWithIdentity,
   removeFile,
@@ -120,6 +122,76 @@ describe("readRegularFile", () => {
     await plant(join(root, "file"), "text");
 
     await expect(readRegularFile(join(root, "file", "under.yml"))).rejects.toMatchObject({ code: "ENOTDIR" });
+  });
+});
+
+/** A tree under its real path, with `real/inner.txt` and `linked`, a link to `real`. */
+async function linkedTree(): Promise<string> {
+  const root = await realpath(await tempRoot());
+  await plant(join(root, "real", "inner.txt"), "inside");
+  await symlink(join(root, "real"), join(root, "linked"));
+  return root;
+}
+
+describe("openConfinedEntry", () => {
+  it("opens a regular file", async () => {
+    const root = await linkedTree();
+
+    const opened = await openConfinedEntry(join(root, "real", "inner.txt"));
+
+    if (typeof opened === "string") throw new Error(`opened as ${opened}`);
+    await opened.handle.close();
+    expect(opened.entry.size).toBe(6);
+  });
+
+  it("gives irregular for a link at a folder, which the last-component rule follows", async () => {
+    const root = await linkedTree();
+
+    await expect(openConfinedEntry(join(root, "linked", "inner.txt"))).resolves.toBe("irregular");
+    await expect(readRegularFile(join(root, "linked", "inner.txt"))).resolves.toEqual({ text: "inside" });
+  });
+
+  it("gives irregular for a link at the last component, and absent for no file", async () => {
+    const root = await linkedTree();
+    await symlink(join(root, "real", "inner.txt"), join(root, "real", "link.txt"));
+
+    await expect(openConfinedEntry(join(root, "real", "link.txt"))).resolves.toBe("irregular");
+    await expect(openConfinedEntry(join(root, "real", "none.txt"))).resolves.toBe("absent");
+  });
+});
+
+describe("createConfined", () => {
+  it("writes the file with the file mode of this layer", async () => {
+    const root = await linkedTree();
+    const path = join(root, "real", "new.bin");
+
+    await createConfined(path, new Uint8Array([1, 2, 3]));
+
+    expect([...(await readFile(path))]).toEqual([1, 2, 3]);
+    expect(await mode(path)).toBe(0o600);
+  });
+
+  it("refuses a link at a folder, and writes nothing behind it", async () => {
+    const root = await linkedTree();
+
+    await expect(createConfined(join(root, "linked", "new.bin"), new Uint8Array([1])))
+      .rejects.toMatchObject({ code: "ELOOP" });
+
+    await expect(readdir(join(root, "real"))).resolves.toEqual(["inner.txt"]);
+  });
+
+  it("empties the file and leaves it when the write fails after the create", async () => {
+    const root = await linkedTree();
+    const path = join(root, "real", "new.bin");
+    const probe = await open(join(root, "real", "inner.txt"));
+    const prototype = Object.getPrototypeOf(probe) as { sync: () => Promise<void> };
+    await probe.close();
+    const sync = vi.spyOn(prototype, "sync").mockRejectedValueOnce(Object.assign(new Error("no space"), { code: "ENOSPC" }));
+    onTestFinished(() => sync.mockRestore());
+
+    await expect(createConfined(path, new Uint8Array([1, 2, 3]))).rejects.toMatchObject({ code: "ENOSPC" });
+
+    expect((await stat(path)).size).toBe(0);
   });
 });
 

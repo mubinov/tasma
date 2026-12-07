@@ -7,8 +7,8 @@ import { TaskStoreError } from "@tasma/engine";
 import { DEFAULT_DAEMON_URL, routes } from "@tasma/protocol";
 import type { Route, Success } from "@tasma/protocol";
 import manifest from "../../../../package.json" with { type: "json" };
-import type { Handler, RouteEntry } from "../../src/http/router.js";
-import { bearer, get, startTestServer, until } from "../helpers.js";
+import type { ByteHandler, ByteRouteEntry, Handler, RouteEntry } from "../../src/http/router.js";
+import { bearer, get, head, startTestServer, until } from "../helpers.js";
 
 function entry(route: Route, handler: Handler): RouteEntry {
   return { route, handler };
@@ -374,6 +374,95 @@ describe("a success", () => {
     expect([created.status, deleted.status]).toEqual([200, 200]);
     const envelope: { ok: true } & Success<string> = { ok: true, data: "served", diagnostics: [] };
     await expect(created.json()).resolves.toEqual(envelope);
+  });
+});
+
+describe("a byte route", () => {
+  const PATH = "/projects/SAGA/chats/1/attachments/0b8f3a52-6d1e-4c7a-9f20-5e4b3c2a1d0e/notes.txt";
+
+  const BYTES = Buffer.from("Plan the spring release.\n");
+
+  const byteHeaders = {
+    "content-type": "text/plain; charset=utf-8",
+    "content-length": String(BYTES.byteLength),
+    "cache-control": "private, max-age=31536000, immutable",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox",
+  };
+
+  const served: ByteHandler = () => Promise.resolve({ bytes: BYTES, mediaType: "text/plain; charset=utf-8" });
+
+  const missing: ByteHandler = () => Promise.reject(new TaskStoreError("attachment-not-found", "there is no attachment here"));
+
+  function byteEntry(bytes: ByteHandler): ByteRouteEntry {
+    return { route: routes.readProjectChatAttachment, bytes };
+  }
+
+  function headersOf(response: Response): Record<string, string | null> {
+    return Object.fromEntries(Object.keys(byteHeaders).map((name) => [name, response.headers.get(name)]));
+  }
+
+  /** The count of body bytes that the server gives to its responses, at the calls of `write` and `end`. */
+  function bodyBytes(): () => number {
+    const write = vi.spyOn(ServerResponse.prototype, "write");
+    const end = vi.spyOn(ServerResponse.prototype, "end");
+    return () => [...write.mock.calls, ...end.mock.calls]
+      .map(([chunk]) => (typeof chunk === "string" || chunk instanceof Uint8Array ? Buffer.byteLength(chunk) : 0))
+      .reduce((sum, count) => sum + count, 0);
+  }
+
+  it("answers GET with the bytes, their media type and the headers of a stored file", async () => {
+    const server = await startTestServer([byteEntry(served)]);
+
+    const response = await get(server, PATH);
+
+    expect(response.status).toBe(200);
+    expect(headersOf(response)).toEqual(byteHeaders);
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(BYTES);
+  });
+
+  it("answers HEAD with the headers of GET and gives no body bytes to the response", async () => {
+    const server = await startTestServer([byteEntry(served)]);
+    const written = bodyBytes();
+
+    const response = await head(server, PATH);
+
+    expect(response.status).toBe(200);
+    expect(headersOf(response)).toEqual(byteHeaders);
+    expect(written()).toBe(0);
+  });
+
+  it("answers a refusal of its handler with an envelope and the status of the refusal", async () => {
+    const server = await startTestServer([byteEntry(missing)]);
+
+    const response = await get(server, PATH);
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    await expect(response.json()).resolves.toMatchObject({ ok: false, error: { kind: "store", code: "attachment-not-found" } });
+  });
+
+  it("answers HEAD with the head of the refusal of GET and gives no body bytes to the response", async () => {
+    const server = await startTestServer([byteEntry(missing)]);
+    const length = (await get(server, PATH)).headers.get("content-length");
+    const written = bodyBytes();
+
+    const response = await head(server, PATH);
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
+    expect(response.headers.get("content-length")).toBe(length);
+    expect(written()).toBe(0);
+  });
+
+  it("gives no body bytes to a refusal of HEAD before the match", async () => {
+    const server = await startTestServer([byteEntry(served)]);
+    const written = bodyBytes();
+
+    const response = await fetch(`${server.url}${PATH}`, { method: "HEAD" });
+
+    expect(response.status).toBe(401);
+    expect(written()).toBe(0);
   });
 });
 

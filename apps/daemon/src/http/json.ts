@@ -85,7 +85,8 @@ async function collect(request: IncomingMessage): Promise<string> {
 }
 
 /**
- * One reply, head and body together.
+ * One reply, head and body together. With `head`, the reply is the head alone,
+ * with the `content-length` of the body.
  *
  * The body is serialized before the head is written: `JSON.stringify` can throw
  * on a value JSON cannot carry, and once a status has gone out there is no way
@@ -96,6 +97,7 @@ export function writeEnvelope(
   status: number,
   envelope: Envelope<unknown>,
   extra: OutgoingHttpHeaders = {},
+  head = false,
 ): void {
   const body = Buffer.from(JSON.stringify(envelope), "utf8");
 
@@ -110,5 +112,15 @@ export function writeEnvelope(
   };
 
   response.writeHead(status, headers);
-  response.end(body);
+  endReply(response, body, head);
+}
+
+/**
+ * Ends a reply whose head is written. Bun, which runs the shipped daemon, sends
+ * the body given to `end` also for a `HEAD` request, and those bytes break the
+ * next reply on a kept-alive connection.
+ */
+export function endReply(response: ServerResponse, body: Uint8Array, head: boolean): void {
+  if (head) response.end();
+  else response.end(body);
 }

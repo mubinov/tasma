@@ -20,9 +20,31 @@ export type Handler = (request: HandlerRequest) => Promise<Success<unknown>>;
 
 export type RouteEntry = { route: Route; handler: Handler };
 
+/** The answer of a route that sends raw bytes rather than an envelope. */
+export type ByteReply = { bytes: Uint8Array; mediaType: string };
+
+export type ByteHandler = (request: HandlerRequest) => Promise<ByteReply>;
+
+/**
+ * A `GET` byte route also serves `HEAD`, which no other route serves. Its reply
+ * is cached as immutable for a year, so its path must name bytes that never change.
+ */
+export type ByteRouteEntry = { route: Route; bytes: ByteHandler };
+
+export type AnyRouteEntry = RouteEntry | ByteRouteEntry;
+
 export type Match
-  = | { ok: true; entry: RouteEntry; params: Record<string, string>; query: URLSearchParams }
-    | { ok: false; code: DaemonErrorCode; message: string; allow?: Method[] };
+  = | { ok: true; entry: AnyRouteEntry; params: Record<string, string>; query: URLSearchParams }
+    | { ok: false; code: DaemonErrorCode; message: string; allow?: (Method | "HEAD")[] };
+
+export function isByteEntry(entry: AnyRouteEntry): entry is ByteRouteEntry {
+  return "bytes" in entry;
+}
+
+function methodsOf(entry: AnyRouteEntry): (Method | "HEAD")[] {
+  const { method } = entry.route;
+  return method === "GET" && isByteEntry(entry) ? ["GET", "HEAD"] : [method];
+}
 
 /** Matching reads no host, so any address resolves the target the same way. */
 const BASE = "http://127.0.0.1";
@@ -100,7 +122,7 @@ function capture(template: string[], segments: string[]): Record<string, string>
  * read is named, as the decoded path alone, in the two refusals matching itself
  * produces — that is what tells one of them from another.
  */
-export function match(method: string, target: string, entries: RouteEntry[]): Match {
+export function match(method: string, target: string, entries: AnyRouteEntry[]): Match {
   let url: URL;
 
   try {
@@ -117,7 +139,7 @@ export function match(method: string, target: string, entries: RouteEntry[]): Ma
   }
 
   const path = `/${segments.join("/")}`;
-  const onPath: { entry: RouteEntry; params: Record<string, string> }[] = [];
+  const onPath: { entry: AnyRouteEntry; params: Record<string, string> }[] = [];
 
   for (const entry of entries) {
     const params = capture(entry.route.template.split("/").slice(1), segments);
@@ -128,10 +150,10 @@ export function match(method: string, target: string, entries: RouteEntry[]): Ma
     return { ok: false, code: "route-not-found", message: `no route serves ${method} ${path}` };
   }
 
-  const found = onPath.find((candidate) => candidate.entry.route.method === method);
+  const found = onPath.find((candidate) => methodsOf(candidate.entry).some((served) => served === method));
   if (found === undefined) {
     // A method is named once however many entries carry the route it belongs to.
-    const allow = [...new Set(onPath.map((candidate) => candidate.entry.route.method))];
+    const allow = [...new Set(onPath.flatMap((candidate) => methodsOf(candidate.entry)))];
     return {
       ok: false,
       code: "method-not-allowed",

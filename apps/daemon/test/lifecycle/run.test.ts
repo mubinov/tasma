@@ -7,6 +7,7 @@ import { connect, Server as NetServer } from "node:net";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { writeAttachment } from "@tasma/engine";
 import type {
   AgentOptions,
   Chat,
@@ -34,6 +35,7 @@ import {
   foreignPort,
   freePort,
   get,
+  head,
   logFile,
   onWorkflow,
   OTHER_UID,
@@ -633,6 +635,24 @@ describe("the options of an agent", () => {
 
     expect(data).toEqual({ agent: "claude", options, updated: expect.any(String) as string });
     expect(existsSync(join(home, "Library"))).toBe(false);
+  });
+});
+
+describe("the stored files of a chat", () => {
+  it("are served with their bytes, and HEAD tells a stored file from a missing one", async () => {
+    const root = await projectsRoot("ONE");
+    await plant(taskFile(root, "ONE", "ONE-1"), taskText("ONE-1"));
+    await plantChat(root, { tag: "ONE", digits: "1", chat: 1 });
+    const stored = await writeAttachment({ project: "ONE", root }, "ONE-1", 1, { name: "a.txt", bytes: Buffer.from("notes") });
+    const start = await daemonOn(root);
+    const server: TestServer = { url: start.url, token: await tokenOf(root), close: start.stop };
+    const path = `/projects/ONE/tasks/ONE-1/chats/1/attachments/${stored.id}/a.txt`;
+    const missing = path.replace(stored.id, "00000000-0000-4000-8000-000000000000");
+
+    const response = await get(server, path);
+
+    expect(await response.text()).toBe("notes");
+    expect([(await head(server, path)).status, (await head(server, missing)).status]).toEqual([200, 404]);
   });
 });
 

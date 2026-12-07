@@ -14,7 +14,7 @@ import { REMOVED_VARIABLES } from "../src/agents/process.js";
 import type { AnyLiveChat } from "../src/chats/registry.js";
 import { DaemonError } from "../src/http/failure.js";
 import { readHealth } from "../src/http/health.js";
-import type { RouteEntry } from "../src/http/router.js";
+import type { AnyRouteEntry, RouteEntry } from "../src/http/router.js";
 import { createDaemonServer } from "../src/http/server.js";
 import type { DaemonServerOptions } from "../src/http/server.js";
 import { createProjectHost } from "../src/projects/host.js";
@@ -34,7 +34,7 @@ export const SESSION_ENV: Record<string, string> = Object.fromEntries(REMOVED_VA
  * closes it itself.
  */
 export async function startTestServer(
-  entries: RouteEntry[],
+  entries: AnyRouteEntry[],
   options?: Omit<DaemonServerOptions, "token">,
 ): Promise<TestServer> {
   const token = randomBytes(32).toString("hex");
@@ -66,6 +66,11 @@ export function bearer(token: string): { authorization: string } {
 /** A read from a test server, carrying its token. */
 export async function get(server: TestServer, path: string): Promise<Response> {
   return fetch(`${server.url}${path}`, { headers: bearer(server.token) });
+}
+
+/** A `HEAD` request to a test server, carrying its token. */
+export async function head(server: TestServer, path: string): Promise<Response> {
+  return fetch(`${server.url}${path}`, { method: "HEAD", headers: bearer(server.token) });
 }
 
 /**

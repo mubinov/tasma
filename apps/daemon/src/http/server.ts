@@ -1,5 +1,6 @@
 // The server itself: one request in, one reply out, and nothing a handler does
-// can end the process. Every reply is an envelope except the task link page.
+// can end the process. Every reply is an envelope except the task link page and
+// the success of a byte route.
 //
 // It is created here and started by its caller. The process-level exception
 // hooks, the signal handlers and the shutdown belong to whoever owns the port,
@@ -12,9 +13,9 @@ import { OPEN_ROUTES, routes } from "@tasma/protocol";
 import type { Failure } from "@tasma/protocol";
 import { statusOf, toFailure } from "./failure.js";
 import { readHealth } from "./health.js";
-import { readBody, writeEnvelope } from "./json.js";
-import { match } from "./router.js";
-import type { RouteEntry } from "./router.js";
+import { endReply, readBody, writeEnvelope } from "./json.js";
+import { isByteEntry, match } from "./router.js";
+import type { AnyRouteEntry, ByteReply } from "./router.js";
 import { taskLinkSegment, writeTaskLinkPage } from "./task-link.js";
 
 /** The names the daemon answers to. It binds the loopback address and no other. */
@@ -29,6 +30,14 @@ const SERVED_SITES = new Set<unknown>([undefined, "none", "same-origin"]);
 
 /** How long the rest of a refused body may keep arriving before the daemon cuts the connection. */
 const DISCARD_LIMIT_MS = 5000;
+
+const BYTE_HEADERS: OutgoingHttpHeaders = {
+  // The path of a byte route holds a random id, so it never names other bytes.
+  "cache-control": "private, max-age=31536000, immutable",
+  "x-content-type-options": "nosniff",
+  // The bytes are data the agent can write, so the webview never runs them as a page.
+  "content-security-policy": "default-src 'none'; sandbox",
+};
 
 export type DaemonServerOptions = {
   /** The token every request except `GET /health` and the task link page must carry as `Authorization: Bearer`. */
@@ -46,8 +55,8 @@ export type DaemonServerOptions = {
  * them: every daemon answers `GET /health` whatever it was constructed with, so
  * no caller can forget it or replace it.
  */
-export function createDaemonServer(entries: RouteEntry[], options: DaemonServerOptions): Server {
-  const served: RouteEntry[] = [{ route: routes.health, handler: readHealth }, ...entries];
+export function createDaemonServer(entries: AnyRouteEntry[], options: DaemonServerOptions): Server {
+  const served: AnyRouteEntry[] = [{ route: routes.health, handler: readHealth }, ...entries];
   const discardLimitMs = options.discardLimitMs ?? DISCARD_LIMIT_MS;
   const expected = digestOf(options.token);
 
@@ -98,7 +107,12 @@ export function createDaemonServer(entries: RouteEntry[], options: DaemonServerO
       }
 
       const body = await readBody(request);
-      const success = await found.entry.handler({ params: found.params, query: found.query, body });
+      const handlerRequest = { params: found.params, query: found.query, body };
+      if (isByteEntry(found.entry)) {
+        writeBytes(response, await found.entry.bytes(handlerRequest), method === "HEAD");
+        return;
+      }
+      const success = await found.entry.handler(handlerRequest);
       writeEnvelope(response, 200, { ok: true, ...success });
     } catch (error) {
       refuse(request, response, toFailure(error));
@@ -124,7 +138,7 @@ export function createDaemonServer(entries: RouteEntry[], options: DaemonServerO
     // A body never read is left to Node, which discards it once the reply is out.
     if (request.readableDidRead && !request.complete) discardRest(request, discardLimitMs);
 
-    writeEnvelope(response, statusOf(error), { ok: false, error }, headers);
+    writeEnvelope(response, statusOf(error), { ok: false, error }, headers, request.method === "HEAD");
   }
 
   return createServer((request, response) => {
@@ -134,6 +148,12 @@ export function createDaemonServer(entries: RouteEntry[], options: DaemonServerO
       response.destroy();
     });
   });
+}
+
+function writeBytes(response: ServerResponse, reply: ByteReply, head: boolean): void {
+  const { bytes, mediaType } = reply;
+  response.writeHead(200, { ...BYTE_HEADERS, "content-type": mediaType, "content-length": bytes.byteLength });
+  endReply(response, bytes, head);
 }
 
 /**

@@ -15,6 +15,8 @@ export type StoreErrorCode
     | "comment-exists"
     | "chat-not-found"
     | "chat-unreadable"
+    | "attachment-not-found"
+    | "attachment-unreadable"
     | "project-not-found"
     | "project-invalid"
     | "project-exists"
