@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppSwitch } from "../../src/components/app-switch";
 
@@ -21,6 +22,14 @@ describe("AppSwitch", () => {
     render(<AppSwitch label={LABEL} checked={false} onChange={vi.fn()} />);
 
     expect(screen.getByRole("switch", { name: LABEL }).hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("gives its ref to the switch", () => {
+    const ref = createRef<HTMLElement>();
+
+    render(<AppSwitch ref={ref} label={LABEL} checked={false} onChange={vi.fn()} />);
+
+    expect(ref.current).toBe(screen.getByRole("switch", { name: LABEL }));
   });
 
   it("shows the value of checked", () => {

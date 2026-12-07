@@ -98,6 +98,13 @@ const DEFAULT_AGENT_FAILURE_LINES: Record<FailureKind, string> = {
   unsent: "The request did not start, so nothing changed.",
 };
 
+const CONTINUE_AFTER_LIMIT_FAILURE_LINES: Record<FailureKind, string> = {
+  refused: "The daemon refused the change, so the setting did not change. Its own words are below.",
+  unanswered: "No daemon answered. If the daemon saved the change, the Agents tab shows it after the next read.",
+  address: DEFAULT_AGENT_FAILURE_LINES.address,
+  unsent: DEFAULT_AGENT_FAILURE_LINES.unsent,
+};
+
 function chatName({ tag, task, chat }: ChatPlace): string {
   return `chat ${String(chat)} of ${task ?? tag}`;
 }
@@ -251,6 +258,16 @@ export function defaultAgentFailure(agent: ChatAgent): WriteFailure {
 
 /** The write of the default agent succeeded, and the read of the setup status that it started failed. */
 export const DEFAULT_AGENT_UNCHECKED_WORDS = "The default agent is saved, but Tasma cannot check it now.";
+
+export function continueAfterLimitFailure(on: boolean): WriteFailure {
+  return {
+    title: `Cannot turn ${on ? "on" : "off"} Auto-continue chats after a usage limit resets`,
+    line: (error) => CONTINUE_AFTER_LIMIT_FAILURE_LINES[failureKind(error.cause)],
+  };
+}
+
+/** The write of a setting of the main configuration succeeded, and the config read that it started failed. */
+export const CONFIG_UNCHECKED_WORDS = "The setting is saved, but Tasma cannot read it now.";
 
 /** A failure that a setup step shows in its row, above the button that tries again. */
 export type SetupFailure = {

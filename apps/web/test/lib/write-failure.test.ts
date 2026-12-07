@@ -15,6 +15,8 @@ import {
   chatRestartingLine,
   chatRestartSkippedNotice,
   chatStartFailure,
+  CONFIG_UNCHECKED_WORDS,
+  continueAfterLimitFailure,
   COPY_FAILURE_KEY,
   copyFailure,
   DEFAULT_AGENT_UNCHECKED_WORDS,
@@ -303,6 +305,29 @@ describe("defaultAgentFailure", () => {
 
   it("has the words of a saved change whose check failed", () => {
     expect(DEFAULT_AGENT_UNCHECKED_WORDS).toBe("The default agent is saved, but Tasma cannot check it now.");
+  });
+});
+
+describe("continueAfterLimitFailure", () => {
+  const LINES: Record<FailureKind, string> = {
+    refused: "The daemon refused the change, so the setting did not change. Its own words are below.",
+    unanswered: "No daemon answered. If the daemon saved the change, the Agents tab shows it after the next read.",
+    address: "The daemon did not answer through the address below. Start the daemon there if it is not running.",
+    unsent: "The request did not start, so nothing changed.",
+  };
+  const CASES = KINDS.map((kind) => ({ ...CAUSES[kind], line: LINES[kind] }));
+
+  it("names the value of the change in the title", () => {
+    expect(continueAfterLimitFailure(true).title).toBe("Cannot turn on Auto-continue chats after a usage limit resets");
+    expect(continueAfterLimitFailure(false).title).toBe("Cannot turn off Auto-continue chats after a usage limit resets");
+  });
+
+  it.each(CASES)("says what happened to the change for $label", ({ cause, line }) => {
+    expect(continueAfterLimitFailure(true).line(new WriteError(cause))).toBe(line);
+  });
+
+  it("has the words of a saved change whose read failed", () => {
+    expect(CONFIG_UNCHECKED_WORDS).toBe("The setting is saved, but Tasma cannot read it now.");
   });
 });
 

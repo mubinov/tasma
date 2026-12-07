@@ -1,21 +1,23 @@
 import { Button } from "@base-ui/react/button";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { isAgentReady, type AgentSetup, type ChatAgent, type SetupCheck, type SetupStatus } from "@tasma/protocol";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { defaultAgentOptions, usePendingDefaultAgent } from "../api/mutations";
+import { daemonKeys, userConfigQuery } from "../api/queries";
 import { agentTexts } from "../lib/agent-texts";
 import { CheckIcon, CircleNotchIcon, QuestionIcon, XIcon, type IconComponent } from "../lib/icons";
 import { fullReadsFailing, hasFullAnswer, hasFullFailure, newestSetup, STILL_CANNOT_CHECK_WORDS } from "../lib/setup-steps";
 import { focusDropped, useFocusLost } from "../lib/use-focus-lost";
 import { useFullSetupRead } from "../lib/use-full-setup-read";
 import { useQueryCache } from "../lib/use-query-cache";
-import { DEFAULT_AGENT_UNCHECKED_WORDS, defaultAgentFailure } from "../lib/write-failure";
+import { CONFIG_UNCHECKED_WORDS, DEFAULT_AGENT_UNCHECKED_WORDS, defaultAgentFailure } from "../lib/write-failure";
 import { useNoticeStore } from "../store/notices";
 import { useUiStore } from "../store/ui";
 import { AgentSetupDialog } from "./agent-setup-dialog";
 import { AppSelect } from "./app-select";
 import { BUTTON_CLASS } from "./control-classes";
+import { ConfigSettings } from "./settings-config";
 import { CheckAgain, type CheckAgainProps } from "./setup-step";
 
 const CHECKING_WORDS = "Check in progress. This can take up to 15 seconds.";
@@ -239,6 +241,9 @@ export function SettingsAgents({ tabRef }: SettingsAgentsProps): ReactNode {
   const fullFailed = useQueryCache(queryClient, hasFullFailure);
   const readFailing = useQueryCache(queryClient, fullReadsFailing);
   const readNow = useFullSetupRead(client, false);
+  const config = useQuery(userConfigQuery(client));
+  // A fetch of a query with no data resets its status and its error, and not the count.
+  const configAnswered = config.data !== undefined || config.errorUpdateCount > 0;
   const write = useMutation(defaultAgentOptions(queryClient, client));
   const pending = usePendingDefaultAgent();
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
@@ -306,6 +311,15 @@ export function SettingsAgents({ tabRef }: SettingsAgentsProps): ReactNode {
     });
   }
 
+  function configSaved(): void {
+    // The tab reads the configuration, so the query is in the cache.
+    const { errorUpdatedAt, dataUpdatedAt } = queryClient.getQueryState(daemonKeys.config())!;
+
+    if (errorUpdatedAt > dataUpdatedAt) {
+      sayHere(CONFIG_UNCHECKED_WORDS);
+    }
+  }
+
   const checkAgainBlock = (
     <CheckAgainBlock checking={checking} onCheckAgain={() => void checkAgain()} onFocusLost={focusLost} />
   );
@@ -313,7 +327,7 @@ export function SettingsAgents({ tabRef }: SettingsAgentsProps): ReactNode {
   if (!fullAnswered && fullFailed) {
     return checkAgainBlock;
   }
-  if (!fullAnswered) {
+  if (!fullAnswered || !configAnswered) {
     return (
       <p className="mt-6 flex items-center gap-2 text-sm text-subtle">
         <CircleNotchIcon size={16} aria-hidden="true" className="shrink-0 animate-spin motion-reduce:animate-none" />
@@ -343,6 +357,9 @@ export function SettingsAgents({ tabRef }: SettingsAgentsProps): ReactNode {
         ))}
       </ul>
       <DefaultAgentSelect status={shown} pending={pending} onChange={selectAgent} />
+      <div className="mt-6 w-full max-w-2xl">
+        <ConfigSettings onSaved={configSaved} />
+      </div>
       {dialog !== null && (
         <AgentSetupDialog
           agent={dialog.agent}

@@ -31,11 +31,12 @@ import {
   taskSearchQuery,
   tasksQuery,
   updateQuery,
+  userConfigQuery,
   workflowQuery,
   workflowReadQuery,
   workflowsQuery,
 } from "../../src/api/queries";
-import { refusalReply, setupStatus, startOf, stubTransport, successReply } from "../helpers";
+import { refusalReply, setupStatus, startOf, stubTransport, successReply, userConfig } from "../helpers";
 
 const HEALTH = { name: "tasma-daemon", version: "0.0.0" };
 
@@ -650,5 +651,23 @@ describe("agentSetupQuery", () => {
     const options = agentSetupQuery(createClient(stubTransport().transport));
 
     expect(options).toMatchObject({ staleTime: 0, gcTime: Infinity, refetchOnWindowFocus: false });
+  });
+});
+
+describe("userConfigQuery", () => {
+  it("reads the main configuration, and caches the whole envelope under the config key", async () => {
+    const config = userConfig({ continue_after_limit: { value: true, set: true } });
+    const { transport, requests } = stubTransport({ "/config": successReply(config) });
+    const queryClient = createAppQueryClient();
+
+    const success = await queryClient.query({ ...userConfigQuery(createClient(transport)), staleTime: "static" });
+
+    expect(requests.map(({ method, path }) => `${method} ${path}`)).toEqual(["GET /config"]);
+    expect(success).toEqual({ data: config, diagnostics: [] });
+    expect(queryClient.getQueryData(daemonKeys.config())).toEqual(success);
+  });
+
+  it("has a key under the one prefix of the daemon", () => {
+    expect(daemonKeys.config()).toEqual([...daemonKeys.all, "config"]);
   });
 });

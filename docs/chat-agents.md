@@ -67,7 +67,7 @@ fi
 
 ## Usage limits
 
-When a usage limit of Claude or Codex stops a chat, for example the 5-hour limit, Tasma can continue the chat when the limit resets. This is off by default. To turn it on, run `tasma config edit --continue-after-limit on`.
+When a usage limit of Claude or Codex stops a chat, for example the 5-hour limit, Tasma can continue the chat when the limit resets. This is off by default. To turn it on, turn on Auto-continue chats after a usage limit resets in Settings → Agents, or run `tasma config edit --continue-after-limit on`.
 
 - At the reset time, Tasma sends `The usage limit has reset. Continue the work.` to each active chat that the limit stopped.
 - Tasma continues a chat only when the agent gives the reset time. A limit with no reset time, for example "You're out of usage credits", does not end at a set time. Send a message when you can continue.

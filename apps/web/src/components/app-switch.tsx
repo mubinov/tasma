@@ -1,5 +1,5 @@
 import { Switch } from "@base-ui/react/switch";
-import { useId, type ReactNode } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import { CircleNotchIcon } from "../lib/icons";
 import { FIELD_HINT_CLASS } from "./control-classes";
 
@@ -10,6 +10,7 @@ type AppSwitchProps = {
   checked: boolean;
   saving?: boolean;
   onChange: (next: boolean) => void;
+  ref?: Ref<HTMLElement>;
 };
 
 /**
@@ -20,7 +21,7 @@ type AppSwitchProps = {
  * UI's `disabled` takes it out of the Tab order, and focus has to stay on it.
  */
 export function AppSwitch(props: AppSwitchProps): ReactNode {
-  const { label, hint, checked, saving = false, onChange } = props;
+  const { label, hint, checked, saving = false, onChange, ref } = props;
   const inputId = useId();
   const labelId = useId();
   const savingId = useId();
@@ -32,6 +33,7 @@ export function AppSwitch(props: AppSwitchProps): ReactNode {
   return (
     <div className="flex min-h-6 items-start gap-2.5">
       <Switch.Root
+        ref={ref}
         id={inputId}
         checked={checked}
         onCheckedChange={(next) => {

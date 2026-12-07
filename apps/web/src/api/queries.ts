@@ -62,6 +62,7 @@ export const daemonKeys = {
   setup: () => [...daemonKeys.all, "setup"] as const,
   // Not under `setup()`: the gate reads every entry there, and opens Setup when a check of Claude fails.
   agentSetup: () => [...daemonKeys.all, "agent-setup"] as const,
+  config: () => [...daemonKeys.all, "config"] as const,
 };
 
 /** The key of the record read of a chat: under its task, or under its project when it has no task. */
@@ -226,6 +227,13 @@ export function agentSetupQuery(client: Client) {
     staleTime: 0,
     gcTime: Infinity,
     refetchOnWindowFocus: false,
+  });
+}
+
+export function userConfigQuery(client: Client) {
+  return queryOptions({
+    queryKey: daemonKeys.config(),
+    queryFn: () => client.readUserConfig(),
   });
 }
 

@@ -20,6 +20,7 @@ import {
   type Transport,
   type TransportReply,
   type TransportRequest,
+  type UserConfig,
 } from "@tasma/protocol";
 import { act, render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -169,10 +170,10 @@ export function stubIntersectionObserver() {
  * holds back.
  *
  * The default map answers `/health`, a complete start read of the setup, an
- * empty `/projects`, an empty `/workflows`, an empty `/chats` and the `off`
- * agent state, which is what every test that only mounts the tree needs. A
- * caller's entries extend it, and override by key. The map is returned too: an
- * entry set later answers the next request.
+ * empty `/projects`, an empty `/workflows`, an empty `/chats`, the `off`
+ * agent state and `userConfig()`, which is what every test that only mounts
+ * the tree needs. A caller's entries extend it, and override by key. The map is
+ * returned too: an entry set later answers the next request.
  */
 export function stubTransport(replies: Record<string, TransportReply | Promise<TransportReply>> = {}) {
   const paths: string[] = [];
@@ -184,6 +185,7 @@ export function stubTransport(replies: Record<string, TransportReply | Promise<T
     "/workflows": successReply([]),
     "/chats": successReply({ items: [], total: 0, active: 0 }),
     "/chats/state": successReply({ state: "off" }),
+    "/config": successReply(userConfig()),
     ...replies,
   };
 
@@ -226,6 +228,21 @@ export function successReply(data: unknown, diagnostics: readonly Diagnostic[] =
 /** A refusal the daemon spelled out, which no query retries. */
 export function refusalReply(status: number, failure: Failure): TransportReply {
   return { status, body: { ok: false, error: failure } };
+}
+
+/** What `GET /config` answers for a configuration file that sets only the default agent, with the changes. */
+export function userConfig(changes: Partial<UserConfig> = {}): UserConfig {
+  return {
+    path: "/Users/sample/.config/sample.yml",
+    statuses: { value: ["Open", "Closed"], set: false },
+    default_status: { value: "Open", set: false },
+    final_statuses: { value: ["Closed"], set: false },
+    priorities: { value: ["high", "low"], set: false },
+    workflows_path: { value: "/Users/sample/workflows", set: false },
+    default_agent: { value: "claude", set: true },
+    continue_after_limit: { value: false, set: false },
+    ...changes,
+  };
 }
 
 /** What the setup route answers when every check passes, with the changes. */
@@ -480,14 +497,21 @@ export function projectEvent(tag: string, change: "created" | "changed" | "delet
   return { kind: "project", tag, change };
 }
 
+/** The reads of `path` sent so far. */
+export function readsOf(stub: Pick<ReturnType<typeof stubTransport>, "requests">, path: string): number {
+  return stub.requests.filter((request) => request.method === "GET" && request.path === path).length;
+}
+
 /** Counts the reads of `path` from now on: each call gives the count since the call before it. */
 export function countReads(stub: Pick<ReturnType<typeof stubTransport>, "requests">, path: string): () => number {
-  let counted = stub.requests.length;
+  let counted = readsOf(stub, path);
 
   return () => {
-    const reads = stub.requests.slice(counted).filter((request) => request.method === "GET" && request.path === path);
-    counted = stub.requests.length;
-    return reads.length;
+    const sent = readsOf(stub, path);
+    const reads = sent - counted;
+
+    counted = sent;
+    return reads;
   };
 }
 

@@ -37,8 +37,8 @@ export {
   usePendingCollapsed,
 } from "./comments";
 export type { CommentWrite } from "./comments";
-export { defaultAgentOptions, usePendingDefaultAgent } from "./config";
-export type { DefaultAgentWrite } from "./config";
+export { continueAfterLimitOptions, defaultAgentOptions, usePendingContinueAfterLimit, usePendingDefaultAgent } from "./config";
+export type { ContinueAfterLimitWrite, DefaultAgentWrite } from "./config";
 export { bodyCorrection, failureKind, refusalPath, refusalWords, titleCorrection, WriteError } from "./notices";
 export type { FailureKind, SkippedNotice, WriteFailure } from "./notices";
 export {

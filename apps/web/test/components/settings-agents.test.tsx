@@ -6,6 +6,7 @@ import { useNoticeStore } from "../../src/store/notices";
 import { useUiStore } from "../../src/store/ui";
 import {
   agentEntry,
+  countReads,
   descriptionOf,
   FULL,
   FULL_SKIPPED,
@@ -18,6 +19,7 @@ import {
   setupStatus,
   stubTransport,
   successReply,
+  userConfig,
 } from "../helpers";
 
 const INTRO = "Tasma runs workflow steps and chats with these coding agents.";
@@ -33,6 +35,12 @@ const STILL = "Tasma still cannot check this.";
 const COMPLETE = "The check is complete.";
 
 const UNCHECKED = "The default agent is saved, but Tasma cannot check it now.";
+
+const CONFIG_UNCHECKED = "The setting is saved, but Tasma cannot read it now.";
+
+const LIMIT_LABEL = "Auto-continue chats after a usage limit resets";
+
+const UNREADABLE = "Tasma cannot read these settings from your configuration file.";
 
 const HINT = "Step chats and new chats use this agent.";
 
@@ -116,6 +124,10 @@ function setUpButton(name: string): HTMLElement | null {
   return within(panel()).queryByRole("button", { name: `Set up ${name}`, hidden: true });
 }
 
+function limitSwitch(): HTMLElement | null {
+  return within(panel()).queryByRole("switch", { name: LIMIT_LABEL, hidden: true });
+}
+
 function trigger(): HTMLElement {
   return within(panel()).getByRole("button", { name: /^Default agent /, hidden: true });
 }
@@ -181,12 +193,56 @@ describe("the read states", () => {
     expect(said).toEqual([]);
   });
 
+  it.each([
+    { name: "the agent check", order: ["config", "full"] as const },
+    { name: "the read of the setting", order: ["full", "config"] as const },
+  ])("shows Check in progress until $name answers after the other, then the setting after the Default agent select", async ({
+    order: [first, last],
+  }) => {
+    const reads = { full: heldBack(), config: heldBack() };
+    const answers = { full: successReply(onlyClaude()), config: successReply(userConfig()) };
+    await openAgents({ [FULL]: reads.full.reply, "/config": reads.config.reply });
+
+    reads[first].answer(answers[first]);
+    await settle();
+
+    expect(within(panel()).getByText(CHECKING)).toBeDefined();
+    expect(within(panel()).queryByText(INTRO)).toBeNull();
+
+    reads[last].answer(answers[last]);
+
+    expect(await within(panel()).findByText(INTRO)).toBeDefined();
+    expect(within(panel()).queryByText(CHECKING)).toBeNull();
+    expect(trigger().compareDocumentPosition(limitSwitch()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("does not show Check in progress again while a read of the setting after a failed read runs", async () => {
+    const stub = stubTransport({ [FULL]: successReply(onlyClaude()), "/config": READ_REFUSED });
+    const { feed } = await openWithFeed("/settings", stub);
+    const user = userEvent.setup();
+
+    await user.click(agentsTab());
+    await within(panel()).findByText(UNREADABLE);
+    const configReads = countReads(stub, "/config");
+
+    stub.replies["/config"] = heldBack().reply;
+    await feed.send([{ kind: "config" }]);
+    await waitFor(() => {
+      expect(configReads()).toBeGreaterThan(0);
+    });
+
+    expect(within(panel()).queryByText(CHECKING)).toBeNull();
+    expect(within(panel()).getByText(INTRO)).toBeDefined();
+    expect(within(panel()).getByText(UNREADABLE)).toBeDefined();
+  });
+
   it("shows Check again and no cards, and says so, when the read fails with no answer", async () => {
     await openAgents({ [FULL]: READ_REFUSED });
 
     expect(await within(panel()).findByRole("button", { name: "Check again" })).toBeDefined();
     expect(within(panel()).getByText(CANNOT_CHECK)).toBeDefined();
     expect(within(panel()).queryByText(INTRO)).toBeNull();
+    expect(limitSwitch()).toBeNull();
     expect(said).toEqual([CANNOT_CHECK_SAID]);
   });
 
@@ -515,8 +571,8 @@ describe("the write of the default agent", () => {
 
     await selectAgent(stub.user, "Codex");
 
-    expect(stub.requests.filter(({ path }) => path === "/config").map(({ method, body }) => ({ method, body })))
-      .toEqual([{ method: "PATCH", body: { default_agent: "codex" } }]);
+    expect(stub.requests.filter(({ method, path }) => method === "PATCH" && path === "/config").map(({ body }) => body))
+      .toEqual([{ default_agent: "codex" }]);
     expect(trigger().textContent).toBe("Codex");
     expect(trigger().getAttribute("aria-disabled")).toBe("true");
     expect(descriptionOf(trigger())).toBe(SAVING);
@@ -616,5 +672,71 @@ describe("the write of the default agent", () => {
     expect(trigger().textContent).toBe("Claude");
     expect(descriptionOf(trigger())).toBe(HINT);
     expect(said).toEqual([UNCHECKED]);
+  });
+});
+
+describe("the write of the setting", () => {
+  it("says nothing when the read after the write answers", async () => {
+    const stub = await openWith(onlyClaude(), { [PATCH]: CONFIG });
+
+    stub.replies["/config"] = successReply(userConfig({ continue_after_limit: { value: true, set: true } }));
+    await stub.user.click(limitSwitch()!);
+    await settle();
+
+    expect(limitSwitch()!.getAttribute("aria-checked")).toBe("true");
+    expect(said).toEqual([]);
+  });
+
+  it("says why when the read after the write fails, and still says a later failure of the agent check", async () => {
+    const stub = await openWith(onlyClaude(), { [PATCH]: CONFIG });
+
+    stub.replies["/config"] = READ_REFUSED;
+    await stub.user.click(limitSwitch()!);
+    await settle();
+
+    expect(within(panel()).getByText(UNREADABLE)).toBeDefined();
+    expect(said).toEqual([CONFIG_UNCHECKED]);
+
+    await nextAnswer(stub, READ_REFUSED);
+
+    expect(said).toEqual([CONFIG_UNCHECKED, CANNOT_CHECK_SAID]);
+  });
+
+  it("says why when the read after the write fails while the agent check fails, and the check failure once", async () => {
+    const stub = await openWith(onlyClaude(), { [PATCH]: CONFIG });
+
+    await nextAnswer(stub, READ_REFUSED);
+    stub.replies["/config"] = READ_REFUSED;
+    await stub.user.click(limitSwitch()!);
+    await settle();
+    await nextAnswer(stub, READ_REFUSED);
+
+    expect(said).toEqual([CANNOT_CHECK_SAID, CONFIG_UNCHECKED]);
+  });
+
+  it("says both failures when the read after the write and the agent check fail together", async () => {
+    const stub = await openWith(onlyClaude(), { [PATCH]: CONFIG });
+    const reads = { full: heldBack(), config: heldBack() };
+    const configReads = countReads(stub, "/config");
+    const fullReads = countReads(stub, FULL);
+
+    stub.replies["/config"] = reads.config.reply;
+    stub.replies[FULL] = reads.full.reply;
+    await stub.user.click(limitSwitch()!);
+    await waitFor(() => {
+      expect(configReads()).toBeGreaterThan(0);
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await vi.waitFor(() => {
+        expect(fullReads()).toBeGreaterThan(0);
+      });
+    });
+
+    reads.full.answer(READ_REFUSED);
+    reads.config.answer(READ_REFUSED);
+    await settle();
+
+    expect(said).toEqual([CONFIG_UNCHECKED, CANNOT_CHECK_SAID]);
   });
 });
