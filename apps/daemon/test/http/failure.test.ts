@@ -189,6 +189,7 @@ describe("the status of a refusal", () => {
     ["chat-not-running", 409],
     ["already-answered", 409],
     ["chat-not-current", 409],
+    ["chat-agent-differs", 409],
     ["task-has-no-workflow", 409],
     ["step-stale", 409],
     ["project-has-no-folder", 409],

@@ -167,8 +167,12 @@ export type ChatInactiveInput = { client: string };
  * With `restart`, the daemon stops the agent of the latest chat of the task
  * when that chat is of the step, and starts a new chat for the step. Without
  * it, the daemon gives back the chat that the step already has, or starts one.
+ *
+ * `agent` is the agent of the new chat of the start; with none, the daemon uses
+ * the default agent. The daemon refuses an agent that it does not offer. A
+ * restart with no `agent` does not use the agent of the old chat.
  */
-export type ChatStartInput = { client: string; restart?: boolean };
+export type ChatStartInput = { client: string; restart?: boolean; agent?: ChatAgent };
 
 /**
  * `text` is the first message of the chat. `options` holds the picks of the

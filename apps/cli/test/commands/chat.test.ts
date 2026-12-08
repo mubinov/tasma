@@ -87,6 +87,71 @@ describe("chat start", () => {
     expect(bodies[1]).toEqual({ client: "cli", restart: true });
   });
 
+  it.each([
+    [["--agent", "codex"], { client: "cli", agent: "codex" }],
+    [["--restart", "--agent", "claude"], { client: "cli", restart: true, agent: "claude" }],
+    [["--agent", "other"], { client: "cli", agent: "other" }],
+  ])("sends the agent of %j as given", async (flags, body) => {
+    const { code, seen, bodies } = await runChat([...START_ARGS, ...flags], { [START]: startAnswer("working", true) });
+
+    expect(code).toBe(0);
+    expect(seen).toEqual([HEALTH, START]);
+    expect(bodies[1]).toStrictEqual(body);
+  });
+
+  it("sends no agent without --agent", async () => {
+    const { bodies } = await runChat(START_ARGS, { [START]: startAnswer("working", true) });
+
+    expect(bodies[1]).toStrictEqual({ client: "cli" });
+  });
+
+  it("reports chat-agent-differs with a line that names --restart, at exit 1, and reads no log", async () => {
+    const { code, out, err, seen } = await runChat([...START_ARGS, "--agent", "codex"], {
+      [START]: {
+        ok: false,
+        error: {
+          kind: "daemon",
+          code: "chat-agent-differs",
+          message: "chat 3 of SAGA-1 continues in claude, so no codex chat started. Restart the step to start a chat in codex",
+        },
+      },
+    });
+
+    expect(code).toBe(1);
+    expect(out).toBe("");
+    expect(err).toBe(
+      "tasma: daemon/chat-agent-differs: chat 3 of SAGA-1 continues in claude, so no codex chat started."
+      + " Restart the step to start a chat in codex\n"
+      + "tasma: to start a codex chat for the step, run tasma chat start SAGA-1 --restart --agent codex\n",
+    );
+    expect(seen).toEqual([HEALTH, START]);
+  });
+
+  it("escapes the agent in the line that names --restart", async () => {
+    const { err } = await runChat([...START_ARGS, "--agent", "co\u001bdex"], {
+      [START]: { ok: false, error: { kind: "daemon", code: "chat-agent-differs", message: "differs" } },
+    });
+
+    expect(err).toBe(
+      "tasma: daemon/chat-agent-differs: differs\n"
+      + "tasma: to start a co\\u001bdex chat for the step, run tasma chat start SAGA-1 --restart --agent co\\u001bdex\n",
+    );
+  });
+
+  it("reports a refusal of the agent with the refusal line alone, at exit 1", async () => {
+    const { code, out, err, seen } = await runChat([...START_ARGS, "--agent", "other"], {
+      [START]: {
+        ok: false,
+        error: { kind: "daemon", code: "malformed-request", message: "\"agent\" takes the name of an agent that Tasma knows" },
+      },
+    });
+
+    expect(code).toBe(1);
+    expect(out).toBe("");
+    expect(err).toBe("tasma: daemon/malformed-request: \"agent\" takes the name of an agent that Tasma knows\n");
+    expect(seen).toEqual([HEALTH, START]);
+  });
+
   it("reports a refusal of a restart at exit 1, and reads no log", async () => {
     const { code, out, err, seen } = await runChat([...START_ARGS, "--restart"], {
       [START]: {
@@ -227,6 +292,7 @@ describe("chat start", () => {
     await refuses(["start", "a/b"], "not a task id: a/b");
     await refuses(["start", "SAGA-1", "SAGA-2"], "chat start takes one argument: SAGA-2");
     await refuses(["start", "SAGA-1", "--restart=yes"], "Option '--restart' does not take an argument");
+    await refuses(["start", "SAGA-1", "--agent"], "Option '--agent <value>' argument missing");
   });
 });
 
@@ -245,8 +311,9 @@ describe("the chat noun", () => {
       expect(code, flag).toBe(0);
       expect(out).toBe(
         "Usage: tasma chat start <task-id> [options]\n\n"
-        + "      --restart  Stop the chat of the current step and start a new chat\n"
-        + "  -h, --help     Print this help\n",
+        + "      --restart        Stop the chat of the current step and start a new chat\n"
+        + "      --agent <agent>  The agent of the new chat: claude or codex\n"
+        + "  -h, --help           Print this help\n",
       );
       expect(err).toBe("");
       expect(seen).toEqual([]);

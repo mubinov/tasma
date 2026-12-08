@@ -54,9 +54,9 @@ const PROJECT_START_KEYS = Object.keys(
 
 const CANCEL_KEYS = Object.keys({ client: true } satisfies Record<keyof ChatCancelInput, true>);
 
-const START_KEYS = Object.keys({ client: true } satisfies Record<keyof Omit<ChatStartInput, "restart">, true>);
-
-const RESTART_KEYS = Object.keys({ client: true, restart: true } satisfies Record<keyof ChatStartInput, true>);
+const START_KEYS = Object.keys(
+  { client: true, restart: true, agent: true } satisfies Record<keyof ChatStartInput, true>,
+);
 
 const PERMISSION_KEYS = Object.keys({ optionId: true, client: true } satisfies Record<keyof PermissionAnswer, true>);
 
@@ -171,15 +171,21 @@ function readCancel(raw: unknown): ChatCancelInput {
   return { client: clientOf(body) };
 }
 
+function restartOf(restart: unknown): boolean {
+  if (typeof restart !== "boolean") throw malformed('"restart" takes true or false');
+  return restart;
+}
+
 function readStart(raw: unknown): ChatStartInput {
   const body = objectBody(raw);
-  const restarting = Object.hasOwn(body, "restart");
-  assertKeys(body, restarting ? RESTART_KEYS : START_KEYS);
-  const client = clientOf(body);
-  if (!restarting) return { client };
-  const { restart } = body;
-  if (typeof restart !== "boolean") throw malformed('"restart" takes true or false');
-  return { client, restart };
+  if (!Object.keys(body).every((key) => START_KEYS.includes(key))) {
+    throw malformed('the request body takes the key "client", and optionally "restart" and "agent"');
+  }
+  return {
+    client: clientOf(body),
+    ...(Object.hasOwn(body, "restart") ? { restart: restartOf(body.restart) } : {}),
+    ...(Object.hasOwn(body, "agent") ? { agent: agentOf(body.agent) } : {}),
+  };
 }
 
 function readPermissionAnswer(raw: unknown): PermissionAnswer {
@@ -324,9 +330,9 @@ export function chatRoutes(chats: ChatRegistry, runner: ChatRunner, starts: Step
       route: routes.startChat,
       handler: async (request): Promise<Success<ChatStart>> => {
         assertNoQuery(request.query);
-        const { client, restart } = readStart(request.body);
+        const { client, restart, agent } = readStart(request.body);
         const { project, id } = request.params;
-        const { live, started, diagnostics } = await starts.start(project!, id!, client, restart === true);
+        const { live, started, diagnostics } = await starts.start(project!, id!, client, restart === true, agent);
         return { data: { chat: live.chat, started }, diagnostics };
       },
     },

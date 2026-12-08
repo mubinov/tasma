@@ -95,6 +95,8 @@ type World = {
   server: TestServer;
   events: FeedEvent[];
   processes: FakeProcess[];
+  /** The arguments of each start of the chat of a step that the route gives, in call order. */
+  stepStarts: Parameters<StepChats["start"]>[];
   /** The input of each start of a project chat that the route gives, in call order. */
   projectStarts: ProjectChatStartInput[];
   /** The lines that the runner writes on stderr. */
@@ -140,9 +142,13 @@ async function world(
     await host.close();
   });
   const steps = createStepChats({ root, host, chats, runner, agent: () => Promise.resolve("claude") });
+  const stepStarts: World["stepStarts"] = [];
   const projectStarts: ProjectChatStartInput[] = [];
   const starts: StepChats = {
-    ...steps,
+    start(...args) {
+      stepStarts.push(args);
+      return steps.start(...args);
+    },
     startProject(tag, input) {
       projectStarts.push(input);
       return steps.startProject(tag, input);
@@ -153,7 +159,7 @@ async function world(
     ...taskRoutes(host, { writes, chats }),
     ...chatRoutes(chats, runner, starts),
   ]);
-  return { chats, runner, server, events, processes, projectStarts, errors };
+  return { chats, runner, server, events, processes, stepStarts, projectStarts, errors };
 }
 
 /** A daemon whose project ALPHA has a folder. */
@@ -281,6 +287,10 @@ describe("POST …/chats", () => {
     ["an extra key", { client: "cli", step: "build" }],
     ["a restart with no client", { restart: true }],
     ["a restart with an extra key", { client: "cli", restart: true, step: "build" }],
+    ["an agent with no client", { agent: "claude" }],
+    ["an agent with an extra key", { client: "cli", agent: "claude", step: "build" }],
+    ["a restart and an agent with an extra key", { client: "cli", restart: true, agent: "claude", step: "build" }],
+    ["an agent with a restart that is not a boolean", { client: "cli", restart: "true", agent: "claude" }],
   ])("refuses %s with 400 before it reads the task", async (_case, body) => {
     const { server } = await world(await stepTree());
 
@@ -299,7 +309,7 @@ describe("POST …/chats", () => {
     await expect(failure(response)).resolves.toEqual({
       kind: "daemon",
       code: "malformed-request",
-      message: 'the request body takes exactly the keys "client"',
+      message: 'the request body takes the key "client", and optionally "restart" and "agent"',
     });
   });
 
@@ -336,6 +346,73 @@ describe("POST …/chats", () => {
       code: "malformed-request",
       message: '"restart" takes true or false',
     });
+  });
+
+  it("starts the chat of the step with the agent of the body", async () => {
+    const { server, stepStarts } = await world(await stepTree(), { adapters: [ADAPTER, { ...ADAPTER, agent: "codex" }] });
+
+    const response = await send(server, "POST", START, { client: "cli", agent: "codex" });
+
+    expect(response.status).toBe(200);
+    const { data } = await success<ChatStart>(response);
+    expect(data).toMatchObject({ started: true, chat: { task: "ALPHA-3", chat: 1, step: "build", agent: "codex" } });
+    expect(stepStarts).toEqual([["ALPHA", "ALPHA-3", "cli", false, "codex"]]);
+  });
+
+  it("restarts the chat of the step with the agent of the body", async () => {
+    const { server, stepStarts } = await world(await stepTree(), { adapters: [ADAPTER, { ...ADAPTER, agent: "codex" }] });
+    await send(server, "POST", START, { client: "cli" });
+
+    const response = await send(server, "POST", START, { client: "app", restart: true, agent: "codex" });
+
+    expect(response.status).toBe(200);
+    const { data } = await success<ChatStart>(response);
+    expect(data).toMatchObject({ started: true, chat: { chat: 2, step: "build", agent: "codex" } });
+    expect(stepStarts[1]).toEqual(["ALPHA", "ALPHA-3", "app", true, "codex"]);
+  });
+
+  it("gives no agent to the start when the body has none", async () => {
+    const { server, stepStarts } = await world(await stepTree());
+
+    await send(server, "POST", START, { client: "cli" });
+
+    expect(stepStarts).toEqual([["ALPHA", "ALPHA-3", "cli", false, undefined]]);
+  });
+
+  it("refuses with chat-agent-differs and 409 a start with another agent than the chat of the step that continues", async () => {
+    const { server, chats } = await world(await stepTree(), { adapters: [ADAPTER, { ...ADAPTER, agent: "codex" }] });
+    await send(server, "POST", START, { client: "cli" });
+
+    const response = await send(server, "POST", START, { client: "app", agent: "codex" });
+
+    expect(response.status).toBe(409);
+    await expect(failure(response)).resolves.toEqual({
+      kind: "daemon",
+      code: "chat-agent-differs",
+      message: "chat 1 of ALPHA-3 continues in claude, so no codex chat started. Restart the step to start a chat in codex",
+    });
+    expect((await chats.list("ALPHA", "ALPHA-3")).chats).toHaveLength(1);
+  });
+
+  it.each([
+    ["an agent that Tasma does not know", { client: "cli", agent: "other" }],
+    ["an agent that names a property of every object", { client: "cli", agent: "toString" }],
+    ["an agent that is not a string", { client: "cli", agent: 5 }],
+    ["an agent that is null", { client: "cli", agent: null }],
+    ["an empty agent", { client: "cli", agent: "" }],
+    ["a restart with an agent that Tasma does not know", { client: "cli", restart: true, agent: "other" }],
+  ])("refuses %s with 400, and runs no start", async (_case, body) => {
+    const { server, stepStarts } = await world(await stepTree());
+
+    const response = await send(server, "POST", START, body);
+
+    expect(response.status).toBe(400);
+    await expect(failure(response)).resolves.toEqual({
+      kind: "daemon",
+      code: "malformed-request",
+      message: '"agent" takes the name of an agent that Tasma knows',
+    });
+    expect(stepStarts).toEqual([]);
   });
 
   it("refuses a query with 400", async () => {

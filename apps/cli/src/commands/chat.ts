@@ -2,8 +2,9 @@
 // Tasma app shows.
 
 import { parseArgs } from "node:util";
-import type { ChatStartInput, Client, Success } from "@tasma/protocol";
-import { attempt, readOrNothing, refuseAnswer, REFUSED } from "../failure.js";
+import { ProtocolError } from "@tasma/protocol";
+import type { ChatAgent, ChatStart, ChatStartInput, Client, Failure, Success } from "@tasma/protocol";
+import { attempt, readOrNothing, refuseAnswer, REFUSED, reportRefusal } from "../failure.js";
 import { fieldsOf } from "../output.js";
 import { noun, wireText } from "../shell.js";
 import type { Io, Options, Target } from "../types.js";
@@ -11,13 +12,18 @@ import { readTaskId } from "./task-id.js";
 import type { TaskId } from "./task-id.js";
 import { HELP_OPTION, readVerb } from "./verb.js";
 
-const START_OPTIONS = { restart: { type: "boolean" }, ...HELP_OPTION } as const satisfies Options;
+const START_OPTIONS = {
+  restart: { type: "boolean" },
+  agent: { type: "string" },
+  ...HELP_OPTION,
+} as const satisfies Options;
 
 const START_HELP = [
   "Usage: tasma chat start <task-id> [options]",
   "",
-  "      --restart  Stop the chat of the current step and start a new chat",
-  "  -h, --help     Print this help",
+  "      --restart        Stop the chat of the current step and start a new chat",
+  "      --agent <agent>  The agent of the new chat: claude or codex",
+  "  -h, --help           Print this help",
 ];
 
 /**
@@ -43,8 +49,12 @@ function isStartAnswer(answer: unknown): answer is StartAnswer {
     && typeof state === "string";
 }
 
-/** The start answer as the wire carried it, and the reason of a failed chat where its log gives one. */
-type Outcome = { answer: unknown; reason?: string };
+/**
+ * The start answer as the wire carried it, and the reason of a failed chat
+ * where its log gives one; or the refusal of a start whose agent is not the
+ * agent of the chat that the step already has.
+ */
+type Outcome = { answer: unknown; reason?: string } | { differs: Failure };
 
 /**
  * The reason of the last failure in the log of a chat, or nothing where the read
@@ -74,11 +84,29 @@ async function start(args: string[], io: Io, target: Target): Promise<number> {
 
   if (typeof task === "number") return task;
 
-  const input: ChatStartInput = parsed.values.restart === true ? { client: "cli", restart: true } : { client: "cli" };
+  const { restart, agent } = parsed.values;
+  const input: ChatStartInput = {
+    client: "cli",
+    ...(restart === true ? { restart } : {}),
+    // The daemon checks the agent.
+    ...(agent === undefined ? {} : { agent: agent as ChatAgent }),
+  };
 
   // `print` gets no client, so the log of a failed chat is read here.
   const call = async (client: Client): Promise<Success<Outcome>> => {
-    const { data, diagnostics } = await client.startChat(task.tag, task.id, input);
+    let reply: Success<ChatStart>;
+
+    try {
+      reply = await client.startChat(task.tag, task.id, input);
+    } catch (error) {
+      if (error instanceof ProtocolError && error.failure.code === "chat-agent-differs") {
+        return { data: { differs: error.failure }, diagnostics: [] };
+      }
+
+      throw error;
+    }
+
+    const { data, diagnostics } = reply;
     const answer: unknown = data;
 
     if (!isStartAnswer(answer) || answer.chat.state !== "failed") return { data: { answer }, diagnostics };
@@ -86,7 +114,20 @@ async function start(args: string[], io: Io, target: Target): Promise<number> {
     return { data: { answer, reason: await failureReason(client, task, answer.chat.chat) }, diagnostics };
   };
 
-  const print = ({ answer, reason }: Outcome, url: string): number => {
+  const print = (outcome: Outcome, url: string): number => {
+    if ("differs" in outcome) {
+      const { kind, code, message } = outcome.differs;
+      const named = wireText(agent);
+
+      reportRefusal(io, kind, code, message);
+      io.stderr.write(
+        `tasma: to start a ${named} chat for the step, run tasma chat start ${wireText(task.id)} --restart --agent ${named}\n`,
+      );
+      return REFUSED;
+    }
+
+    const { answer, reason } = outcome;
+
     if (!isStartAnswer(answer)) return refuseAnswer(io, url, "a chat start");
 
     const chatNumber = wireText(answer.chat.chat);

@@ -86,6 +86,7 @@ export type DaemonErrorCode
     | "chat-not-running"
     | "already-answered"
     | "chat-not-current"
+    | "chat-agent-differs"
     | "task-has-no-workflow"
     | "step-stale"
     | "project-has-no-folder"

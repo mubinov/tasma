@@ -557,6 +557,29 @@ describe("a start that restarts the step", () => {
     expect(plain.live).toBe(restarted.live);
   });
 
+  it("starts the new chat with the agent of the start, and does not ask the resolver", async () => {
+    const { starts, calls, ends, asked } = await world();
+    await starts.start("ALPHA", "ALPHA-1", "cli");
+
+    const { live, started } = await starts.start("ALPHA", "ALPHA-1", "app", true, "codex");
+
+    expect(started).toBe(true);
+    expect(live.chat).toMatchObject({ chat: 2, step: "build", agent: "codex" });
+    expect(ends).toEqual([{ chat: 1, client: "app" }]);
+    expect(calls.map((call) => call.agent)).toEqual(["claude", "codex"]);
+    expect(asked.agent).toBe(1);
+  });
+
+  it("starts the new chat with the agent of the resolver, not the agent of the old chat, for a restart with no agent", async () => {
+    const { starts, calls } = await world();
+    await starts.start("ALPHA", "ALPHA-1", "cli", false, "codex");
+
+    const { live } = await starts.start("ALPHA", "ALPHA-1", "app", true);
+
+    expect(live.chat).toMatchObject({ chat: 2, agent: "claude" });
+    expect(calls.map((call) => call.agent)).toEqual(["codex", "claude"]);
+  });
+
   it("gives the findings of its reads, each finding of the user configuration one time", async () => {
     const { root, starts } = await world();
     await starts.start("ALPHA", "ALPHA-1", "cli");
@@ -570,6 +593,63 @@ describe("a start that restarts the step", () => {
       expect.objectContaining({ path: userConfig(root) }),
     ]);
     expect(diagnostics.filter((diagnostic) => diagnostic.path?.startsWith(chatFolder(root, "ALPHA", "1", 2)))).toHaveLength(1);
+  });
+});
+
+describe("a start of the chat of a step with an agent", () => {
+  it("starts a chat for the step with that agent, and does not ask the resolver", async () => {
+    const { starts, calls, asked } = await world();
+
+    const { live, started } = await starts.start("ALPHA", "ALPHA-1", "cli", false, "codex");
+
+    expect(started).toBe(true);
+    expect(live.chat).toMatchObject({ chat: 1, step: "build", agent: "codex" });
+    expect(calls).toEqual([expect.objectContaining({ step: "build", agent: "codex" })]);
+    expect(asked.agent).toBe(0);
+  });
+
+  it("gives back the chat of the step that continues in the same agent, and calls no runner", async () => {
+    const { starts, calls, ends, asked } = await world();
+    const first = await starts.start("ALPHA", "ALPHA-1", "cli", false, "codex");
+
+    const second = await starts.start("ALPHA", "ALPHA-1", "app", false, "codex");
+
+    expect(second.started).toBe(false);
+    expect(second.live).toBe(first.live);
+    expect(calls).toHaveLength(1);
+    expect(ends).toEqual([]);
+    expect(asked.agent).toBe(0);
+  });
+
+  it("refuses with chat-agent-differs another agent than the agent of the chat of the step that continues", async () => {
+    const { starts, calls, ends, asked } = await world();
+    await starts.start("ALPHA", "ALPHA-1", "cli");
+
+    const error = await refusal(starts.start("ALPHA", "ALPHA-1", "app", false, "codex"));
+
+    expect(error).toBeInstanceOf(DaemonError);
+    expect(error).toMatchObject({
+      code: "chat-agent-differs",
+      message: "chat 1 of ALPHA-1 continues in claude, so no codex chat started. Restart the step to start a chat in codex",
+    });
+    expect(calls).toHaveLength(1);
+    expect(ends).toEqual([]);
+    expect(asked.agent).toBe(1);
+  });
+
+  it.each([
+    ["failed", "build", [{ kind: "user", text: "Build the parser", client: "app" }, { kind: "failed", reason: "No agent here" }]],
+    ["is of another step", "plan", [{ kind: "user", text: "Plan the parser", client: "app" }]],
+  ] as const)("starts a new chat with that agent when the latest chat %s", async (_case, step, log) => {
+    const { root, starts, calls, ends } = await world();
+    await plantChat(root, { tag: "ALPHA", digits: "1", chat: 1 }, { step, agent: "claude" }, [...log]);
+
+    const { live, started } = await starts.start("ALPHA", "ALPHA-1", "cli", false, "codex");
+
+    expect(started).toBe(true);
+    expect(live.chat).toMatchObject({ chat: 2, step: "build", agent: "codex" });
+    expect(calls).toEqual([expect.objectContaining({ agent: "codex" })]);
+    expect(ends).toEqual([]);
   });
 });
 

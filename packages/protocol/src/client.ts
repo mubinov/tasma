@@ -113,7 +113,10 @@ export type Client = {
    * in other cases a new chat with its agent started. With `restart`, always a
    * new chat, after the agent of the latest chat of the task has stopped when
    * that chat is of the step; refused with `chat-not-current` when the task
-   * moves to another step while that agent stops.
+   * moves to another step while that agent stops. A new chat runs in `agent`
+   * where the input names one; without `restart`, a start whose `agent` is not
+   * the agent of the chat that the step already has is refused with
+   * `chat-agent-differs`.
    */
   startChat(tag: string, id: string, input: ChatStartInput): Promise<Success<ChatStart>>;
   /** `id` is the id of the task. With `undefined`, reads chat `chat` of the project `tag`. */

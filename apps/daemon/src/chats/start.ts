@@ -8,6 +8,7 @@ import type { ChatAgent, Diagnostic, ProjectChat, ProjectChatStartInput } from "
 import { DaemonError } from "../http/failure.js";
 import type { ProjectHost } from "../projects/host.js";
 import { taskKey } from "../tasks/serialize.js";
+import { chatName } from "./registry.js";
 import type { ChatRegistry, LiveChat } from "./registry.js";
 import { ChatStartRefusal } from "./runner.js";
 import type { ChatRunner } from "./runner.js";
@@ -24,8 +25,13 @@ export type StepChats = {
    * With `restart`, a new chat always starts. When the latest chat of the task
    * is of the step, its agent stops first, and the step is read again then:
    * the start is refused with `chat-not-current` when the step changed.
+   *
+   * A new chat runs in `agent`, else in the agent that the resolver gives;
+   * never in the agent of an old chat. Without `restart`, an `agent` that is
+   * not the agent of the chat that is given back is refused with
+   * `chat-agent-differs`, and no chat ends or starts.
    */
-  start(tag: string, task: string, client: string, restart?: boolean): Promise<{
+  start(tag: string, task: string, client: string, restart?: boolean, agent?: ChatAgent): Promise<{
     live: LiveChat;
     started: boolean;
     diagnostics: Diagnostic[];
@@ -65,6 +71,13 @@ function notCurrent(message: string): DaemonError {
 function movedTo(stopped: LiveChat, step: string): DaemonError {
   const { chat, task } = stopped.chat;
   return notCurrent(`${task} moved to the step "${step}" while the agent of chat ${chat} stopped, so no chat started`);
+}
+
+function agentDiffers(open: LiveChat, given: ChatAgent): DaemonError {
+  return new DaemonError(
+    "chat-agent-differs",
+    `${chatName(open)} continues in ${open.chat.agent}, so no ${given} chat started. Restart the step to start a chat in ${given}`,
+  );
 }
 
 export function createStepChats(options: {
@@ -121,13 +134,20 @@ export function createStepChats(options: {
     return withDaemonRefusal(runner.start({ tag, task, step, agent: chosen, text: firstMessage(task), client }));
   }
 
-  async function startOf(tag: string, task: string, client: string, restart = false): ReturnType<StepChats["start"]> {
+  async function startOf(
+    tag: string,
+    task: string,
+    client: string,
+    restart = false,
+    given?: ChatAgent,
+  ): ReturnType<StepChats["start"]> {
+    const agentOfNew = async (): Promise<ChatAgent> => given ?? await agent();
     const { step, diagnostics: stepFindings } = await stepOf(tag, task);
     const listed = await chats.list(tag, task);
     const latest = listed.chats.at(-1);
     if (restart && latest?.chat.step === step) {
       // Asked before the end, so a refused agent leaves the old chat running.
-      const chosen = await agent();
+      const chosen = await agentOfNew();
       await runner.end(latest, { client });
       // The agent of the old chat can move the task to another step before it stops.
       const now = await stepOf(tag, task);
@@ -138,13 +158,15 @@ export function createStepChats(options: {
 
     const diagnostics = [...stepFindings, ...listed.diagnostics];
     if (!restart && latest !== undefined && continues(latest, step)) {
+      if (given !== undefined && given !== latest.chat.agent) throw agentDiffers(latest, given);
       return { live: latest, started: false, diagnostics };
     }
-    return { live: await launch(tag, task, step, client, await agent()), started: true, diagnostics };
+    return { live: await launch(tag, task, step, client, await agentOfNew()), started: true, diagnostics };
   }
 
   return {
-    start: (tag, task, client, restart) => locked(taskKey(tag, task), () => startOf(tag, task, client, restart)),
+    start: (tag, task, client, restart, given) =>
+      locked(taskKey(tag, task), () => startOf(tag, task, client, restart, given)),
 
     async startProject(tag, { text, client, options, agent: given }) {
       // The runner answers `project-invalid` for a tag with an invalid form.
