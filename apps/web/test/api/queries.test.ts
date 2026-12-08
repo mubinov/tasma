@@ -12,6 +12,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { createAppQueryClient, createDaemonClient, shouldRetry } from "../../src/api/client";
 import { APP_PATH_PREFIX, DAEMON_PATH_PREFIX } from "../../src/api/paths";
 import {
+  agentCommandsQuery,
   agentOptionsQuery,
   agentSetupQuery,
   appKeys,
@@ -355,6 +356,27 @@ describe("agentOptionsQuery", () => {
   it("keys the options of each agent apart, under the one prefix of the daemon", () => {
     expect(daemonKeys.agentOptions("claude")).toEqual([...daemonKeys.all, "agent-options", "claude"]);
     expect(daemonKeys.agentOptions("codex")).not.toEqual(daemonKeys.agentOptions("claude"));
+  });
+});
+
+describe("agentCommandsQuery", () => {
+  const commands = { agent: "codex", commands: [{ name: "status", description: "Show the session status" }] };
+
+  it("asks for the commands of one agent in one project, and caches them under the key of the pair", async () => {
+    const { transport, paths } = stubTransport({ "/projects/SAGA/agents/codex/commands": successReply(commands) });
+    const queryClient = createAppQueryClient();
+
+    const success = await queryClient.query({ ...agentCommandsQuery(createClient(transport), "SAGA", "codex"), staleTime: "static" });
+
+    expect(paths).toEqual(["/projects/SAGA/agents/codex/commands"]);
+    expect(success).toEqual({ data: commands, diagnostics: [] });
+    expect(queryClient.getQueryData(daemonKeys.agentCommands("SAGA", "codex"))).toEqual(success);
+  });
+
+  it("keys the commands of each pair apart, under the key of the project", () => {
+    expect(daemonKeys.agentCommands("SAGA", "claude")).toEqual([...daemonKeys.project("SAGA"), "agent-commands", "claude"]);
+    expect(daemonKeys.agentCommands("SAGA", "codex")).not.toEqual(daemonKeys.agentCommands("SAGA", "claude"));
+    expect(daemonKeys.agentCommands("ACME", "claude")).not.toEqual(daemonKeys.agentCommands("SAGA", "claude"));
   });
 });
 

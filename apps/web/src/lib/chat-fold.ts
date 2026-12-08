@@ -235,9 +235,14 @@ function foldCommands(commands: readonly ChatCommand[], event: ChatEntry["event"
     return commands;
   }
 
+  return chatCommands(availableCommands);
+}
+
+/** The commands of the `availableCommands` items of an agent, as the chat log and New chat show them. */
+export function chatCommands(items: readonly unknown[]): ChatCommand[] {
   // The name of a command is its identity in the menu.
   const names = new Set<string>();
-  return availableCommands.flatMap(chatCommand).filter(({ name }) => {
+  return items.flatMap(chatCommand).filter(({ name }) => {
     if (names.has(name)) {
       return false;
     }

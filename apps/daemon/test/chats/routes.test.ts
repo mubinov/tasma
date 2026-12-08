@@ -2,7 +2,7 @@ import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
-import { openAgentDefaults, openAgentOptions } from "@tasma/engine";
+import { openAgentCommands, openAgentDefaults, openAgentOptions } from "@tasma/engine";
 import type {
   Chat,
   ChatEntry,
@@ -135,6 +135,7 @@ async function world(
     stderr: { write: (line: string) => errors.push(line) },
     defaults: openAgentDefaults(root),
     agentOptions: openAgentOptions(root),
+    agentCommands: openAgentCommands(root),
   });
   onTestFinished(async () => {
     await runner.close();

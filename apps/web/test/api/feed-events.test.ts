@@ -260,3 +260,34 @@ describe("the options of an agent", () => {
     expect(keysMatched({ kind: "config" }, agentSample)).toEqual(["claudeOptions", "codexOptions"]);
   });
 });
+
+describe("the commands of an agent in a project", () => {
+  const commandsSample = {
+    claudeCommands: daemonKeys.agentCommands("SAGA", "claude"),
+    codexCommands: daemonKeys.agentCommands("SAGA", "codex"),
+    otherProjectCommands: daemonKeys.agentCommands("ACME", "claude"),
+    claudeOptions: daemonKeys.agentOptions("claude"),
+  };
+
+  it("read again on an agent-commands event of their pair, and nothing else reads again", () => {
+    const keys = { ...sample, ...chatSample, ...commandsSample };
+
+    expect(keysMatched({ kind: "agent-commands", tag: "SAGA", agent: "claude" }, keys)).toEqual(["claudeCommands"]);
+  });
+
+  it("give an agent-commands event the exact filter of its pair alone", () => {
+    expect(filtersOf([{ kind: "agent-commands", tag: "SAGA", agent: "codex" }], FEED_MAPPINGS)).toEqual([
+      { queryKey: daemonKeys.agentCommands("SAGA", "codex"), exact: true },
+    ]);
+  });
+
+  it("read again on a project event of their project, also under the new tag of a rename", () => {
+    expect(keysMatched({ kind: "project", tag: "SAGA", change: "changed" }, commandsSample)).toEqual([
+      "claudeCommands",
+      "codexCommands",
+    ]);
+    expect(keysMatched({ kind: "project", tag: "OLD", change: "renamed", to: "ACME" }, commandsSample)).toEqual([
+      "otherProjectCommands",
+    ]);
+  });
+});

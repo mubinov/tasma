@@ -6,13 +6,14 @@ import {
   type ThreadMessageLike,
 } from "@assistant-ui/react";
 import { Menu } from "@base-ui/react/menu";
-import { Thread, type ThreadComponents } from "@kit/components/assistant-ui/elements/thread.aui";
+import { Thread, type ComposerPopoverProps, type ThreadComponents } from "@kit/components/assistant-ui/elements/thread.aui";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import type { ChatAgent, ProjectSummary } from "@tasma/protocol";
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { projectChatStartOptions, usePendingProjectChatStart } from "../api/mutations";
-import { agentOptionsQuery } from "../api/queries";
+import { agentCommandsQuery, agentOptionsQuery } from "../api/queries";
+import { chatCommands } from "../lib/chat-fold";
 import { chatAgentName, messageText } from "../lib/chat-messages";
 import { CHAT_HEADING_MARK, focusInView, KIT_INPUT, NEW_CHAT_MARK } from "../lib/focus-in-view";
 import { CaretDownIcon } from "../lib/icons";
@@ -41,6 +42,7 @@ import {
 } from "./control-classes";
 import { ProjectName } from "./project-select";
 import { RadioIndicator } from "./radio-indicator";
+import { SlashCommandMenu, type SlashCommandInput } from "./slash-command-menu";
 import { VoiceActions, VoiceBelow } from "./voice-input";
 
 const NO_PROJECTS = "No projects yet. Add one on the Projects screen.";
@@ -83,6 +85,8 @@ type NewChatExtras = {
    * removed.
    */
   dropped: DroppedPicks | null;
+  /** The `/` menu of the agent of the lists in the selected project. `available` is false while there is no list. */
+  commands: SlashCommandInput & { available: boolean };
   voice: ComposerVoice;
 };
 
@@ -258,6 +262,27 @@ function NewChatComposerStart(): ReactNode {
   );
 }
 
+/**
+ * The `/` menu of the composer, in the page in each state of the view, so that its live region and its Escape state
+ * stay. Its trigger turns on one frame after the mount at the earliest: WebKit can merge a live region and its first
+ * words that enter the page in one task, and then says nothing.
+ */
+function NewChatComposerPopover(props: ComposerPopoverProps): ReactNode {
+  const { commands } = useAuiState((s) => s.thread.extras) as NewChatExtras;
+  const [frameAfterMount, setFrameAfterMount] = useState(false);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      setFrameAfterMount(true);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  return <SlashCommandMenu {...props} {...commands} available={frameAfterMount && commands.available} />;
+}
+
 function NoWelcome(): null {
   return null;
 }
@@ -267,6 +292,7 @@ const NEW_CHAT_COMPONENTS: ThreadComponents = {
   ComposerStart: NewChatComposerStart,
   ComposerActionEnd: VoiceActions,
   ComposerBelow: VoiceBelow,
+  ComposerPopover: NewChatComposerPopover,
 };
 
 type NewChatThreadProps = {
@@ -335,6 +361,14 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
     configOptions: agent === undefined ? undefined : agentOptions?.data.options,
     sent: pending === undefined ? null : (pending.start.options ?? {}),
   });
+  const listsKnown = selected !== null && agent !== undefined;
+  // An empty tag and "claude" only fill the key: no read runs without a project and an agent.
+  const commandsAgent = agent ?? "claude";
+  const { data: agentCommands } = useQuery(
+    { ...agentCommandsQuery(client, selected ?? "", commandsAgent), enabled: listsKnown },
+    queryClient,
+  );
+  const commandList = listsKnown ? agentCommands?.data.commands : undefined;
   const headingId = useId();
   const pendingFocus = usePendingFocus();
   const voice = useComposerVoice(NEW_CHAT_DRAFT);
@@ -363,6 +397,13 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
       focusInView(headingRef.current);
     },
     dropped,
+    commands: {
+      agent: commandsAgent,
+      commands: chatCommands(commandList ?? []),
+      running: waiting,
+      available: commandList !== undefined,
+      noCommands: `No commands yet. ${chatAgentName(commandsAgent)} sends its commands after the first chat in this project.`,
+    },
     voice,
   };
   const runtime = useExternalStoreRuntime({

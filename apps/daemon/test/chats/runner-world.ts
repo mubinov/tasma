@@ -5,8 +5,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
 import type { ContentBlock, PromptResponse, SessionConfigOption } from "@agentclientprotocol/sdk";
-import { openAgentDefaults, openAgentOptions } from "@tasma/engine";
-import type { AgentOptionsStore } from "@tasma/engine";
+import { openAgentCommands, openAgentDefaults, openAgentOptions } from "@tasma/engine";
+import type { AgentCommandsStore, AgentOptionsStore } from "@tasma/engine";
 import type { AcpObject, ChatEvent, FeedEvent } from "@tasma/protocol";
 import type { AgentProcess } from "../../src/agents/acp.js";
 import type { AgentAdapter, AgentEnv, AgentLaunch } from "../../src/agents/adapter.js";
@@ -21,7 +21,18 @@ import { createProjectHost } from "../../src/projects/host.js";
 import { projectRoutes } from "../../src/projects/routes.js";
 import { taskRoutes } from "../../src/tasks/routes.js";
 import { WriteQueue } from "../../src/tasks/serialize.js";
-import { plant, projectConfig, projectsRoot, requestsOf, startTestServer, target, taskFile, taskText, until } from "../helpers.js";
+import {
+  plant,
+  projectConfig,
+  projectDir,
+  projectsRoot,
+  requestsOf,
+  startTestServer,
+  target,
+  taskFile,
+  taskText,
+  until,
+} from "../helpers.js";
 import type { TestServer } from "../helpers.js";
 import { fakeAgent } from "../agents/fake-agent.js";
 import type { FakeProcess, Script } from "../agents/fake-agent.js";
@@ -97,6 +108,8 @@ export type WorldOptions = {
   closeLimitMs?: number;
   /** Without it, the runner keeps the options of the agents in the file of the tree. */
   agentOptions?: AgentOptionsStore;
+  /** Without it, the runner keeps the commands of the agents in the file of each project. */
+  agentCommands?: AgentCommandsStore;
   /** Without it, the runner gives the limits of the chats to no state. */
   agentLimits?: AgentLimits;
 };
@@ -147,6 +160,7 @@ export async function world(options: WorldOptions = {}): Promise<World> {
     stderr: { write: (line: string) => errors.push(line) },
     defaults: openAgentDefaults(root),
     agentOptions: options.agentOptions ?? openAgentOptions(root),
+    agentCommands: options.agentCommands ?? openAgentCommands(root),
     publish,
     optionsWorkParent: workParent,
     agentLimits: options.agentLimits,
@@ -167,6 +181,11 @@ export async function plantDefaults(root: string, value: unknown): Promise<void>
 /** The file of the options that each agent sent at its last new session. */
 export function optionsFile(root: string): string {
   return join(root, "agent-options.json");
+}
+
+/** The file of the last command list that each agent sent in a chat of the project. */
+export function commandsFile(root: string, tag = "ALPHA"): string {
+  return join(projectDir(root, tag), "chats", "agent-commands.json");
 }
 
 /** A saved mode `default`: a new session keeps the mode that it opens in, with no start mode. */

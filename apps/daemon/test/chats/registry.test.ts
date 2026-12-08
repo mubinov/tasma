@@ -1238,6 +1238,78 @@ describe("a rename of the project of a live chat", () => {
   });
 });
 
+describe("work in the turns of a chat", () => {
+  it("runs after the writes called before it, in the turns of the task chat, with the tag", async () => {
+    const { chats, writes } = await world(await tree());
+    const live = await chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    const asked = watchTurns(writes);
+    const write = gate();
+    engineLog.appendsWait = write.wait;
+    const seen: { tag: string; seq: number }[] = [];
+
+    const appending = live.append(UPDATE);
+    const working = live.inTurns(async (tag) => {
+      seen.push({ tag, seq: live.chat.seq });
+      return 7;
+    });
+    expect(await stillPending(working)).toBe(true);
+    write.open();
+
+    await expect(working).resolves.toBe(7);
+    await appending;
+    expect(seen).toEqual([{ tag: "ALPHA", seq: 2 }]);
+    expect(asked()).toEqual([["ALPHA", taskKey("ALPHA", "ALPHA-1")], ["ALPHA", taskKey("ALPHA", "ALPHA-1")]]);
+  });
+
+  it("takes the turn of the tag alone for a project chat", async () => {
+    const { chats, writes } = await world(await tree());
+    const live = await chats.createProjectChat("ALPHA", { title: "Plan", agent: "codex", folder: "/srv/alpha" }, MESSAGE);
+    const asked = watchTurns(writes);
+
+    await expect(live.inTurns(async (tag) => tag)).resolves.toBe("ALPHA");
+
+    expect(asked()).toEqual([["ALPHA"]]);
+  });
+
+  it("gives the new tag to work that waited behind a rename of the project", async () => {
+    const root = await tree();
+    const held = holding("rename", "after");
+    const { chats, server } = await world(root, held.wrap);
+    const live = await chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+
+    const renaming = send(server, "POST", "/projects/ALPHA/rename", { tag: "BETA" });
+    await held.reached;
+    const working = live.inTurns(async (tag) => tag);
+    held.release();
+
+    expect((await renaming).status).toBe(200);
+    await expect(working).resolves.toBe("BETA");
+  });
+
+  it("refuses with chat-not-found after a delete of the project, and does not run the work", async () => {
+    const { chats, server } = await world(await tree());
+    const live = await chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    const work = vi.fn(async () => undefined);
+
+    expect((await send(server, "DELETE", "/projects/ALPHA")).status).toBe(200);
+
+    await expect(live.inTurns(work)).rejects.toMatchObject({ code: "chat-not-found" });
+    expect(work).not.toHaveBeenCalled();
+  });
+
+  it("makes the handle refuse once the work finds the chat gone, and keeps it after another fault", async () => {
+    const { chats } = await world(await tree());
+    const live = await chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+
+    await expect(live.inTurns(() => Promise.reject(new Error("the disk is full")))).rejects.toThrow("the disk is full");
+    await expect(live.append(UPDATE)).resolves.toMatchObject({ seq: 2 });
+
+    const gone = new TaskStoreError("project-not-found", "there is no directory for this project");
+    await expect(live.inTurns(() => Promise.reject(gone))).rejects.toBe(gone);
+    await expect(live.append(UPDATE)).rejects.toMatchObject({ code: "chat-not-found" });
+  });
+});
+
 describe("a delete under a live chat", () => {
   it("makes the handle refuse with chat-not-found after a delete of its project", async () => {
     const { chats, server } = await world(await tree());

@@ -31,6 +31,7 @@ export {
 } from "./chat.js";
 export type {
   AcpObject,
+  AgentCommands,
   AgentOptions,
   AgentState,
   AgentStateReply,

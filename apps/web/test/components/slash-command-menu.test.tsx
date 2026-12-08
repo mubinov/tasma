@@ -194,7 +194,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  useInput.setState({ agent: "claude", commands: COMMANDS, running: false });
+  useInput.setState({ agent: "claude", commands: COMMANDS, running: false, available: undefined, noCommands: undefined });
 });
 
 describe("the / menu opens", () => {
@@ -740,6 +740,34 @@ describe("the live region", () => {
     await user.type(field(), "/re");
     setInput({ running: true });
     expect(liveRegion().textContent).toBe("Commands closed. Claude is working.");
+  });
+});
+
+describe("a host that gives the list", () => {
+  it("opens nothing while the list is not available, and the field has no popover attributes", async () => {
+    await typed("/re", { available: false });
+
+    expect(listbox()).toBeNull();
+    expect(field().hasAttribute("aria-controls")).toBe(false);
+  });
+
+  it("opens at once when the list comes, and closes when it goes, which the live region says", async () => {
+    await typed("/re", { available: false });
+
+    setInput({ available: true });
+    expect(rowTexts()).toEqual(["/review", "/security-review"]);
+
+    setInput({ available: false });
+    expect(listbox()).toBeNull();
+    expect(liveRegion().textContent).toBe("Commands closed.");
+    expect(field().value).toBe("/re");
+  });
+
+  it("says its own text for an empty list", async () => {
+    await typed("/", { commands: [], noCommands: "No commands yet." });
+
+    expect(controlled()?.textContent).toBe("No commands yet.");
+    expect(liveRegion().textContent).toBe("No commands yet.");
   });
 });
 

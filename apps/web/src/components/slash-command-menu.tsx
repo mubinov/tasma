@@ -20,6 +20,10 @@ export type SlashCommandInput = {
   commands: readonly ChatCommand[];
   /** A turn runs. The menu does not open during a turn. */
   running: boolean;
+  /** False turns the trigger off, as a turn does. Absent, the menu is available. */
+  available?: boolean;
+  /** The text of the popover when the agent has no command. Absent, the text says that the agent sent none yet. */
+  noCommands?: string;
 };
 
 function commandKey({ name }: ChatCommand): string {
@@ -49,7 +53,7 @@ function commandRow({ name, description, hint }: ChatCommand): ReactNode {
 
 /** The menu of the commands and the skills of the agent, which `/` at the start of the message field opens. */
 export function SlashCommandMenu(
-  { card, onState, agent, commands, running }: ComposerPopoverProps & SlashCommandInput,
+  { card, onState, agent, commands, running, available = true, noCommands }: ComposerPopoverProps & SlashCommandInput,
 ): ReactNode {
   const name = chatAgentName(agent);
   const menu = menuCommands(agent, commands);
@@ -60,8 +64,8 @@ export function SlashCommandMenu(
       onState={onState}
       char="/"
       match={matchCommand}
-      enabled={!running}
-      closedWords={`Commands closed. ${name} is working.`}
+      enabled={!running && available}
+      closedWords={running ? `Commands closed. ${name} is working.` : "Commands closed."}
       items={menu}
       search={searchCommands}
       keyOf={commandKey}
@@ -71,7 +75,7 @@ export function SlashCommandMenu(
       insert={commandInsert}
       empty={(query) => {
         if (menu.length === 0) {
-          const words = `${name} has not sent its commands yet.`;
+          const words = noCommands ?? `${name} has not sent its commands yet.`;
           return { content: words, words };
         }
         return {

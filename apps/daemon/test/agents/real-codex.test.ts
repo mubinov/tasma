@@ -13,7 +13,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { AnyMessage } from "@agentclientprotocol/sdk";
-import { openAgentDefaults, openAgentOptions } from "@tasma/engine";
+import { openAgentCommands, openAgentDefaults, openAgentOptions } from "@tasma/engine";
 import type { ChatEvent } from "@tasma/protocol";
 import { spawnAgent } from "../../src/agents/acp.js";
 import type { AgentProcess } from "../../src/agents/acp.js";
@@ -92,6 +92,7 @@ async function world(
     projectIdleMs: options.projectIdleMs,
     defaults: openAgentDefaults(root),
     agentOptions: openAgentOptions(root),
+    agentCommands: openAgentCommands(root),
     optionsWorkParent: options.optionsWorkParent,
   });
   onTestFinished(() => runner.close());

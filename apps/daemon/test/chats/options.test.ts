@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk";
-import type { AgentDefaultsRead, AgentDefaultsStore, AgentOptionsStore } from "@tasma/engine";
+import { TaskStoreError } from "@tasma/engine";
+import type { AgentCommandsStore, AgentDefaultsRead, AgentDefaultsStore, AgentOptionsStore } from "@tasma/engine";
 import type { FeedEvent } from "@tasma/protocol";
 import type { LiveChat } from "../../src/chats/registry.js";
 import {
@@ -36,13 +37,28 @@ function optionsStore(failure?: Error) {
   return { store, kept };
 }
 
+const COMMANDS = [{ name: "review", description: "Review the changes" }];
+
+/** A store of the command lists whose save gives `save`, and the path of each project. */
+function commandsStore(save: AgentCommandsStore["save"] = async () => true): AgentCommandsStore {
+  return {
+    read: async () => ({ lists: {}, diagnostics: [] }),
+    save,
+    path: (tag) => `/home/alice/.tasma/projects/${tag}/chats/agent-commands.json`,
+  };
+}
+
 /**
  * The files over a defaults file whose read gives `read`, the lines that they
  * write on stderr, the events that they publish and the lists that they keep.
  */
 function filesOver(
   read: AgentDefaultsRead,
-  stores: { defaults?: Partial<AgentDefaultsStore>; agentOptions?: AgentOptionsStore } = {},
+  stores: {
+    defaults?: Partial<AgentDefaultsStore>;
+    agentOptions?: AgentOptionsStore;
+    agentCommands?: AgentCommandsStore;
+  } = {},
 ) {
   const lines: string[] = [];
   const published: FeedEvent[] = [];
@@ -50,6 +66,7 @@ function filesOver(
   const files = optionFiles({
     defaults: { path: DEFAULTS_PATH, read: async () => read, save: async () => undefined, ...stores.defaults },
     agentOptions: stores.agentOptions ?? store,
+    agentCommands: stores.agentCommands ?? commandsStore(),
     stderr: { write: (line: string) => lines.push(line) },
     publish: (event) => published.push(event),
   });
@@ -292,6 +309,68 @@ describe("keep", () => {
 
     expect(lines).toEqual([`tasma-daemon: ${OPTIONS_PATH}: the options of codex are not saved: EACCES: permission denied\n`]);
     expect(published).toEqual([]);
+  });
+});
+
+describe("keepCommands", () => {
+  it("saves the list of the agent for the project and publishes agent-commands", async () => {
+    const asked: unknown[] = [];
+    const agentCommands = commandsStore(async (...args) => {
+      asked.push(args);
+      return true;
+    });
+    const { files, lines, published } = filesOver(saved({}), { agentCommands });
+
+    await files.keepCommands("ALPHA", "codex", COMMANDS);
+
+    expect(asked).toEqual([["ALPHA", "codex", COMMANDS]]);
+    expect(published).toEqual([{ kind: "agent-commands", tag: "ALPHA", agent: "codex" }]);
+    expect(lines).toEqual([]);
+  });
+
+  it("publishes nothing when the stored list is equal", async () => {
+    const { files, lines, published } = filesOver(saved({}), { agentCommands: commandsStore(async () => false) });
+
+    await files.keepCommands("ALPHA", "claude", COMMANDS);
+
+    expect(published).toEqual([]);
+    expect(lines).toEqual([]);
+  });
+
+  it("writes one line on stderr for a write that fails, publishes nothing, and rejects with the failure", async () => {
+    const failure = new Error("EACCES: permission denied");
+    const agentCommands = commandsStore(() => Promise.reject(failure));
+    const { files, lines, published } = filesOver(saved({}), { agentCommands });
+
+    await expect(files.keepCommands("ALPHA", "claude", COMMANDS)).rejects.toBe(failure);
+
+    expect(lines).toEqual([
+      "tasma-daemon: /home/alice/.tasma/projects/ALPHA/chats/agent-commands.json: the commands of claude are not saved: EACCES: permission denied\n",
+    ]);
+    expect(published).toEqual([]);
+  });
+
+  it.each(["chat-not-found", "task-not-found", "project-not-found"] as const)(
+    "writes no line and rejects when the save is refused with %s",
+    async (code) => {
+      const failure = new TaskStoreError(code, "it is gone");
+      const agentCommands = commandsStore(() => Promise.reject(failure));
+      const { files, lines, published } = filesOver(saved({}), { agentCommands });
+
+      await expect(files.keepCommands("ALPHA", "claude", COMMANDS)).rejects.toBe(failure);
+
+      expect(lines).toEqual([]);
+      expect(published).toEqual([]);
+    },
+  );
+
+  it("writes a line for a refusal of the store that does not mean the chat is gone", async () => {
+    const failure = new TaskStoreError("project-invalid", "chats is a symbolic link");
+    const { files, lines } = filesOver(saved({}), { agentCommands: commandsStore(() => Promise.reject(failure)) });
+
+    await expect(files.keepCommands("ALPHA", "claude", COMMANDS)).rejects.toBe(failure);
+
+    expect(lines).toHaveLength(1);
   });
 });
 

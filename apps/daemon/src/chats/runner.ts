@@ -11,7 +11,13 @@ import { stat } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RequestPermissionRequest, SessionConfigOption } from "@agentclientprotocol/sdk";
 import { readProjectDeclaration, TaskStoreError } from "@tasma/engine";
-import type { AgentDefaultsStore, AgentOptionsEntry, AgentOptionsStore, TaskStoreErrorCode } from "@tasma/engine";
+import type {
+  AgentCommandsStore,
+  AgentDefaultsStore,
+  AgentOptionsEntry,
+  AgentOptionsStore,
+  TaskStoreErrorCode,
+} from "@tasma/engine";
 import { chatBusy } from "@tasma/protocol";
 import type {
   AcpObject,
@@ -481,7 +487,9 @@ export function createChatRunner(options: {
   defaults: AgentDefaultsStore;
   /** The options that each agent sent at its last new session. */
   agentOptions: AgentOptionsStore;
-  /** Where a write of the options or of the defaults of an agent is announced. */
+  /** The last command list that each agent sent in a chat of each project. */
+  agentCommands: AgentCommandsStore;
+  /** Where a write of the options, of the defaults or of the commands of an agent is announced. */
   publish?: Publish;
   /** How long `end` waits for a cancelled turn to end. */
   endGraceMs?: number;
@@ -494,7 +502,7 @@ export function createChatRunner(options: {
   /** Where each limit of a chat and each output of its main agent goes. */
   agentLimits?: AgentLimits;
 }): ChatRunner {
-  const { root, chats, adapters, env, defaults, agentOptions, publish, agentLimits } = options;
+  const { root, chats, adapters, env, defaults, agentOptions, agentCommands, publish, agentLimits } = options;
   const endGraceMs = options.endGraceMs ?? END_GRACE_MS;
   const jobHoldMs = options.jobHoldMs ?? JOB_HOLD_MS;
   const closeLimitMs = options.closeLimitMs ?? CLOSE_LIMIT_MS;
@@ -503,8 +511,8 @@ export function createChatRunner(options: {
   const idleLimit = options.idleLimit ?? (() => Promise.resolve(AGENT_STEP_IDLE_MS));
   const projectIdleMs = options.projectIdleMs ?? PROJECT_CHAT_IDLE_MS;
   const stderr = options.stderr ?? process.stderr;
-  const files = optionFiles({ root, defaults, agentOptions, stderr, publish });
-  /** The writes of the options of a new session that have not ended. */
+  const files = optionFiles({ root, defaults, agentOptions, agentCommands, stderr, publish });
+  /** The writes of the options of a new session and of the commands of a chat that have not ended. */
   const keeping = new Set<Promise<unknown>>();
   const runs = new Map<AnyLiveChat, Run>();
   /** Every agent process that has not exited, also of a chat that no longer runs, with its run. */
@@ -875,6 +883,10 @@ export function createChatRunner(options: {
           if (!run.ownTurnStopped) void setBackground(run, run.job, true);
         }
         void append(run, { kind: "update", update: adapter.filterUpdate(update) });
+        if (update.sessionUpdate === "available_commands_update") {
+          // The ACP connection gives this update only with an array of command objects.
+          keepCommands(run, update.availableCommands as Record<string, unknown>[]);
+        }
         noteLimit(run, signal);
         if (ownTurnPossible && run.background?.ownTurnEnded?.(update) === true) {
           run.ownTurnStopped = false;
@@ -986,6 +998,19 @@ export function createChatRunner(options: {
   /** Stores the options of a new session. The chat does not wait for the write; `close()` does. */
   function keep(agent: ChatAgent, configOptions: SessionConfigOption[]): void {
     const write: Promise<unknown> = files.keep(agent, configOptions).finally(() => keeping.delete(write));
+    keeping.add(write);
+  }
+
+  /**
+   * Stores the command list of the agent for the project of the chat, in the
+   * turns of the chat. The chat does not wait for the write; `close()` does.
+   */
+  function keepCommands(run: Run, commands: Record<string, unknown>[]): void {
+    const { live } = run;
+    const write: Promise<unknown> = live
+      .inTurns((tag) => files.keepCommands(tag, live.chat.agent, commands))
+      .catch(() => undefined)
+      .finally(() => keeping.delete(write));
     keeping.add(write);
   }
 

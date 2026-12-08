@@ -57,6 +57,7 @@ export const routes = {
   markProjectChatInactive: { method: "POST", template: "/projects/{project}/chats/{chat}/inactive" },
   readProjectChatItem: { method: "GET", template: "/projects/{project}/chats/{chat}/item" },
   readAgentOptions: { method: "GET", template: "/agents/{agent}/options" },
+  readAgentCommands: { method: "GET", template: "/projects/{project}/agents/{agent}/commands" },
   listWorkflows: { method: "GET", template: "/workflows" },
   createWorkflow: { method: "POST", template: "/workflows" },
   readWorkflow: { method: "GET", template: "/workflows/{workflow}" },

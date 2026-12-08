@@ -1,12 +1,12 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
-import { openAgentDefaults, openAgentOptions } from "@tasma/engine";
+import { openAgentCommands, openAgentDefaults, openAgentOptions } from "@tasma/engine";
 import type { AgentOptionsEntry } from "@tasma/engine";
-import type { AgentOptions, ChatAgent } from "@tasma/protocol";
+import type { AgentCommands, AgentOptions, ChatAgent } from "@tasma/protocol";
 import { agentRoutes } from "../../src/chats/agent-routes.js";
-import { failure, get, projectsRoot, startTestServer, success } from "../helpers.js";
+import { failure, get, plant, projectsRoot, startTestServer, success } from "../helpers.js";
 import { modelOption, modeOption } from "../agents/fake-agent.js";
-import { defaultsFile, optionsFile, plantDefaults } from "./runner-world.js";
+import { commandsFile, defaultsFile, optionsFile, plantDefaults } from "./runner-world.js";
 
 const WHEN = "2026-03-01T08:00:00.000Z";
 
@@ -16,12 +16,13 @@ async function plantOptions(root: string, value: unknown): Promise<void> {
   await writeFile(optionsFile(root), JSON.stringify(value));
 }
 
-/** A daemon serving the agent routes over a tree, the tree, and the refresh that the routes call. */
-async function serving() {
-  const root = await projectsRoot();
+/** A daemon serving the agent routes over a tree with a project of each tag, the tree, and the refresh it calls. */
+async function serving(...tags: string[]) {
+  const root = await projectsRoot(...tags);
   const refresh = vi.fn<(agent: ChatAgent, entry: AgentOptionsEntry | undefined) => void>();
   const server = await startTestServer(agentRoutes({
     options: openAgentOptions(root),
+    commands: openAgentCommands(root),
     defaults: openAgentDefaults(root),
     refresh,
   }));
@@ -176,5 +177,98 @@ describe("GET /agents/{agent}/options", () => {
     expect(broken.status).toBe(200);
     expect(write).not.toHaveBeenCalled();
     write.mockRestore();
+  });
+});
+
+describe("GET /projects/{project}/agents/{agent}/commands", () => {
+  const REVIEW = { name: "review", description: "Review the changes", input: { hint: "branch" } };
+  const STATUS = { name: "status", description: "Show the session status", input: null };
+
+  async function plantCommands(root: string, value: unknown): Promise<void> {
+    await plant(commandsFile(root), typeof value === "string" ? value : JSON.stringify(value));
+  }
+
+  it("answers the stored list of the agent in the project, as the file holds it", async () => {
+    const { root, server } = await serving("ALPHA");
+    await plantCommands(root, { claude: [REVIEW], codex: [STATUS, { name: 7 }] });
+
+    const response = await get(server, "/projects/ALPHA/agents/codex/commands");
+
+    expect(response.status).toBe(200);
+    await expect(success<AgentCommands>(response)).resolves.toEqual({
+      data: { agent: "codex", commands: [STATUS, { name: 7 }] },
+      diagnostics: [],
+    });
+  });
+
+  it("answers no commands for an agent with no stored list, and for a project with no file", async () => {
+    const { root, server } = await serving("ALPHA", "BETA");
+    await plantCommands(root, { claude: [REVIEW] });
+
+    await expect(success<AgentCommands>(await get(server, "/projects/ALPHA/agents/codex/commands"))).resolves.toEqual({
+      data: { agent: "codex", commands: [] },
+      diagnostics: [],
+    });
+    await expect(success<AgentCommands>(await get(server, "/projects/BETA/agents/claude/commands"))).resolves.toEqual({
+      data: { agent: "claude", commands: [] },
+      diagnostics: [],
+    });
+  });
+
+  it("answers no commands, with the diagnostic of the file, for a file that cannot be used", async () => {
+    const { root, server } = await serving("ALPHA");
+    await plantCommands(root, "{ claude");
+
+    const response = await get(server, "/projects/ALPHA/agents/claude/commands");
+
+    expect(response.status).toBe(200);
+    const { data, diagnostics } = await success<AgentCommands>(response);
+    expect(data).toEqual({ agent: "claude", commands: [] });
+    expect(diagnostics).toMatchObject([{ code: "config-unreadable", path: commandsFile(root) }]);
+  });
+
+  it("answers the list of the agent, with the diagnostic of an entry of another agent that cannot be used", async () => {
+    const { root, server } = await serving("ALPHA");
+    await plantCommands(root, { claude: [REVIEW], codex: "x" });
+
+    await expect(success<AgentCommands>(await get(server, "/projects/ALPHA/agents/claude/commands"))).resolves.toEqual({
+      data: { agent: "claude", commands: [REVIEW] },
+      diagnostics: [{ code: "config-unreadable", message: "the commands of codex are not usable", path: commandsFile(root) }],
+    });
+  });
+
+  it.each(["other", "__proto__"])("refuses the agent %s with agent-unknown", async (agent) => {
+    const { root, server } = await serving("ALPHA");
+    await plantCommands(root, { [agent]: [REVIEW] });
+
+    const response = await get(server, `/projects/ALPHA/agents/${agent}/commands`);
+
+    expect(response.status).toBe(404);
+    await expect(failure(response)).resolves.toEqual({
+      kind: "daemon",
+      code: "agent-unknown",
+      message: `Tasma knows no agent "${agent}"`,
+    });
+  });
+
+  it("refuses a project that does not exist with project-not-found, and a tag that is not valid with project-invalid", async () => {
+    const { server } = await serving("ALPHA");
+
+    const missing = await get(server, "/projects/GAMMA/agents/claude/commands");
+    const invalid = await get(server, "/projects/alpha/agents/claude/commands");
+
+    expect(missing.status).toBe(404);
+    await expect(failure(missing)).resolves.toMatchObject({ code: "project-not-found" });
+    expect(invalid.status).toBe(422);
+    await expect(failure(invalid)).resolves.toMatchObject({ code: "project-invalid" });
+  });
+
+  it("refuses a query", async () => {
+    const { server } = await serving("ALPHA");
+
+    const response = await get(server, "/projects/ALPHA/agents/claude/commands?fresh=1");
+
+    expect(response.status).toBe(400);
+    await expect(failure(response)).resolves.toMatchObject({ kind: "daemon", code: "malformed-request" });
   });
 });

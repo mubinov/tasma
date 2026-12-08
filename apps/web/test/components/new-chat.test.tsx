@@ -81,6 +81,24 @@ function viewHeading(): HTMLElement {
   return screen.getByRole("heading", { level: 2, name: "New chat" });
 }
 
+function listbox(): HTMLElement | null {
+  return screen.queryByRole("listbox", { name: "Commands" });
+}
+
+function rowTexts(): string[] {
+  return within(listbox()!).getAllByRole("option").map((row) => row.getAttribute("aria-label")!.split(", ")[0]!);
+}
+
+/** The element that the field names in `aria-controls`. */
+function controlled(): HTMLElement | null {
+  const id = field().getAttribute("aria-controls");
+  return id === null ? null : document.getElementById(id);
+}
+
+function liveRegion(): HTMLElement {
+  return document.querySelector<HTMLElement>('.aui-thread-viewport-footer > p[role="status"]')!;
+}
+
 function posts(stub: DashboardStub) {
   return stub.requests.filter(({ method }) => method === "POST");
 }
@@ -99,6 +117,8 @@ function isDocked(): boolean {
 
 /** A project is selected through the filter of the address, so a text is all the view needs. */
 const WITH_PROJECT = "/?new=1&project=SAGA";
+
+const CLAUDE_COMMANDS = "/projects/SAGA/agents/claude/commands";
 
 async function open(path: string, stub = startDaemon(), strict = false) {
   const router = await renderDashboard(stub, path, { strict });
@@ -1261,6 +1281,304 @@ describe("the Agent picker", () => {
     expect(document.activeElement).toBe(viewHeading());
     expect(words(line)).toHaveLength(1);
     expect(viewHeading().nextElementSibling?.textContent).toBe("Claude");
+  });
+
+  describe("and the / menu", () => {
+    const CODEX_COMMANDS = "/projects/SAGA/agents/codex/commands";
+
+    const CLAUDE_REPLY = successReply({ agent: "claude", commands: [{ name: "review", description: "Review the changes" }] });
+
+    const CODEX_REPLY = successReply({
+      agent: "codex",
+      commands: [
+        { name: "status", description: "Show the session status" },
+        { name: "logout", description: "Log out" },
+        { name: "plan", description: "Plan first" },
+      ],
+    });
+
+    function commandsDaemon(full: TransportReply, codex: TransportReply | Promise<TransportReply> = CODEX_REPLY) {
+      const stub = agentDaemon([CLAUDE, CODEX], full);
+      stub.replies[CLAUDE_COMMANDS] = CLAUDE_REPLY;
+      stub.replies[CODEX_COMMANDS] = codex;
+      return stub;
+    }
+
+    async function listed(stub: DashboardStub, path: string): Promise<void> {
+      await waitFor(() => {
+        expect(stub.paths).toContain(path);
+      });
+      await frame();
+    }
+
+    it("shows the list of Codex without logout and plan", async () => {
+      const stub = commandsDaemon(fullReply([CLAUDE, CODEX], "codex"));
+      const { user } = await open(WITH_PROJECT, stub);
+      await findTrigger("Agent Codex");
+      await listed(stub, CODEX_COMMANDS);
+
+      await user.type(field(), "/");
+
+      expect(rowTexts()).toEqual(["/status"]);
+    });
+
+    it("shows the list of the agent of a pick", async () => {
+      const stub = commandsDaemon(fullReply([CLAUDE, CODEX]));
+      const { user } = await open(WITH_PROJECT, stub);
+      await findTrigger("Agent Claude");
+      await listed(stub, CLAUDE_COMMANDS);
+
+      await pickValue(user, /^Agent /, "Codex");
+      await listed(stub, CODEX_COMMANDS);
+      await user.click(field());
+      await user.type(field(), "/");
+
+      expect(rowTexts()).toEqual(["/status"]);
+    });
+
+    it("closes and says that the commands closed when the agent moves, while the list of the new agent loads", async () => {
+      const stub = commandsDaemon(fullReply([CLAUDE, CODEX]), heldBack().reply);
+      const { user } = await open(WITH_PROJECT, stub);
+      await findTrigger("Agent Claude");
+      await listed(stub, CLAUDE_COMMANDS);
+      await user.type(field(), "/");
+      expect(rowTexts()).toEqual(["/review"]);
+
+      stub.replies[FULL] = fullReply([CLAUDE, CODEX], "codex");
+      await stub.send([{ kind: "config" }]);
+      await findTrigger("Agent Codex");
+
+      expect(listbox()).toBeNull();
+      expect(liveRegion().textContent).toBe("Commands closed.");
+      expect(document.activeElement).toBe(field());
+    });
+
+    it("stays closed after Escape for the same /, across a change of the agent and back", async () => {
+      const stub = commandsDaemon(fullReply([CLAUDE, CODEX]));
+      const { user } = await open(WITH_PROJECT, stub);
+      await findTrigger("Agent Claude");
+      await listed(stub, CLAUDE_COMMANDS);
+      await user.type(field(), "/");
+      await user.keyboard("{Escape}");
+      expect(listbox()).toBeNull();
+
+      await pickValue(user, /^Agent /, "Codex");
+      await listed(stub, CODEX_COMMANDS);
+      await pickValue(user, /^Agent /, "Claude");
+      await user.click(field());
+      await frame();
+
+      expect(field().value).toBe("/");
+      expect(listbox()).toBeNull();
+    });
+  });
+});
+
+describe("the / menu", () => {
+  const REVIEW = { name: "review", description: "Review the changes of the current branch" };
+
+  const INIT = { name: "init", description: "Write a file of instructions for this project", input: null };
+
+  const LIST = successReply({ agent: "claude", commands: [REVIEW, INIT] });
+
+  const OPEN_WORDS = "2 commands. /review, Review the changes of the current branch";
+
+  const EMPTY = "No commands yet. Claude sends its commands after the first chat in this project.";
+
+  const CHANGED = { kind: "agent-commands", tag: "SAGA", agent: "claude" } as const;
+
+  /** New chat of `path`, after it asked for the commands of Claude in SAGA, and one frame after that. */
+  async function withCommands(
+    reply: TransportReply | Promise<TransportReply>,
+    path = WITH_PROJECT,
+    replies: Record<string, TransportReply | Promise<TransportReply>> = {},
+  ) {
+    const opened = await open(path, startDaemon({ [CLAUDE_COMMANDS]: reply, ...replies }));
+    await waitFor(() => {
+      expect(opened.stub.paths).toContain(CLAUDE_COMMANDS);
+    });
+    await frame();
+    return opened;
+  }
+
+  it("opens with the list of the agent in the project, and a pick puts the command in the field", async () => {
+    const { user, stub } = await withCommands(LIST);
+
+    await user.type(field(), "/");
+
+    expect(rowTexts()).toEqual(["/review", "/init"]);
+    expect(liveRegion().textContent).toBe(OPEN_WORDS);
+    await user.keyboard("{Enter}");
+    expect(field().value).toBe("/review ");
+    expect(listbox()).toBeNull();
+    expect(posts(stub)).toEqual([]);
+  });
+
+  it("shows the empty text of New chat for an empty list, and the live region says it", async () => {
+    const { user } = await withCommands(successReply({ agent: "claude", commands: [] }));
+
+    await user.type(field(), "/");
+
+    expect(controlled()?.textContent).toBe(EMPTY);
+    expect(liveRegion().textContent).toBe(EMPTY);
+  });
+
+  it("opens nothing with no project selected, and the field has no popover attributes", async () => {
+    const { user, stub } = await open("/?new=1");
+
+    await user.type(field(), "/re");
+    await frame();
+
+    expect(listbox()).toBeNull();
+    expect(field().hasAttribute("aria-controls")).toBe(false);
+    expect(stub.paths.filter((path) => path.includes("/commands"))).toEqual([]);
+  });
+
+  it("opens nothing while a start waits", async () => {
+    const { user } = await withCommands(LIST, WITH_PROJECT, { [START_POST]: heldBack().reply });
+    await waiting(user);
+
+    await user.type(field(), "/");
+
+    expect(listbox()).toBeNull();
+    expect(controlled()).toBeNull();
+  });
+
+  it("opens nothing while the list loads, nor after a read that failed with no list before it", async () => {
+    const held = heldBack();
+    const { user } = await withCommands(held.reply);
+
+    await user.type(field(), "/");
+    expect(controlled()).toBeNull();
+
+    await act(async () => {
+      held.answer(refusalReply(404, { kind: "store", code: "project-not-found", message: "there is no SAGA" }));
+      await Promise.resolve();
+    });
+    await user.type(field(), "re");
+    expect(controlled()).toBeNull();
+  });
+
+  it("keeps the open popover and its list when the read after an event fails", async () => {
+    const { user, stub } = await withCommands(LIST);
+    await user.type(field(), "/");
+    const reads = stub.readsOf(CLAUDE_COMMANDS);
+
+    stub.replies[CLAUDE_COMMANDS] = refusalReply(500, { kind: "daemon", code: "internal", message: "the disk is gone" });
+    await stub.send([CHANGED]);
+    await waitFor(() => {
+      expect(stub.readsOf(CLAUDE_COMMANDS)).toBe(reads + 1);
+    });
+    await frame();
+
+    expect(rowTexts()).toEqual(["/review", "/init"]);
+  });
+
+  it("shows a new list of the agent with no reload, with the highlight on the same command", async () => {
+    const { user, stub } = await withCommands(LIST);
+    await user.type(field(), "/");
+    await user.keyboard("{ArrowDown}");
+
+    stub.replies[CLAUDE_COMMANDS] = successReply({ agent: "claude", commands: [{ name: "compact", description: "Make it shorter" }, REVIEW, INIT] });
+    await stub.send([CHANGED]);
+    await waitFor(() => {
+      expect(rowTexts()).toEqual(["/compact", "/review", "/init"]);
+    });
+    await frame();
+
+    expect(within(listbox()!).getByRole("option", { selected: true }).getAttribute("aria-label")).toMatch(/^\/init, /);
+  });
+
+  it("opens when the list comes while the focused field holds /rev, and the live region says the open text", async () => {
+    const held = heldBack();
+    const { user } = await withCommands(held.reply);
+    await user.type(field(), "/rev");
+    const region = liveRegion();
+    expect(region.textContent).toBe("");
+
+    await act(async () => {
+      held.answer(LIST);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(listbox()).not.toBeNull();
+    });
+
+    expect(liveRegion()).toBe(region);
+    expect(region.textContent).toBe("1 command. /review, Review the changes of the current branch");
+  });
+
+  it("opens one frame after the view opens with a /rev draft and the list in the cache, and says the open text", async () => {
+    const { user, router } = await withCommands(LIST);
+    await user.type(field(), "/rev");
+    await act(async () => {
+      await router.navigate({ to: "/settings" });
+    });
+    const frames: FrameRequestCallback[] = [];
+    const request = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => frames.push(callback));
+
+    await act(async () => {
+      await router.navigate({ to: "/", search: { new: "1", project: "SAGA" } });
+    });
+    await findField();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(field());
+    });
+
+    expect(field().value).toBe("/rev");
+    expect(listbox()).toBeNull();
+    expect(liveRegion().textContent).toBe("");
+    request.mockRestore();
+    act(() => {
+      for (const callback of frames.splice(0)) callback(performance.now());
+    });
+    await waitFor(() => {
+      expect(listbox()).not.toBeNull();
+    });
+    expect(liveRegion().textContent).toBe("1 command. /review, Review the changes of the current branch");
+  });
+
+  it("closes and says that the commands closed when the selected project leaves the list", async () => {
+    const { user, stub } = await withCommands(LIST);
+    await user.type(field(), "/");
+
+    stub.replies["/projects"] = successReply(PROJECTS.filter(({ tag }) => tag !== "SAGA"));
+    await stub.send([{ kind: "project", tag: "SAGA", change: "deleted" }]);
+    await waitFor(() => {
+      expect(listbox()).toBeNull();
+    });
+
+    expect(liveRegion().textContent).toBe("Commands closed.");
+    expect(field().value).toBe("/");
+  });
+
+  it("says nothing for a send while the popover shows the empty text", async () => {
+    const { user, stub } = await withCommands(successReply({ agent: "claude", commands: [] }), WITH_PROJECT, {
+      [START_POST]: heldBack().reply,
+    });
+    await user.type(field(), "/");
+    expect(liveRegion().textContent).toBe(EMPTY);
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(startBody(stub)).toEqual({ text: "/", client: CHAT_CLIENT });
+    });
+    await frame();
+
+    expect(controlled()).toBeNull();
+    expect(liveRegion().textContent).toBe(EMPTY);
+  });
+
+  it("shows the list of the selected project alone", async () => {
+    const { user } = await withCommands(LIST, WITH_PROJECT, {
+      "/projects/ACME/agents/claude/commands": successReply({ agent: "claude", commands: [{ name: "deploy", description: "Ship it" }] }),
+    });
+    await pickValue(user, /^Project/, "Acme ACME");
+    await user.click(field());
+
+    await user.type(field(), "/");
+
+    expect(rowTexts()).toEqual(["/deploy"]);
   });
 });
 

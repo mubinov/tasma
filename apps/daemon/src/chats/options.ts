@@ -1,16 +1,16 @@
 // The config options of the session of a chat: the rules of each agent, the
 // values that a session gets as it opens and their order, the fold of the
-// updates of the agent, and the files that keep a pick and the options of a
-// new session.
+// updates of the agent, and the files that keep a pick, the options of a new
+// session and the command list of an agent in a project.
 
 import type { SessionConfigOption, SessionUpdate } from "@agentclientprotocol/sdk";
-import { chatRecordPath, projectChatRecordPath } from "@tasma/engine";
-import type { AgentDefaultsRead, AgentDefaultsStore, AgentOptionsStore } from "@tasma/engine";
+import { chatRecordPath, projectChatRecordPath, TaskStoreError } from "@tasma/engine";
+import type { AgentCommandsStore, AgentDefaultsRead, AgentDefaultsStore, AgentOptionsStore } from "@tasma/engine";
 import { AGENT_OPTION_RULES, DAEMON_NAME, printable } from "@tasma/protocol";
 import type { AcpObject, ChatAgent, ChatEvent, Diagnostic } from "@tasma/protocol";
 import type { Publish } from "../events/feed.js";
 import { causeOf } from "../http/failure.js";
-import { isProjectChat } from "./registry.js";
+import { GONE, isProjectChat } from "./registry.js";
 import type { AnyLiveChat } from "./registry.js";
 
 type OptionValues = Readonly<Record<string, readonly string[]>>;
@@ -164,6 +164,12 @@ export type OptionFiles = {
    */
   keep(agent: ChatAgent, options: SessionConfigOption[]): Promise<boolean>;
   /**
+   * Stores the command list of the agent for the project, and publishes
+   * `agent-commands` when the list changed. A failed write gives a line on
+   * stderr, unless its refusal means that the chat is gone, and rejects.
+   */
+  keepCommands(tag: string, agent: ChatAgent, commands: Record<string, unknown>[]): Promise<void>;
+  /**
    * Writes an accepted pick to the chat, and to the defaults of the agent
    * unless the rules leave it unsaved. Gives a diagnostic for each file that a
    * write missed. A written default publishes `agent-options`.
@@ -175,10 +181,11 @@ export function optionFiles(options: {
   root?: string;
   defaults: AgentDefaultsStore;
   agentOptions: AgentOptionsStore;
+  agentCommands: AgentCommandsStore;
   stderr: { write(text: string): unknown };
   publish?: Publish;
 }): OptionFiles {
-  const { root, defaults, agentOptions, stderr, publish } = options;
+  const { root, defaults, agentOptions, agentCommands, stderr, publish } = options;
 
   function fileLine(path: string, message: string): void {
     stderr.write(`${DAEMON_NAME}: ${printable(`${path}: ${message}`)}\n`);
@@ -218,6 +225,19 @@ export function optionFiles(options: {
       }
       publish?.({ kind: "agent-options", agent });
       return true;
+    },
+
+    async keepCommands(tag, agent, commands) {
+      let changed;
+      try {
+        changed = await agentCommands.save(tag, agent, commands);
+      } catch (error) {
+        if (!(error instanceof TaskStoreError && GONE.has(error.code))) {
+          fileLine(agentCommands.path(tag), `the commands of ${agent} are not saved: ${causeOf(error)}`);
+        }
+        throw error;
+      }
+      if (changed) publish?.({ kind: "agent-commands", tag, agent });
     },
 
     async save(live, configId, value) {

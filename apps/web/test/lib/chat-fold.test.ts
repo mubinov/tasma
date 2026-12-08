@@ -2,6 +2,7 @@ import { CHAT_START, foldChat, type ChatEntry, type ChatEvent } from "@tasma/pro
 import { describe, expect, it } from "vitest";
 import {
   CHAT_VIEW_START,
+  chatCommands,
   foldChatEntries,
   type ChatAgentMessage,
   type ChatCommand,
@@ -1412,6 +1413,24 @@ describe("foldChatEntries: commands", () => {
     const view = foldEvents([commandsUpdate(REVIEW)]);
 
     expect(view.messages).toEqual([]);
+  });
+});
+
+describe("chatCommands", () => {
+  it("reads a stored list as the fold of a chat reads the same list", () => {
+    const items = [
+      { name: "review", description: "Review the open changes.", input: { hint: "optional instructions" } },
+      { name: "", description: "No name." },
+      null,
+      { name: "review", description: "Another review." },
+      { name: "init", description: "Write a file of instructions for this project.", input: null },
+    ];
+
+    expect(chatCommands(items)).toEqual<ChatCommand[]>([
+      { name: "review", description: "Review the open changes.", hint: "optional instructions" },
+      { name: "init", description: "Write a file of instructions for this project." },
+    ]);
+    expect(chatCommands(items)).toEqual(foldEvents([commandsUpdate(...items)]).commands);
   });
 });
 

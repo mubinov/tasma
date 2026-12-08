@@ -1,4 +1,5 @@
 import type {
+  AgentCommands,
   AgentOptions,
   AgentStateReply,
   Chat,
@@ -230,6 +231,12 @@ export type Client = {
    * comes with an `agent-options` event.
    */
   readAgentOptions(agent: ChatAgent): Promise<Success<AgentOptions>>;
+  /**
+   * The last command list that the agent sent in a chat of the project. Refused
+   * with `agent-unknown` for an agent that Tasma does not know. A new list comes
+   * with an `agent-commands` event.
+   */
+  readAgentCommands(tag: string, agent: ChatAgent): Promise<Success<AgentCommands>>;
   listWorkflows(): Promise<Success<string[]>>;
   createWorkflow(input: WorkflowInput): Promise<Success<Workflow>>;
   readWorkflow(name: string): Promise<Success<Workflow>>;
@@ -443,6 +450,7 @@ export function createClient(transport: Transport): Client {
     readProjectChatItem: (tag, chat) =>
       call<ProjectChatListItem>(routes.readProjectChatItem, { project: tag, chat }),
     readAgentOptions: (agent) => call<AgentOptions>(routes.readAgentOptions, { agent }),
+    readAgentCommands: (tag, agent) => call<AgentCommands>(routes.readAgentCommands, { project: tag, agent }),
     listWorkflows: () => call<string[]>(routes.listWorkflows, {}),
     createWorkflow: (input) => call<Workflow>(routes.createWorkflow, {}, { body: input }),
     readWorkflow: (name) => call<Workflow>(routes.readWorkflow, { workflow: name }),

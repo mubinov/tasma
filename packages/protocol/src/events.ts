@@ -13,7 +13,10 @@ import type { ChatAgent, ChatStatus } from "./chat.js";
  * is the `chat` event of a chat of a project. It never carries the text, and a
  * rename or a delete of its project sends none. An `agent-options` event comes
  * at each write of the stored options of the agent and of its saved defaults;
- * a hand edit of either file sends none.
+ * a hand edit of either file sends none. An `agent-commands` event comes at each
+ * write of the stored command list of an agent in a project. A list equal to
+ * the stored one, a hand edit of the file, and a rename or a delete of the
+ * project send none.
  */
 export type FeedEvent
   = | { kind: "task"; tag: string; id: string; change: "created" | "changed" | "deleted" }
@@ -23,7 +26,8 @@ export type FeedEvent
     | ({ kind: "project-chat"; tag: string; chat: number } & ChatStatus)
     | { kind: "config" }
     | { kind: "workflow"; name: string; change: "created" | "changed" | "deleted" }
-    | { kind: "agent-options"; agent: ChatAgent };
+    | { kind: "agent-options"; agent: ChatAgent }
+    | { kind: "agent-commands"; tag: string; agent: ChatAgent };
 
 /**
  * The answer to a read of the feed.

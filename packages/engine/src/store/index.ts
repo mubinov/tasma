@@ -1,3 +1,5 @@
+export { openAgentCommands } from "./agent-commands.js";
+export type { AgentCommandsRead, AgentCommandsStore } from "./agent-commands.js";
 export { openAgentDefaults } from "./agent-defaults.js";
 export type { AgentDefaults, AgentDefaultsRead, AgentDefaultsStore } from "./agent-defaults.js";
 export { openAgentLimits } from "./agent-limits.js";

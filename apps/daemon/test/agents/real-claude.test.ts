@@ -11,7 +11,7 @@ import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { AnyMessage } from "@agentclientprotocol/sdk";
-import { openAgentDefaults, openAgentOptions } from "@tasma/engine";
+import { openAgentCommands, openAgentDefaults, openAgentOptions } from "@tasma/engine";
 import type { ChatEvent } from "@tasma/protocol";
 import { spawnAgent } from "../../src/agents/acp.js";
 import type { AgentProcess } from "../../src/agents/acp.js";
@@ -55,7 +55,18 @@ async function world(
   const chats = createChatRegistry({ root, host, writes: new WriteQueue() });
   const defaults = openAgentDefaults(root);
   const agentOptions = openAgentOptions(root);
-  const runner = createChatRunner({ root, chats, adapters: [adapter], env, idleLimit, defaults, agentOptions, spawn });
+  const agentCommands = openAgentCommands(root);
+  const runner = createChatRunner({
+    root,
+    chats,
+    adapters: [adapter],
+    env,
+    idleLimit,
+    defaults,
+    agentOptions,
+    agentCommands,
+    spawn,
+  });
   onTestFinished(() => runner.close());
   return { runner, folder, root };
 }

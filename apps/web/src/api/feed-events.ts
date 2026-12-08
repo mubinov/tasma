@@ -53,6 +53,8 @@ export const FEED_MAPPINGS: FeedMappings = {
   ],
   // The stored options of the agent and its saved defaults give the start values.
   "agent-options": ({ agent }) => [{ queryKey: daemonKeys.agentOptions(agent), exact: true }],
+  // A rename and a delete of the project send none; the `project` event reads again what is under the project.
+  "agent-commands": ({ tag, agent }) => [{ queryKey: daemonKeys.agentCommands(tag, agent), exact: true }],
 };
 
 /**

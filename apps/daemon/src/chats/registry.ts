@@ -126,6 +126,15 @@ export type LiveChat<C extends Chat | ProjectChat = Chat> = {
    * of the chat.
    */
   setInactive(): Promise<void>;
+  /**
+   * Runs `work` in the turns of the chat, after every write called on the
+   * handle before it, with the tag of the turn: work that waited behind a
+   * rename gets the new tag. A chat that is gone refuses with `chat-not-found`
+   * and does not run `work`. A refusal of `work` that means the chat is gone
+   * (`GONE`) makes the handle forget the chat. `work` must not call a write of
+   * this handle: that write waits for `work`, so neither ends.
+   */
+  inTurns<T>(work: (tag: string) => Promise<T>): Promise<T>;
   /** Resolves when every write called on the handle before it has ended, whether it failed or not. */
   written(): Promise<void>;
   /** Takes no turn, so a read never waits for a write. */
@@ -278,7 +287,7 @@ function trackAnswers(answers: Answers, event: ChatEvent): void {
 }
 
 /** The refusals that mean, inside the turns of a chat, that the chat is gone: no rename or delete runs then. */
-const GONE: ReadonlySet<TaskStoreErrorCode> = new Set(["chat-not-found", "task-not-found", "project-not-found"]);
+export const GONE: ReadonlySet<TaskStoreErrorCode> = new Set(["chat-not-found", "task-not-found", "project-not-found"]);
 
 export function assertChatNumber(chat: number): void {
   if (!Number.isSafeInteger(chat) || chat < 1) throw new TaskStoreError("chat-not-found", "this is not a chat number");
@@ -475,6 +484,13 @@ class Live<K extends ChatKind> implements LiveChat<K["chat"]> {
     });
   }
 
+  inTurns<T>(work: (tag: string) => Promise<T>): Promise<T> {
+    return this.#queued(() => {
+      this.#assertPresent();
+      return work(this.#tag);
+    });
+  }
+
   async written(): Promise<void> {
     await this.#writes;
   }
@@ -565,7 +581,7 @@ class Live<K extends ChatKind> implements LiveChat<K["chat"]> {
    * ask for its turns again.
    */
   #queued<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.#writes.then(() => this.#inTurns(work));
+    const run = this.#writes.then(() => this.#inPlaceTurns(work));
     this.#writes = run.catch(() => undefined);
     return run;
   }
@@ -575,7 +591,7 @@ class Live<K extends ChatKind> implements LiveChat<K["chat"]> {
    * a rename ends with the turns of the old tag, so the turns are then taken
    * again for the new one.
    */
-  async #inTurns<T>(work: () => Promise<T>): Promise<T> {
+  async #inPlaceTurns<T>(work: () => Promise<T>): Promise<T> {
     for (;;) {
       const tag = this.#tag;
       const done = await this.#context.writes.runAll(this.#context.place.turns(tag, this.#record), async () =>

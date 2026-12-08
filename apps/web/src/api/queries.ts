@@ -45,6 +45,7 @@ export const daemonKeys = {
   taskChats: (tag: string, id: string) => [...daemonKeys.task(tag, id), "chats"] as const,
   chat: (tag: string, id: string, chat: number) => [...daemonKeys.taskChats(tag, id), chat] as const,
   projectChat: (tag: string, chat: number) => [...daemonKeys.project(tag), "chats", chat] as const,
+  agentCommands: (tag: string, agent: ChatAgent) => [...daemonKeys.project(tag), "agent-commands", agent] as const,
   // "search" is no task id, which is always `<TAG>-<number>`.
   taskSearches: (tag: string) => [...daemonKeys.tasks(tag), "search"] as const,
   taskSearch: (tag: string, q: string) => [...daemonKeys.taskSearches(tag), q] as const,
@@ -166,6 +167,13 @@ export function agentOptionsQuery(client: Client, agent: ChatAgent) {
   return queryOptions({
     queryKey: daemonKeys.agentOptions(agent),
     queryFn: () => client.readAgentOptions(agent),
+  });
+}
+
+export function agentCommandsQuery(client: Client, tag: string, agent: ChatAgent) {
+  return queryOptions({
+    queryKey: daemonKeys.agentCommands(tag, agent),
+    queryFn: () => client.readAgentCommands(tag, agent),
   });
 }
 

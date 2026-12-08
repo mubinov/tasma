@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import { createClient, ProtocolError, TransportError } from "@tasma/protocol";
 import type {
   Chat,
+  ChatAgent,
   Client,
   CommentHeader,
   Failure,
@@ -367,6 +368,18 @@ const invocations: Invocation[] = [
     send: (client) => client.readAgentOptions("claude"),
     method: "GET",
     path: "/agents/claude/options",
+  },
+  {
+    name: "readAgentCommands",
+    send: (client) => client.readAgentCommands("SAGA", "codex"),
+    method: "GET",
+    path: "/projects/SAGA/agents/codex/commands",
+  },
+  {
+    name: "readAgentCommands with segments that need encoding",
+    send: (client) => client.readAgentCommands("a b", "c d?" as ChatAgent),
+    method: "GET",
+    path: "/projects/a%20b/agents/c%20d%3F/commands",
   },
   {
     name: "startProjectChat",

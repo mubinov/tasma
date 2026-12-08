@@ -229,6 +229,11 @@ export function projectChatsPath(paths: ProjectPaths): string {
   return join(paths.chats, "project");
 }
 
+/** The file of the last command list that each agent sent in a chat of the project. */
+export function agentCommandsPath(paths: ProjectPaths): string {
+  return join(paths.chats, "agent-commands.json");
+}
+
 /**
  * The temp file one write renames over `target`. It sits in the directory of the
  * target, so the rename stays on one filesystem, and its random component gives

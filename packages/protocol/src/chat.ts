@@ -217,6 +217,13 @@ export function isChatAgent(name: string): name is ChatAgent {
  */
 export type AgentOptions = { agent: ChatAgent; options: AcpObject[]; updated?: string };
 
+/**
+ * The `availableCommands` items of the last `available_commands_update` that a
+ * chat of the project got from the agent, as the agent sent them. Empty when no
+ * chat of the project sent a list.
+ */
+export type AgentCommands = { agent: ChatAgent; commands: AcpObject[] };
+
 /** `started` is false when the answer is a chat that the task already had. */
 export type ChatStart = { chat: Chat; started: boolean };
 

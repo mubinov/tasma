@@ -12,6 +12,7 @@ import type { Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { parseArgs } from "node:util";
 import {
+  openAgentCommands,
   openAgentDefaults,
   openAgentLimits,
   openAgentOptions,
@@ -270,6 +271,7 @@ export async function startDaemon(options: {
   const chats = createChatRegistry({ root, host, writes, publish: publishChat, stderr });
   const defaults = openAgentDefaults(root);
   const agentOptions = openAgentOptions(root);
+  const agentCommands = openAgentCommands(root);
   const agentLimits = await openAgentLimitState({ store: openAgentLimits(root), stderr });
   const adapters = AGENT_ADAPTERS;
   const runner = createChatRunner({
@@ -281,6 +283,7 @@ export async function startDaemon(options: {
     stderr,
     defaults,
     agentOptions,
+    agentCommands,
     publish,
     agentLimits,
   });
@@ -311,6 +314,7 @@ export async function startDaemon(options: {
     ...chatListRoutes({ root, host, chats }),
     ...agentRoutes({
       options: agentOptions,
+      commands: agentCommands,
       defaults,
       refresh: (agent, entry) => runner.refreshOptions(agent, entry),
     }),
