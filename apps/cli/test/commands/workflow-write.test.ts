@@ -121,6 +121,227 @@ describe("workflow create", () => {
   });
 });
 
+describe("the YAML form of --step", () => {
+  const REQUIRED = "{name: one, owner: agent, file: /docs/one.md, agent: codex, agent_required: true}";
+
+  it("sends the step and a required agent", async () => {
+    expect(await sent(["create", "flow-a", "--step", REQUIRED], { [CREATED]: WRITTEN })).toEqual({
+      name: "flow-a",
+      steps: [{ name: "one", owner: "agent", file: "/docs/one.md" }],
+      step_agents: { one: { agent: "codex", agent_required: true } },
+    });
+  });
+
+  it("sends a preferred agent alone, also where agent_required is false", async () => {
+    for (const value of [
+      "{name: one, owner: agent, file: /docs/one.md, agent: claude}",
+      "{name: one, owner: agent, file: /docs/one.md, agent: claude, agent_required: false}",
+    ]) {
+      expect(await sent(["create", "flow-a", "--step", value], { [CREATED]: WRITTEN }), value).toEqual({
+        name: "flow-a",
+        steps: [{ name: "one", owner: "agent", file: "/docs/one.md" }],
+        step_agents: { one: { agent: "claude" } },
+      });
+    }
+  });
+
+  it("reads the JSON form", async () => {
+    const value = '{"name": "one", "owner": "human", "file": "/docs/one.md", "agent": "codex"}';
+
+    expect(await sent(["create", "flow-a", "--step", value], { [CREATED]: WRITTEN })).toEqual({
+      name: "flow-a",
+      steps: [{ name: "one", owner: "human", file: "/docs/one.md" }],
+      step_agents: { one: { agent: "codex" } },
+    });
+  });
+
+  it("mixes the two forms in the order of the flags", async () => {
+    const args = [
+      "create", "flow-a",
+      "--step", "a:one,human,/docs/one.md",
+      "--step", "{name: 'a:two', owner: agent, file: /docs/two.md, agent: codex}",
+      "--step", "a:three,agent,/docs/three.md",
+    ];
+
+    expect(await sent(args, { [CREATED]: WRITTEN })).toEqual({
+      name: "flow-a",
+      steps: [
+        { name: "a:one", owner: "human", file: "/docs/one.md" },
+        { name: "a:two", owner: "agent", file: "/docs/two.md" },
+        { name: "a:three", owner: "agent", file: "/docs/three.md" },
+      ],
+      step_agents: { "a:two": { agent: "codex" } },
+    });
+  });
+
+  it("makes a relative file absolute, and keeps a ~/ file and a quoted file that holds a comma", async () => {
+    const args = [
+      "create", "flow-a",
+      "--step", "{name: one, owner: agent, file: steps/one.md}",
+      "--step", "{name: two, owner: agent, file: ~/steps/two.md}",
+      "--step", "{name: three, owner: agent, file: \"/steps/a, b.md\"}",
+    ];
+
+    expect(await sent(args, { [CREATED]: WRITTEN })).toEqual({
+      name: "flow-a",
+      steps: [
+        { name: "one", owner: "agent", file: `${CWD}/steps/one.md` },
+        { name: "two", owner: "agent", file: "~/steps/two.md" },
+        { name: "three", owner: "agent", file: "/steps/a, b.md" },
+      ],
+    });
+  });
+
+  it("sends a step named __proto__ as an entry of its own", async () => {
+    const { bodies } = await runWorkflow(
+      ["create", "flow-a", "--step", "{name: __proto__, owner: agent, file: /x.md, agent: codex}"],
+      { [CREATED]: WRITTEN },
+    );
+
+    expect(JSON.stringify(bodies.at(-1))).toContain('"step_agents":{"__proto__":{"agent":"codex"}}');
+  });
+
+  it("sends null for agent: null and agent: ~ on edit", async () => {
+    for (const agent of ["null", "~"]) {
+      const value = `{name: one, owner: agent, file: /x.md, agent: ${agent}}`;
+
+      expect(await sent(["edit", "flow-a", "--step", value], { [UPDATED]: WRITTEN }), value).toEqual({
+        steps: [{ name: "one", owner: "agent", file: "/x.md" }],
+        step_agents: { one: null },
+      });
+    }
+  });
+
+  it("sends a new agent on edit", async () => {
+    const args = ["edit", "flow-a", "--step", "one,human,/one.md", "--step", "{name: two, owner: agent, file: /two.md, agent: claude}"];
+
+    expect(await sent(args, { [UPDATED]: WRITTEN })).toEqual({
+      steps: [
+        { name: "one", owner: "human", file: "/one.md" },
+        { name: "two", owner: "agent", file: "/two.md" },
+      ],
+      step_agents: { two: { agent: "claude" } },
+    });
+  });
+
+  it("sends no step_agents key for a step that states no agent, in either form", async () => {
+    const args = ["edit", "flow-a", "--step", "one,agent,/one.md", "--step", "{name: two, owner: agent, file: /two.md}"];
+
+    expect(await sent(args, { [UPDATED]: WRITTEN })).toEqual({
+      steps: [
+        { name: "one", owner: "agent", file: "/one.md" },
+        { name: "two", owner: "agent", file: "/two.md" },
+      ],
+    });
+  });
+
+  it("reports an agent the daemon refuses, at exit 1", async () => {
+    const message = 'the agent of the step "one" must be an agent that Tasma runs: claude, codex';
+    const { code, out, err } = await runWorkflow(
+      ["edit", "flow-a", "--step", "{name: one, owner: agent, file: /x.md, agent: robot}"],
+      { [UPDATED]: { ok: false, error: { kind: "store", code: "workflow-change-invalid", message } } },
+    );
+
+    expect(code).toBe(1);
+    expect(out).toBe("");
+    expect(err).toBe(`tasma: store/workflow-change-invalid: ${message}\n`);
+  });
+
+  it("refuses a value the parser faults, before it reaches a daemon", async () => {
+    const tag = "{name: one, owner: agent, file: !draft.md}";
+    const open = "{name: one, owner: agent";
+
+    for (const verb of ["create", "edit"]) {
+      await refuses(
+        [verb, "flow-a", "--step", tag],
+        `--step cannot be read as YAML: Unresolved tag: !draft.md at line 1, column 33: ${tag}`,
+      );
+      await refuses(
+        [verb, "flow-a", "--step", open],
+        `--step cannot be read as YAML: Flow map must end with a } at line 1, column 25: ${open}`,
+      );
+    }
+  });
+
+  it("refuses a value that is more than one flow mapping", async () => {
+    const value = "{name: one}: two";
+
+    await refuses(["create", "flow-a", "--step", value], `--step needs one YAML flow mapping: ${value}`);
+  });
+
+  it("refuses a key other than the five keys, and names the first one", async () => {
+    const cases: [string, string][] = [
+      ["{name: one, owner: agent, file: /x.md, model: opus}", "model"],
+      ["{name: one, owner: agent, file: /a, b.md}", "b.md"],
+      ["{name: one, owner: agent, file: /x.md, [agent]: codex}", "[agent]"],
+      ["{name:one,owner:agent,file:/x.md}", "name:one"],
+      ["{name: one, owner: agent, file:/x.md}", "file:/x.md"],
+      ["{\"name\": \"one\", \"owner\": \"agent\", \"file\": \"/x.md\", \"agnt\": \"codex\"}", "agnt"],
+      ["{name: one, owner: agent, file: /x.md, 7: codex}", "7"],
+      ["{: codex, name: one, owner: agent, file: /x.md}", ""],
+    ];
+
+    for (const [value, key] of cases) {
+      await refuses(
+        ["create", "flow-a", "--step", value],
+        `--step takes only the keys name, owner, file, agent and agent_required, not "${key}": ${value}`,
+      );
+    }
+  });
+
+  it("refuses a name, an owner or a file that is absent, not a string or empty", async () => {
+    const cases: [string, string][] = [
+      ["{owner: agent, file: /x.md}", "name"],
+      ["{name: 1, owner: agent, file: /x.md}", "name"],
+      ["{name: \"\", owner: agent, file: /x.md}", "name"],
+      ["{name: one, file: /x.md}", "owner"],
+      ["{name: one, owner: true, file: /x.md}", "owner"],
+      ["{name: one, owner: agent}", "file"],
+      ["{name: one, owner: agent, file: ''}", "file"],
+      ["{name: one, owner: agent, file: [a]}", "file"],
+    ];
+
+    for (const [value, key] of cases) {
+      await refuses(["create", "flow-a", "--step", value], `--step needs ${key} as a string that is not empty: ${value}`);
+    }
+  });
+
+  it("refuses an agent that is not a string that is not empty, and not an explicit null", async () => {
+    for (const agent of [", agent: 7", ", agent: \"\"", ", agent:", ", agent: ", ", agent", ", agent: NULL", ", agent: Null", ", agent: [codex]"]) {
+      const value = `{name: one, owner: agent, file: /x.md${agent}}`;
+
+      for (const verb of ["create", "edit"]) {
+        await refuses(
+          [verb, "flow-a", "--step", value],
+          `--step needs agent as a string that is not empty, or as null: ${value}`,
+        );
+      }
+    }
+  });
+
+  it("refuses an agent_required that is not a boolean, or that has no agent", async () => {
+    const notBoolean = "{name: one, owner: agent, file: /x.md, agent: codex, agent_required: yes}";
+
+    await refuses(["create", "flow-a", "--step", notBoolean], `--step needs agent_required as true or false: ${notBoolean}`);
+
+    for (const value of [
+      "{name: one, owner: agent, file: /x.md, agent_required: true}",
+      "{name: one, owner: agent, file: /x.md, agent_required: false}",
+      "{name: one, owner: agent, file: /x.md, agent: null, agent_required: true}",
+    ]) {
+      await refuses(["edit", "flow-a", "--step", value], `--step states agent_required without an agent: ${value}`);
+    }
+  });
+
+  it("refuses a relative file where the working directory could not be read", async () => {
+    await refuses(
+      ["create", "flow-a", "--step", "{name: one, owner: agent, file: one.md}"],
+      "the working directory could not be read; state --step as an absolute path",
+      { cwd: "" },
+    );
+  });
+});
+
 describe("workflow edit", () => {
   it("sends only the fields that were typed, and prints the name", async () => {
     const { code, out, seen, bodies } = await runWorkflow(["edit", "flow-a", "--title", "Flow B"], { [UPDATED]: WRITTEN });
@@ -290,8 +511,28 @@ describe("every workflow write", () => {
     const created = await runWorkflow(["create", "--help"]);
     const edited = await runWorkflow(["edit", "--help"]);
 
-    expect(created.out).toContain("--step <name>,<owner>,<file>");
+    expect(created.out).toContain("--step <step>");
     expect(created.out).not.toContain("replaces the stored one");
     expect(edited.out).toContain("A step; repeat it for every step, in order; the list replaces the stored one.");
+  });
+
+  it("names the two forms of --step, the five keys and the quote rule in the help of create and edit", async () => {
+    for (const verb of ["create", "edit"]) {
+      const { out } = await runWorkflow([verb, "--help"]);
+
+      expect(out, verb).toContain("<name>,<owner>,<file>");
+      expect(out, verb).toContain("{name: <name>, owner: <owner>, file: <file>, agent: <agent>, agent_required: true}");
+      expect(out, verb).toContain("agent and agent_required are optional");
+      expect(out, verb).toContain("Quote a value that holds");
+    }
+  });
+
+  it("says how a step keeps and removes its agent in the help of edit alone", async () => {
+    const created = await runWorkflow(["create", "--help"]);
+    const edited = await runWorkflow(["edit", "--help"]);
+    const rule = "A step that states no agent keeps its stored agent; agent: null removes it.";
+
+    expect(created.out).not.toContain(rule);
+    expect(edited.out).toContain(rule);
   });
 });

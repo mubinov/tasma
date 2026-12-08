@@ -333,11 +333,21 @@ describe("the built executables", () => {
 
     // The manifest beside the built daemon, because that is what names the
     // executable, and one entry in the CLI's dependency root pointing at it. The
-    // CLI's own dependencies are inlined by its build, so nothing else belongs
-    // there and an undeclared dependency still fails.
+    // CLI's build inlines the workspace packages and leaves its other
+    // dependencies external, so the root also links each of those the CLI
+    // declares, and an undeclared dependency still fails.
     copyFileSync(join(workspaceRoot, DAEMON, "package.json"), join(outRoot, DAEMON, "package.json"));
     mkdirSync(join(outRoot, CLI, "node_modules", "@tasma"), { recursive: true });
     symlinkSync(join(outRoot, DAEMON), join(outRoot, CLI, "node_modules", "@tasma", "daemon"), "dir");
+
+    for (const [name, range] of Object.entries(readManifest(CLI).dependencies ?? {})) {
+      if (range.startsWith("workspace:")) continue;
+
+      const link = join(outRoot, CLI, "node_modules", name);
+
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(join(workspaceRoot, CLI, "node_modules", name), link, "dir");
+    }
   }, 30_000);
 
   afterAll(() => {

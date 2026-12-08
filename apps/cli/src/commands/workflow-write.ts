@@ -5,7 +5,8 @@
 // second copy of any of those rules here could disagree with it.
 
 import { parseArgs } from "node:util";
-import type { StepInput, StepOwner, WorkflowChange, WorkflowInput } from "@tasma/protocol";
+import type { StepAgent, StepInput, StepOwner, WorkflowChange, WorkflowInput } from "@tasma/protocol";
+import { isMap, isScalar, parseDocument } from "yaml";
 import { attempt, refuseAnswer } from "../failure.js";
 import { fieldsOf } from "../output.js";
 import { isPathComponent, reportUsage, wireText } from "../shell.js";
@@ -33,15 +34,20 @@ const DELETE_OPTIONS = { ...HELP_OPTION } as const satisfies Options;
 
 const INSTALL_OPTIONS = { ...HELP_OPTION } as const satisfies Options;
 
-const STEP_FLAG = "      --step <name>,<owner>,<file>";
+const STEP_FLAG = "      --step <step>";
 
 const STEP_FORMAT = [
-  "                             A step name never contains \",\"; the owner is agent or human; the file is",
-  "                             relative to the working directory",
+  "                             <step> is <name>,<owner>,<file>, or a YAML flow mapping:",
+  "                             '{name: <name>, owner: <owner>, file: <file>, agent: <agent>, agent_required: true}'.",
+  "                             One command can mix the two forms. A step name never contains \",\"; the owner is",
+  "                             agent or human; the file is relative to the working directory.",
+  "                             In the mapping, agent and agent_required are optional; agent_required needs agent.",
+  "                             Quote a value that holds , { } [ ] # or \": \", or that starts with ! & or *, and a",
+  "                             value that YAML reads as a number or a boolean.",
 ];
 
 const CREATE_HELP = [
-  "Usage: tasma workflow create <name> --step <name>,<owner>,<file> [options]",
+  "Usage: tasma workflow create <name> --step <step> [options]",
   "",
   STEP_FLAG,
   "                             A step; repeat it for every step, in order.",
@@ -57,6 +63,7 @@ const EDIT_HELP = [
   STEP_FLAG,
   "                             A step; repeat it for every step, in order; the list replaces the stored one.",
   ...STEP_FORMAT,
+  "                             A step that states no agent keeps its stored agent; agent: null removes it.",
   "      --title <title>        The display name",
   "      --instruction <path>   A document for every step; repeat it for every one; the list replaces the stored one",
   "      --clear <field>        Remove a field: title, instructions",
@@ -84,12 +91,27 @@ function readName(io: Io, command: string, text: string | undefined): string | n
   return isPathComponent(text) ? text : reportUsage(io, `not a workflow name: ${text}`);
 }
 
+/** One step a `--step` value states, and its agent: `null` removes the agent, and no `agent` keeps it. */
+type StatedStep = { step: StepInput; agent?: StepAgent | null };
+
+/** The steps of every `--step` value, and the agents they state. */
+type StatedSteps = { steps: StepInput[]; agents?: Record<string, StepAgent | null> };
+
+/** The keys every step of the YAML form states. */
+const STEP_KEYS = ["name", "owner", "file"];
+
+const MAPPING_KEYS = new Set([...STEP_KEYS, "agent", "agent_required"]);
+
+/** The text of a scalar node that is a string and not empty, else `undefined`. */
+function stringOf(node: unknown): string | undefined {
+  return isScalar(node) && typeof node.value === "string" && node.value !== "" ? node.value : undefined;
+}
+
 /**
- * One `--step` value as the step it states, or the code the fault in it
- * reported with. The value is split at its first two commas, so the file may
- * hold a comma and the name and the owner never do.
+ * The comma form, split at its first two commas, so the file may hold a comma
+ * and the name and the owner never do.
  */
-function readStep(io: Io, value: string, cwd: string): StepInput | number {
+function readCommaStep(io: Io, value: string, cwd: string): StatedStep | number {
   const first = value.indexOf(",");
   const second = first === -1 ? -1 : value.indexOf(",", first + 1);
 
@@ -105,22 +127,99 @@ function readStep(io: Io, value: string, cwd: string): StepInput | number {
 
   if (typeof path === "number") return path;
 
-  return { name, owner: owner as StepOwner, file: path };
+  return { step: { name, owner: owner as StepOwner, file: path } };
 }
 
-/** Every `--step` value, in order, or the code the first fault reported with. */
-function readSteps(io: Io, values: readonly string[], cwd: string): StepInput[] | number {
-  const steps: StepInput[] = [];
+/**
+ * The YAML form. Only an agent written as `null` or `~` removes the agent: an
+ * unset shell variable leaves `agent:` with no value, which YAML also reads as null.
+ */
+function readMappingStep(io: Io, value: string, cwd: string): StatedStep | number {
+  const doc = parseDocument(value, { logLevel: "error" });
+  const fault = doc.errors[0] ?? doc.warnings[0];
 
-  for (const value of values) {
-    const step = readStep(io, value, cwd);
+  if (fault !== undefined) {
+    const line = fault.message.split("\n")[0]!.replace(/:$/, "");
 
-    if (typeof step === "number") return step;
-
-    steps.push(step);
+    return reportUsage(io, `--step cannot be read as YAML: ${line}: ${value}`);
   }
 
-  return steps;
+  const mapping = doc.contents;
+
+  if (!isMap(mapping) || mapping.flow !== true) return reportUsage(io, `--step needs one YAML flow mapping: ${value}`);
+
+  const nodes = new Map<string, unknown>();
+
+  for (const { key, value: node } of mapping.items) {
+    if (!isScalar(key) || typeof key.value !== "string" || !MAPPING_KEYS.has(key.value)) {
+      // In a flow mapping, `file:/x.md` with no space after the colon is one key.
+      const shown = isScalar(key) && typeof key.value === "string" ? key.value : value.slice(key.range[0], key.range[1]);
+
+      return reportUsage(io, `--step takes only the keys name, owner, file, agent and agent_required, not "${shown}": ${value}`);
+    }
+
+    nodes.set(key.value, node);
+  }
+
+  const missing = STEP_KEYS.find((key) => stringOf(nodes.get(key)) === undefined);
+
+  if (missing !== undefined) return reportUsage(io, `--step needs ${missing} as a string that is not empty: ${value}`);
+
+  const [name, owner, file] = STEP_KEYS.map((key) => stringOf(nodes.get(key)));
+  let agent: StepAgent | null | undefined;
+
+  if (nodes.has("agent")) {
+    const node = nodes.get("agent");
+    const text = stringOf(node);
+    const removes = isScalar(node) && node.value === null && (node.source === "null" || node.source === "~");
+
+    if (text === undefined && !removes) return reportUsage(io, `--step needs agent as a string that is not empty, or as null: ${value}`);
+
+    agent = text === undefined ? null : { agent: text };
+  }
+
+  if (nodes.has("agent_required")) {
+    const node = nodes.get("agent_required");
+
+    if (!isScalar(node) || typeof node.value !== "boolean") return reportUsage(io, `--step needs agent_required as true or false: ${value}`);
+    if (agent === undefined || agent === null) return reportUsage(io, `--step states agent_required without an agent: ${value}`);
+    if (node.value) agent.agent_required = true;
+  }
+
+  const path = absolutePath(io, "--step", file!, cwd);
+
+  if (typeof path === "number") return path;
+
+  const step = { name: name!, owner: owner! as StepOwner, file: path };
+
+  return agent === undefined ? { step } : { step, agent };
+}
+
+/** One `--step` value: a value that opens with `{` is the YAML form, which no step name can open. */
+function readStep(io: Io, value: string, cwd: string): StatedStep | number {
+  return value.startsWith("{") ? readMappingStep(io, value, cwd) : readCommaStep(io, value, cwd);
+}
+
+/**
+ * Every `--step` value, in order, or the code the first fault reported with.
+ * `agents` is present only where a value states an agent.
+ */
+function readSteps(io: Io, values: readonly string[], cwd: string): StatedSteps | number {
+  const steps: StepInput[] = [];
+  const agents: [string, StepAgent | null][] = [];
+
+  for (const value of values) {
+    const stated = readStep(io, value, cwd);
+
+    if (typeof stated === "number") return stated;
+
+    steps.push(stated.step);
+
+    if (stated.agent !== undefined) agents.push([stated.step.name, stated.agent]);
+  }
+
+  // `fromEntries` defines each key as an own property, so a step named `__proto__` is sent too.
+  return agents.length === 0 ? { steps } : { steps, agents: Object.fromEntries(agents) };
 }
 
 /** How create, edit and delete report what they did: the workflow's name, one line, and nothing else on stdout. */
@@ -152,11 +251,13 @@ async function create(args: string[], io: Io, target: Target, cwd: string): Prom
 
   if (values.step === undefined) return reportUsage(io, "workflow create needs --step <name>,<owner>,<file>");
 
-  const steps = readSteps(io, values.step, cwd);
+  const stated = readSteps(io, values.step, cwd);
 
-  if (typeof steps === "number") return steps;
+  if (typeof stated === "number") return stated;
 
-  const input: WorkflowInput = { name, steps };
+  const input: WorkflowInput = { name, steps: stated.steps };
+
+  if (stated.agents !== undefined) input.step_agents = stated.agents;
 
   if (values.title !== undefined) input.title = values.title;
 
@@ -200,11 +301,13 @@ async function edit(args: string[], io: Io, target: Target, cwd: string): Promis
   }
 
   if (values.step !== undefined) {
-    const steps = readSteps(io, values.step, cwd);
+    const stated = readSteps(io, values.step, cwd);
 
-    if (typeof steps === "number") return steps;
+    if (typeof stated === "number") return stated;
 
-    change.steps = steps;
+    change.steps = stated.steps;
+
+    if (stated.agents !== undefined) change.step_agents = stated.agents;
   }
 
   applyClears(change, clears);

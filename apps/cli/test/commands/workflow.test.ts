@@ -190,6 +190,27 @@ describe("workflow show", () => {
     expect(out).toContain("user:review   human  /rules/dev/user-review.md\ndev:research  agent  /rules/dev/dev-research.md\n");
   });
 
+  it("prints the agent of a step after its file, and required after a required agent", async () => {
+    const { code, out } = await runWorkflow(["show", "dev"], {
+      [READ]: ok({
+        ...DEV,
+        steps: [
+          { name: "plan", file: "/rules/plan.md", owner: "human" },
+          { name: "review", file: "/rules/review.md", owner: "agent", agent: "codex", agent_required: true },
+          { name: "fix", file: "/rules/fix.md", owner: "agent", agent: "claude" },
+        ],
+      }),
+    });
+
+    expect(code).toBe(0);
+    expect(out).toBe(
+      `dev  Engineering task flow\n\n${DEV_PATHS}\n`
+      + "plan    human  /rules/plan.md\n"
+      + "review  agent  /rules/review.md  codex  required\n"
+      + "fix     agent  /rules/fix.md     claude\n",
+    );
+  });
+
   it("does not print the extra keys of a step", async () => {
     const { code, out } = await runWorkflow(["show", "dev"], {
       [READ]: ok({

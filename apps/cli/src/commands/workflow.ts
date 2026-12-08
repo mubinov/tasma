@@ -24,6 +24,9 @@ const SHOW_HELP = usageBlock("workflow show <name>");
 const CONFIG = "config";
 const INSTRUCTIONS = "instructions";
 
+/** The column after the agent of a step that requires it. */
+const REQUIRED = "required";
+
 /**
  * The workflow one argument names, or the code the fault in it reported with.
  *
@@ -49,11 +52,19 @@ function isWorkflow(answer: unknown): answer is { steps: unknown[]; instructions
   return Array.isArray(steps) && Array.isArray(instructions);
 }
 
-/** One step as a row: what it is called, who performs it, and the file stating its rules. */
+/**
+ * One step as a row: what it is called, who performs it, the file stating its
+ * rules, and its agent where it has one, with `required` after an agent it
+ * requires. The agent comes last, so a reader that knows only the first three
+ * columns still finds them in place.
+ */
 function stepRow(entry: unknown): string[] {
-  const { name, owner, file } = fieldsOf(entry);
+  const { name, owner, file, agent, agent_required: required } = fieldsOf(entry);
+  const row = [cell(name), cell(owner), cell(file)];
 
-  return [cell(name), cell(owner), cell(file)];
+  if (agent === undefined) return row;
+
+  return required === true ? [...row, cell(agent), REQUIRED] : [...row, cell(agent)];
 }
 
 /**
