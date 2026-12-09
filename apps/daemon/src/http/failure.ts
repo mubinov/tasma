@@ -182,6 +182,8 @@ const DAEMON_STATUS = {
   "agent-unknown": 404,
   // The agent does not offer or does not take the value, whatever state the chat is in.
   "option-refused": 422,
+  // The files of a message are of a kind, a size or a count that the daemon never takes.
+  "attachment-refused": 422,
   // An install for other agents runs; the caller sends the request again after its end.
   "skill-install-running": 409,
 } satisfies Record<DaemonErrorCode, number>;

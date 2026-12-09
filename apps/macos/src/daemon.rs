@@ -24,7 +24,7 @@ use crate::supervisor::Supervisor;
 /// the window is open.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How much of a reply is read. The daemon reads at most 8 MiB of request but
+/// How much of a reply is read. The daemon reads at most 32 MiB of request but
 /// composes its answer from what the tree holds, so this stands well above any
 /// answer of its own. What it bounds is a listener that is not the daemon: one
 /// holding the recorded port can answer for as long as the window takes bytes.

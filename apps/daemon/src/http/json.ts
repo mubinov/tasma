@@ -9,8 +9,11 @@ import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:
 import type { Envelope } from "@tasma/protocol";
 import { DaemonError, causeOf } from "./failure.js";
 
-/** The largest body the daemon reads, in bytes. */
-export const BODY_LIMIT = 8 * 1024 * 1024;
+/**
+ * The largest body the daemon reads, in bytes. The files of one message, at
+ * most 20 MB, take a third more in base64, and fit under it with the JSON.
+ */
+export const BODY_LIMIT = 32 * 1024 * 1024;
 
 const MEDIA_TYPE = "application/json";
 

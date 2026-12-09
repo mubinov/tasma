@@ -33,8 +33,8 @@ const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const WEBP = [...ascii("RIFF"), 0x24, 0x00, 0x00, 0x00, ...ascii("WEBP")];
 
 describe("the limits of attachments", () => {
-  it("states the limits of an image, a text file and the files of one message in bytes", () => {
-    expect(ATTACHMENT_LIMITS).toEqual({ image: 3_932_160, text: 5_000_000, message: 20_000_000 });
+  it("states the limits of an image, a text file and the files of one message, and the most files of one message", () => {
+    expect(ATTACHMENT_LIMITS).toEqual({ image: 3_932_160, text: 5_000_000, message: 20_000_000, count: 100 });
   });
 });
 

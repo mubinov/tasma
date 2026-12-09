@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
@@ -8,20 +8,20 @@ import type {
   ChatEntry,
   ChatEvent,
   ChatEventsReply,
+  ChatFile,
   ChatStart,
   FeedEvent,
   ProjectChat,
   ProjectChatStart,
-  ProjectChatStartInput,
 } from "@tasma/protocol";
 import type { AgentAdapter } from "../../src/agents/adapter.js";
 import { createChatRegistry } from "../../src/chats/registry.js";
 import type { ChatRegistry, LiveChat } from "../../src/chats/registry.js";
 import { chatRoutes } from "../../src/chats/routes.js";
 import { createChatRunner } from "../../src/chats/runner.js";
-import type { ChatRunner } from "../../src/chats/runner.js";
+import type { ChatRunner, UserMessage } from "../../src/chats/runner.js";
 import { createStepChats } from "../../src/chats/start.js";
-import type { StepChats } from "../../src/chats/start.js";
+import type { ProjectStart, StepChats } from "../../src/chats/start.js";
 import { createProjectHost } from "../../src/projects/host.js";
 import { projectRoutes } from "../../src/projects/routes.js";
 import { taskRoutes } from "../../src/tasks/routes.js";
@@ -33,6 +33,7 @@ import {
   bearer,
   chatFolder,
   failure,
+  filesOf,
   get,
   logFile,
   logOf,
@@ -48,6 +49,7 @@ import {
   send,
   startTestServer,
   stillPending,
+  storedBytes,
   success,
   target,
   taskFile,
@@ -77,6 +79,23 @@ const CHATS = "/projects/ALPHA/tasks/ALPHA-1/chats";
 
 const LONG_CLIENT = "c".repeat(101);
 
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+
+const TEXT = Buffer.from("Plan the spring release.\n");
+
+const IMAGE_FILE = { name: "chart.png", data: PNG.toString("base64") };
+
+const TEXT_FILE = { name: "notes.txt", data: TEXT.toString("base64") };
+
+/** A file of no accepted kind: a PDF with binary bytes. */
+const PDF_FILE = { name: "report.pdf", data: Buffer.from([0x25, 0x50, 0x44, 0x46, 0xff, 0xfe]).toString("base64") };
+
+/** `IMAGE_FILE` and `TEXT_FILE` as a `user` event names them, with any id. */
+const STORED: ChatFile[] = [
+  { kind: "image", mediaType: "image/png", id: expect.any(String) as string, name: "chart.png", size: PNG.length },
+  { kind: "text", mediaType: "text/plain", id: expect.any(String) as string, name: "notes.txt", size: TEXT.length },
+];
+
 const ADAPTER: AgentAdapter = {
   agent: "claude",
   launch: () => ({ command: "fake-agent", args: [], env: {} }),
@@ -99,7 +118,9 @@ type World = {
   /** The arguments of each start of the chat of a step that the route gives, in call order. */
   stepStarts: Parameters<StepChats["start"]>[];
   /** The input of each start of a project chat that the route gives, in call order. */
-  projectStarts: ProjectChatStartInput[];
+  projectStarts: ProjectStart[];
+  /** The input of each message that a message route gives the runner, in call order. */
+  messages: UserMessage[];
   /** The lines that the runner writes on stderr. */
   errors: string[];
 };
@@ -154,7 +175,15 @@ async function world(
     unavailable: (one) => runner.unavailable(one),
   });
   const stepStarts: World["stepStarts"] = [];
-  const projectStarts: ProjectChatStartInput[] = [];
+  const projectStarts: ProjectStart[] = [];
+  const messages: UserMessage[] = [];
+  const recorded: ChatRunner = {
+    ...runner,
+    message(live, input) {
+      messages.push(input);
+      return runner.message(live, input);
+    },
+  };
   const starts: StepChats = {
     start(...args) {
       stepStarts.push(args);
@@ -168,9 +197,9 @@ async function world(
   const server = await startTestServer([
     ...projectRoutes(host, writes, chats),
     ...taskRoutes(host, { writes, chats }),
-    ...chatRoutes(chats, runner, starts),
+    ...chatRoutes(chats, recorded, starts),
   ]);
-  return { chats, runner, server, events, processes, stepStarts, projectStarts, errors };
+  return { chats, runner, server, events, processes, stepStarts, projectStarts, messages, errors };
 }
 
 /** A daemon whose project ALPHA has a folder. */
@@ -777,6 +806,11 @@ describe("the chat commands", () => {
     ["an empty text", "messages", { text: "", client: "web" }],
     ["a text of whitespace only", "messages", { text: " \n\t", client: "web" }],
     ["a text that is not a string", "messages", { text: ["Build"], client: "web" }],
+    ["an empty text with an empty list of files", "messages", { text: "", client: "web", files: [] }],
+    ["files that are not a list", "messages", { text: "Build", client: "web", files: TEXT_FILE }],
+    ["a file with an extra key", "messages", { text: "Build", client: "web", files: [{ ...TEXT_FILE, size: 25 }] }],
+    ["a file with an empty name", "messages", { text: "Build", client: "web", files: [{ ...TEXT_FILE, name: "" }] }],
+    ["a file whose data is not base64", "messages", { text: "Build", client: "web", files: [{ ...TEXT_FILE, data: "YQ" }] }],
     ["a cancel with no client", "cancel", {}],
     ["a cancel with an extra key", "cancel", { client: "web", text: "Stop" }],
     ["an empty optionId", "permissions/req-1", { optionId: "", client: "web" }],
@@ -815,6 +849,87 @@ describe("the chat commands", () => {
 
     expect(response.status).toBe(400);
     await expect(failure(response)).resolves.toMatchObject({ kind: "daemon", code: "malformed-request" });
+  });
+
+  it("names the keys of a message when the body has an extra key", async () => {
+    const { server } = await world(await tree());
+
+    const response = await send(server, "POST", `${CHATS}/7/messages`, { text: "Build", client: "web", step: "dev" });
+
+    await expect(failure(response)).resolves.toMatchObject({
+      code: "malformed-request",
+      message: 'the request body takes the keys "text", "client", and optionally "files"',
+    });
+  });
+
+  it.each([
+    ["no text with files", { client: "web", files: [TEXT_FILE] }, '"text" takes a string'],
+    ["a text that is not a string with files", { text: 7, client: "web", files: [TEXT_FILE] }, '"text" takes a string'],
+    [
+      "a text of whitespace only with an empty list of files",
+      { text: " ", client: "web", files: [] },
+      '"text" takes a string with at least one character that is not whitespace',
+    ],
+  ])("names the rule of the text of a message with %s", async (_case, body, message) => {
+    const { server } = await world(await tree());
+
+    const response = await send(server, "POST", `${CHATS}/7/messages`, body);
+
+    await expect(failure(response)).resolves.toMatchObject({ code: "malformed-request", message });
+  });
+
+  it("stores the files of a message in the folder of the chat, and names them in the user event", async () => {
+    const { live, server, root, messages } = await running();
+    await logUntil(live, "turn-end");
+
+    const response = await send(server, "POST", `${CHATS}/1/messages`, {
+      text: "Read these",
+      client: "web",
+      files: [IMAGE_FILE, TEXT_FILE],
+    });
+
+    expect(response.status).toBe(200);
+    const event = (await logOf(live))[2];
+    expect(event).toEqual({ kind: "user", text: "Read these", client: "web", files: STORED });
+    expect(messages).toEqual([{ text: "Read these", client: "web", files: filesOf(event) }]);
+    await expect(storedBytes(chatFolder(root, "ALPHA", "1", 1), filesOf(event))).resolves.toEqual([PNG, TEXT]);
+  });
+
+  it("takes a message with files and an empty text", async () => {
+    const { live, server } = await running();
+    await logUntil(live, "turn-end");
+
+    const response = await send(server, "POST", `${CHATS}/1/messages`, { text: "", client: "web", files: [TEXT_FILE] });
+
+    expect(response.status).toBe(200);
+    expect((await logOf(live))[2]).toEqual({ kind: "user", text: "", client: "web", files: [STORED[1]] });
+  });
+
+  it("writes no files key in the user event of a message with an empty list of files", async () => {
+    const { live, server, messages } = await running();
+    await logUntil(live, "turn-end");
+
+    const response = await send(server, "POST", `${CHATS}/1/messages`, { text: "Build", client: "web", files: [] });
+
+    expect(response.status).toBe(200);
+    expect((await logOf(live))[2]).toEqual({ kind: "user", text: "Build", client: "web" });
+    expect(messages).toEqual([{ text: "Build", client: "web" }]);
+  });
+
+  it.each([
+    ["a file of a refused kind with 422", PDF_FILE, 422, "attachment-refused"],
+    ["a file whose data is not base64 with 400", { ...TEXT_FILE, data: "YQ" }, 400, "malformed-request"],
+  ])("refuses %s, and stores nothing and writes no event", async (_case, file, status, code) => {
+    const { live, server, root, messages } = await running();
+    const before = await logUntil(live, "turn-end");
+
+    const response = await send(server, "POST", `${CHATS}/1/messages`, { text: "Read", client: "web", files: [TEXT_FILE, file] });
+
+    expect(response.status).toBe(status);
+    await expect(failure(response)).resolves.toMatchObject({ kind: "daemon", code });
+    expect(messages).toEqual([]);
+    expect(await logOf(live)).toEqual(before);
+    await expect(stat(join(chatFolder(root, "ALPHA", "1", 1), "attachments"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("refuses a query on a command with 400", async () => {
@@ -1079,6 +1194,7 @@ describe("POST /projects/{project}/chats", () => {
     ["a line that ends with \\r", "Plan the release\rThen ship it", "Plan the release"],
     ["a line of more than 200 characters", "a".repeat(250), "a".repeat(200)],
     ["a line with a surrogate pair at characters 200 and 201", `${"a".repeat(199)}😀b`, `${"a".repeat(199)}😀`],
+    ["a line of more than 200 surrogate pairs", "😀".repeat(250), "😀".repeat(200)],
   ])("stores as the title %s", async (_case, text, title) => {
     const { server, root } = await projectWorld();
 
@@ -1106,6 +1222,8 @@ describe("POST /projects/{project}/chats", () => {
     ["an empty agent", { text: "Plan", client: "app", agent: "" }],
     ["an agent that Tasma does not know", { text: "Plan", client: "app", agent: "other" }],
     ["an agent that names a property of every object", { text: "Plan", client: "app", agent: "toString" }],
+    ["an empty text with an empty list of files", { text: "", client: "app", files: [] }],
+    ["a file with no data", { text: "Plan", client: "app", files: [{ name: "notes.txt" }] }],
   ])("refuses %s with 400 before it reads the project", async (_case, body) => {
     const { server } = await projectWorld();
 
@@ -1116,7 +1234,11 @@ describe("POST /projects/{project}/chats", () => {
   });
 
   it.each([
-    ["an extra key", { ...FIRST_MESSAGE, restart: true }, 'the request body takes the keys "text", "client", and optionally "options" and "agent"'],
+    [
+      "an extra key",
+      { ...FIRST_MESSAGE, restart: true },
+      'the request body takes the keys "text", "client", and optionally "options", "agent" and "files"',
+    ],
     ["an agent that Tasma does not know", { ...FIRST_MESSAGE, agent: "other" }, '"agent" takes the name of an agent that Tasma knows'],
   ])("names the rule that %s breaks", async (_case, body, message) => {
     const { server } = await projectWorld();
@@ -1237,6 +1359,41 @@ describe("POST /projects/{project}/chats", () => {
     await expect(chats.getProjectChat("ALPHA", 1)).rejects.toMatchObject({ code: "chat-not-found" });
   });
 
+  it("starts a chat with files and no text, stores the files, and takes the name of its first file as its title", async () => {
+    const { server, chats, projectStarts, root } = await projectWorld();
+
+    const response = await send(server, "POST", PROJECT_CHATS, { text: "", client: "app", files: [TEXT_FILE, IMAGE_FILE] });
+
+    expect(response.status).toBe(200);
+    expect((await success<ProjectChatStart>(response)).data.chat).toMatchObject({ chat: 1, title: "notes.txt" });
+    expect(projectStarts).toEqual([{
+      text: "",
+      client: "app",
+      files: [
+        { name: "notes.txt", bytes: TEXT, kind: { kind: "text", mediaType: "text/plain" } },
+        { name: "chart.png", bytes: PNG, kind: { kind: "image", mediaType: "image/png" } },
+      ],
+    }]);
+    const [first] = await logOf(await chats.getProjectChat("ALPHA", 1));
+    expect(first).toEqual({ kind: "user", text: "", client: "app", files: [STORED[1], STORED[0]] });
+    await expect(storedBytes(projectChatFolder(root, "ALPHA", 1), filesOf(first))).resolves.toEqual([TEXT, PNG]);
+  });
+
+  it("refuses a file of a refused kind with attachment-refused and 422, and creates no chat", async () => {
+    const { server, chats, projectStarts } = await projectWorld();
+
+    const response = await send(server, "POST", PROJECT_CHATS, { ...FIRST_MESSAGE, files: [TEXT_FILE, PDF_FILE] });
+
+    expect(response.status).toBe(422);
+    await expect(failure(response)).resolves.toMatchObject({
+      kind: "daemon",
+      code: "attachment-refused",
+      message: "file 2 (report.pdf) is not an image (PNG, JPEG, GIF or WebP) or a UTF-8 text file",
+    });
+    expect(projectStarts).toEqual([]);
+    await expect(chats.getProjectChat("ALPHA", 1)).rejects.toMatchObject({ code: "chat-not-found" });
+  });
+
   it("refuses a query with 400", async () => {
     const { server } = await projectWorld();
 
@@ -1348,6 +1505,23 @@ describe("the per-chat routes of a project chat", () => {
     expect(diagnostics).toEqual([]);
     expect((await logOf(live))[2]).toEqual({ kind: "user", text: "Now the printer", client: "web" });
     await until(() => processes[0]?.prompts.length === 2, "the agent got the message");
+  });
+
+  it("stores the files of a message in the folder of the chat, and names them in the user event", async () => {
+    const { server, live, root, messages } = await projectChat();
+    await logUntil(live, "turn-end");
+
+    const response = await send(server, "POST", `${PROJECT_CHAT}/messages`, {
+      text: "Read these",
+      client: "web",
+      files: [IMAGE_FILE, TEXT_FILE],
+    });
+
+    expect(response.status).toBe(200);
+    const event = (await logOf(live))[2];
+    expect(event).toEqual({ kind: "user", text: "Read these", client: "web", files: STORED });
+    expect(messages).toEqual([{ text: "Read these", client: "web", files: filesOf(event) }]);
+    await expect(storedBytes(projectChatFolder(root, "ALPHA", 1), filesOf(event))).resolves.toEqual([PNG, TEXT]);
   });
 
   it("answers a permission answer, a question answer and a cancel with the chat", async () => {

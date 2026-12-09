@@ -62,10 +62,10 @@ describe("toFailure", () => {
   });
 
   it("carries the code of a refusal the daemon raised itself", () => {
-    expect(toFailure(new DaemonError("request-too-large", "the body is over 8 MiB"))).toEqual({
+    expect(toFailure(new DaemonError("request-too-large", "the body is over 32 MiB"))).toEqual({
       kind: "daemon",
       code: "request-too-large",
-      message: "the body is over 8 MiB",
+      message: "the body is over 32 MiB",
     });
   });
 
@@ -195,6 +195,7 @@ describe("the status of a refusal", () => {
     ["project-has-no-folder", 409],
     ["agent-not-supported", 409],
     ["agent-unknown", 404],
+    ["attachment-refused", 422],
     ["skill-install-running", 409],
   ])("answers the daemon code %s with %i", (code, status) => {
     const failure: Failure = { kind: "daemon", code, message: code };

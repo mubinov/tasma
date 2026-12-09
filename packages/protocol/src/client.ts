@@ -145,7 +145,9 @@ export type Client = {
    * next step or when its current work ends. The answer comes when the message
    * is in the log, never after a wait for the agent. Refused with
    * `turn-running` while the chat ends for a restart, and with
-   * `chat-not-running` only while the daemon stops.
+   * `chat-not-running` only while the daemon stops. Files of a refused kind, or
+   * over a limit of `ATTACHMENT_LIMITS`, are refused with `attachment-refused`,
+   * and no file is stored.
    */
   sendChatMessage<Id extends string | undefined>(
     tag: string,
@@ -225,7 +227,12 @@ export type Client = {
   readAgentState(): Promise<Success<AgentStateReply>>;
   /** One chat as `listAllChats` gives it, by the id of its task. */
   readChatItem(id: string, chat: number): Promise<Success<ChatListItem>>;
-  /** Starts a new chat of the project, with `text` as its first message. Each call makes a new chat. */
+  /**
+   * Starts a new chat of the project, with `text` and `files` as its first
+   * message. Each call makes a new chat. Files of a refused kind, or over a
+   * limit of `ATTACHMENT_LIMITS`, are refused with `attachment-refused`, and no
+   * file is stored.
+   */
   startProjectChat(tag: string, input: ProjectChatStartInput): Promise<Success<ProjectChatStart>>;
   /** One chat of a project as a row of the list of the chats of all projects. */
   readProjectChatItem(tag: string, chat: number): Promise<Success<ProjectChatListItem>>;

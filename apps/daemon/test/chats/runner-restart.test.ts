@@ -14,6 +14,7 @@ import {
   endedByRunner,
   fakeAdapter,
   filtered,
+  FILED,
   gate,
   heldTurns,
   LAUNCH,
@@ -170,6 +171,22 @@ describe("createChatRunner.message to a chat with no process", () => {
     expect(processes[1]?.newSession).toBeUndefined();
     expect(processes[1]?.prompts).toEqual([{ sessionId: SESSION, prompt: [{ type: "text", text: NEXT.text }] }]);
     expect(runner.running(live)?.process).toBe(processes[1]);
+  });
+
+  it("names the files in the user event of a message, and prompts with the text", async () => {
+    const { runner, processes } = await world();
+    const live = await runner.start(START);
+    const log = await logUntil(live, "turn-end");
+    await runner.stop(live);
+
+    await runner.message(live, FILED);
+
+    expect(await logUntil(live, "turn-end")).toEqual([
+      ...log,
+      { kind: "user", ...FILED },
+      { kind: "turn-end", stopReason: "end_turn" },
+    ]);
+    expect(processes[1]?.prompts).toEqual([{ sessionId: SESSION, prompt: [{ type: "text", text: FILED.text }] }]);
   });
 
   for (const cause of ["an idle stop", "a failure"] as const) {

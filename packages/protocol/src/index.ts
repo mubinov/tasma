@@ -43,6 +43,8 @@ export type {
   ChatEntry,
   ChatEvent,
   ChatEventsReply,
+  ChatFile,
+  ChatFileInput,
   ChatFold,
   ChatInactiveInput,
   ChatLimit,

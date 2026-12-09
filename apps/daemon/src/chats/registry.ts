@@ -23,6 +23,7 @@ import {
   TaskStoreError,
   updateChat,
   updateProjectChat,
+  writeAttachment,
 } from "@tasma/engine";
 import type {
   ChatChange,
@@ -42,6 +43,7 @@ import type {
   Chat,
   ChatEntry,
   ChatEvent,
+  ChatFile,
   ChatFold,
   ChatLimit,
   ChatStatus,
@@ -56,6 +58,7 @@ import { causeOf, DaemonError } from "../http/failure.js";
 import type { ProjectHost } from "../projects/host.js";
 import { taskKey } from "../tasks/serialize.js";
 import type { WriteQueue } from "../tasks/serialize.js";
+import type { IncomingFile, IncomingMessage } from "./files.js";
 
 export type RequestKind = "permission" | "question";
 
@@ -75,6 +78,13 @@ export function resolution(kind: RequestKind, request: string, result: AcpObject
 
 function faultText(name: string, error: unknown): string {
   return `${DAEMON_NAME}: ${printable(`${name}: ${causeOf(error)}`)}\n`;
+}
+
+/** The `user` event of a message. An event of a message with no files has no `files` key. */
+export function userEvent(
+  { text, client, files }: { text: string; client: string; files?: readonly ChatFile[] },
+): ChatEvent {
+  return { kind: "user", text, client, ...(files === undefined ? {} : { files: [...files] }) };
 }
 
 /** The line on the error output for a fault of a chat of a task. */
@@ -127,6 +137,12 @@ export type LiveChat<C extends Chat | ProjectChat = Chat> = {
    */
   setInactive(): Promise<void>;
   /**
+   * Stores the files in the folder of the chat, in order, and gives them as the
+   * `user` event names them. Writes in call order with the other writes of the
+   * chat. The files stored before a failed write stay.
+   */
+  storeFiles(files: readonly IncomingFile[]): Promise<ChatFile[]>;
+  /**
    * Runs `work` in the turns of the chat, after every write called on the
    * handle before it, with the tag of the turn: work that waited behind a
    * rename gets the new tag. A chat that is gone refuses with `chat-not-found`
@@ -178,8 +194,12 @@ export type ChatRegistry = {
   get(tag: string, task: string, chat: number): Promise<LiveChat>;
   /** The chats of a task in number order. A chat that cannot be loaded is left out and reported. */
   list(tag: string, task: string): Promise<{ chats: LiveChat[]; diagnostics: Diagnostic[] }>;
-  /** Creates a project chat with its first message, so the chat is `working` from its first `project-chat` event. */
-  createProjectChat(tag: string, input: ProjectChatInput, message: Message): Promise<LiveChat<ProjectChat>>;
+  /**
+   * Creates a project chat with its first message, so the chat is `working`
+   * from its first `project-chat` event. The files of the message are stored
+   * before its `user` event; when a store fails, the chat stays with an empty log.
+   */
+  createProjectChat(tag: string, input: ProjectChatInput, message: IncomingMessage): Promise<LiveChat<ProjectChat>>;
   getProjectChat(tag: string, chat: number): Promise<LiveChat<ProjectChat>>;
   /** The handle of a project chat that is already in memory. It takes no turn and does not read the disk. */
   loadedProjectChat(tag: string, chat: number): LiveChat<ProjectChat> | undefined;
@@ -201,6 +221,8 @@ type ProjectKind = { record: ProjectChatRecord; chat: ProjectChat; log: ProjectC
 type Place<K extends ChatKind> = {
   open(options: ProjectOptions, record: K["record"], onEntry: (entry: ChatLogEntry) => void): Promise<K["log"]>;
   write(options: ProjectOptions, record: K["record"], change: ChatChange): Promise<K["record"]>;
+  /** The task of the chat, `undefined` for a project chat. */
+  task(record: K["record"]): string | undefined;
   view(record: K["record"], seq: number, stateSeq: number, status: ChatStatus): K["chat"];
   /** The key of the handle in the map of the loaded handles of its kind. */
   key(tag: string, record: K["record"]): string;
@@ -308,6 +330,7 @@ function turnsOf(tag: string, task: string): string[] {
 const TASK_PLACE: Place<TaskKind> = {
   open: (options, record, onEntry) => openChatLog(options, record.task, record.chat, onEntry),
   write: (options, record, change) => updateChat(options, record.task, record.chat, change),
+  task: (record) => record.task,
   view: (record, seq, stateSeq, status) => ({ ...record, seq, stateSeq, ...status }),
   key: (tag, record) => chatKey(tag, record.task, record.chat),
   turns: (tag, record) => turnsOf(tag, record.task),
@@ -318,6 +341,7 @@ const TASK_PLACE: Place<TaskKind> = {
 const PROJECT_PLACE: Place<ProjectKind> = {
   open: (options, record, onEntry) => openProjectChatLog(options, record.chat, onEntry),
   write: (options, record, change) => updateProjectChat(options, record.chat, change),
+  task: () => undefined,
   view: (record, seq, stateSeq, status) => ({ ...record, seq, stateSeq, ...status }),
   key: (tag, record) => projectChatKey(tag, record.chat),
   turns: (tag) => [tag],
@@ -484,6 +508,10 @@ class Live<K extends ChatKind> implements LiveChat<K["chat"]> {
     });
   }
 
+  storeFiles(files: readonly IncomingFile[]): Promise<ChatFile[]> {
+    return this.#queued(() => this.storeInHeldTurns(files));
+  }
+
   inTurns<T>(work: (tag: string) => Promise<T>): Promise<T> {
     return this.#queued(() => {
       this.#assertPresent();
@@ -530,6 +558,19 @@ class Live<K extends ChatKind> implements LiveChat<K["chat"]> {
     this.#announce(before);
     this.hold.notify();
     return entry as ChatEntry;
+  }
+
+  /** As `storeFiles`; the caller holds the turns of the handle. */
+  async storeInHeldTurns(files: readonly IncomingFile[]): Promise<ChatFile[]> {
+    this.#assertPresent();
+    const options = { project: this.#tag, root: this.#context.root };
+    const task = this.#context.place.task(this.#record);
+    const stored: ChatFile[] = [];
+    for (const { name, bytes, kind } of files) {
+      const written = await writeAttachment(options, task, this.#record.chat, { name, bytes });
+      stored.push({ ...kind, id: written.id, name: written.name, size: bytes.length });
+    }
+    return stored;
   }
 
   /** As `interrupt`; the caller holds the turns of the handle. */
@@ -707,11 +748,12 @@ export function createChatRegistry(options: {
     loaded: Loaded<K>,
     tag: string,
     record: K["record"],
-    message: Message,
+    { text, client, files }: IncomingMessage,
   ): Promise<Live<K>> {
     const live = new Live(loaded.context, tag, record, await openFolded(loaded.context, tag, record));
+    const stored = files === undefined ? undefined : await live.storeInHeldTurns(files);
     try {
-      await live.appendInHeldTurns({ kind: "user", text: message.text, client: message.client });
+      await live.appendInHeldTurns(userEvent({ text, client, files: stored }));
     } catch (error) {
       if (!await live.reopenAfterFailedAppend()) throw error;
     }

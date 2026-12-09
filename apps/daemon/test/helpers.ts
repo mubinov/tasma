@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { expect, onTestFinished } from "vitest";
 import type { IndexedProject } from "@tasma/engine";
 import { DAEMON_RECORD_FILE } from "@tasma/protocol";
-import type { ChatEvent, DaemonRecord, Diagnostic, Failure } from "@tasma/protocol";
+import type { ChatEvent, ChatFile, DaemonRecord, Diagnostic, Failure } from "@tasma/protocol";
 import { REMOVED_VARIABLES } from "../src/agents/process.js";
 import type { AnyLiveChat } from "../src/chats/registry.js";
 import { DaemonError } from "../src/http/failure.js";
@@ -177,6 +177,17 @@ export function projectChatFolder(root: string, tag: string, chat: number): stri
 
 export function projectLogFile(root: string, tag: string, chat: number): string {
   return join(projectChatFolder(root, tag, chat), "events.jsonl");
+}
+
+/** The files of a `user` event. */
+export function filesOf(event: ChatEvent | undefined): ChatFile[] {
+  if (event?.kind !== "user" || event.files === undefined) throw new Error("the event is no user event with files");
+  return event.files;
+}
+
+/** The bytes of each file in the `attachments` folder of the chat in `folder`, in order. */
+export function storedBytes(folder: string, files: readonly ChatFile[]): Promise<Buffer[]> {
+  return Promise.all(files.map((file) => readFile(join(folder, "attachments", file.id, file.name))));
 }
 
 /** Writes a file, creating the directories above it. */

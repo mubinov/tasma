@@ -93,6 +93,7 @@ export type DaemonErrorCode
     | "agent-not-supported"
     | "agent-unknown"
     | "option-refused"
+    | "attachment-refused"
     | "skill-install-running";
 
 /**

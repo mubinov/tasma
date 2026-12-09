@@ -12,6 +12,7 @@ import { forever, PERMISSION, SESSION, text } from "../agents/fake-agent.js";
 import type { FakeProcess, Script } from "../agents/fake-agent.js";
 import {
   endedByRunner,
+  FILED,
   gate,
   heldTurns,
   NEXT,
@@ -67,6 +68,48 @@ function turnsThatIgnoreCancel(): { script: Script; finish: (stopReason?: Prompt
     finish: (stopReason = "end_turn") => turns.shift()?.({ stopReason }),
   };
 }
+
+describe("createChatRunner.message with files", () => {
+  it("names the files in the user event of a message that starts a turn, and prompts with the text", async () => {
+    const { runner, processes } = await world();
+    const live = await runner.start(START);
+    await logUntil(live, "turn-end");
+
+    await runner.message(live, FILED);
+
+    expect((await logUntil(live, "turn-end")).slice(2)).toEqual([userOf(FILED), TURN_END]);
+    expect(promptsOf(processes[0])).toEqual([START.text, FILED.text]);
+  });
+
+  it("names the files in the user event of a message during a turn whose prompt is sent, and steers with the text", async () => {
+    const { script, finish } = heldTurns();
+    const { runner, processes } = await world({ script });
+    const live = await runner.start(START);
+    await until(() => processes[0]?.prompts.length === 1, "the turn started");
+
+    await runner.message(live, FILED);
+    await until(() => processes[0]?.steers.length === 1, "the agent got the steer");
+    finish();
+
+    expect(await logUntil(live, "turn-end")).toEqual([USER, userOf(FILED), TURN_END]);
+    expect(steersOf(processes[0])).toEqual([FILED.text]);
+  });
+
+  it("names the files in the user event of a message during the start of the agent, and joins its text to the first prompt", async () => {
+    const session = gate();
+    const { runner, processes } = await world({
+      script: { newSession: () => session.opened.then(() => ({ sessionId: SESSION })) },
+    });
+    const live = await runner.start(START);
+    await until(() => processes[0]?.newSession !== undefined, "the session opens");
+
+    await runner.message(live, FILED);
+    session.open();
+
+    expect(await logUntil(live, "turn-end")).toEqual([USER, userOf(FILED), TURN_END]);
+    expect(promptsOf(processes[0])).toEqual([`${START.text}\n\n${FILED.text}`]);
+  });
+});
 
 describe("createChatRunner.message", () => {
   it("takes two messages sent in one synchronous step: the first starts a turn, and the second steers it", async () => {

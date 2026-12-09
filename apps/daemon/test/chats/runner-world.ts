@@ -16,7 +16,7 @@ import { createChatRegistry } from "../../src/chats/registry.js";
 import type { IdleLimit } from "../../src/chats/idle.js";
 import type { ChatRegistry } from "../../src/chats/registry.js";
 import { createChatRunner } from "../../src/chats/runner.js";
-import type { ChatRunner } from "../../src/chats/runner.js";
+import type { ChatRunner, UserMessage } from "../../src/chats/runner.js";
 import { createProjectHost } from "../../src/projects/host.js";
 import { projectRoutes } from "../../src/projects/routes.js";
 import { taskRoutes } from "../../src/tasks/routes.js";
@@ -267,3 +267,10 @@ export function heldTurns(): { script: Script; finish: () => void } {
 }
 
 export const NEXT = { text: "Now the printer", client: "web" } as const;
+
+/** A message with a stored text file, as the runner gets it. */
+export const FILED: UserMessage = {
+  text: "Read the notes",
+  client: "web",
+  files: [{ kind: "text", mediaType: "text/plain", id: "6f1c2a4e-8b3d-4c5f-9a7e-2d4b6c8e0f13", name: "notes.txt", size: 25 }],
+};

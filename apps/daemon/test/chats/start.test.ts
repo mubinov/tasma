@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { TaskStoreError } from "@tasma/engine";
 import type { ChatAgent, ProjectChat } from "@tasma/protocol";
+import type { IncomingFile } from "../../src/chats/files.js";
 import { createChatRegistry } from "../../src/chats/registry.js";
 import type { ChatRegistry, LiveChat } from "../../src/chats/registry.js";
 import { ChatStartRefusal } from "../../src/chats/runner.js";
@@ -872,6 +873,41 @@ describe("a start of a project chat", () => {
     await starts.startProject("ALPHA", INPUT);
 
     expect(projectCalls[0]).not.toHaveProperty("options");
+    expect(projectCalls[0]).not.toHaveProperty("files");
+  });
+
+  describe("with files", () => {
+    const FILES: IncomingFile[] = [
+      { name: " \nbudget.txt\nsecond line", bytes: Buffer.from("Rent: 1200\n"), kind: { kind: "text", mediaType: "text/plain" } },
+      { name: "chart.png", bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), kind: { kind: "image", mediaType: "image/png" } },
+    ];
+
+    it("gives the runner the files, and takes the title from the text", async () => {
+      const { starts, projectCalls } = await world();
+
+      await starts.startProject("ALPHA", { ...INPUT, files: FILES });
+
+      expect(projectCalls).toEqual([{
+        tag: "ALPHA",
+        title: "Plan the release",
+        agent: "claude",
+        text: INPUT.text,
+        client: "app",
+        files: FILES,
+      }]);
+    });
+
+    it.each([
+      ["empty", ""],
+      ["of whitespace only", " \n\t"],
+    ])("takes the title from the first line with text of the name of the first file when the text is %s", async (_case, text) => {
+      const { starts, projectCalls } = await world();
+
+      const live = await starts.startProject("ALPHA", { text, client: "app", files: FILES });
+
+      expect(live.chat).toMatchObject({ chat: 1, title: "budget.txt" });
+      expect(projectCalls).toEqual([expect.objectContaining({ title: "budget.txt", text, files: FILES })]);
+    });
   });
 
   it.each(["project-has-no-folder", "agent-not-supported", "option-refused"] as const)(

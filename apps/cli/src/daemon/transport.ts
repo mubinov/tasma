@@ -149,7 +149,7 @@ export function ranOutOfTime(cause: unknown): boolean {
  * record named rather than one a caller typed, and the budget alone would let
  * whatever holds it send for the whole of it.
  */
-export const REPLY_LIMIT = 8 * 1024 * 1024;
+export const REPLY_LIMIT = 32 * 1024 * 1024;
 
 /**
  * The reply as text, refusing one longer than `limit`. The read is a loop rather

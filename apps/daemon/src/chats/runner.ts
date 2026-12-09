@@ -25,8 +25,8 @@ import type {
   ChatAgent,
   ChatCancelInput,
   ChatEvent,
+  ChatFile,
   ChatLimit,
-  ChatMessageInput,
   ChatOptionChange,
   Diagnostic,
   PermissionAnswer,
@@ -63,7 +63,8 @@ import {
 import type { IdleLimit, IdleTimer } from "./idle.js";
 import { createOptionRefresh } from "./option-refresh.js";
 import { applyPlan, foldOptions, isHidden, offering, optionFiles, optionsEvent, wanted } from "./options.js";
-import { CANCELLED, chatFault, chatName, isProjectChat, resolution } from "./registry.js";
+import type { IncomingFile } from "./files.js";
+import { CANCELLED, chatFault, chatName, isProjectChat, resolution, userEvent } from "./registry.js";
 import type { AnyLiveChat, ChatRegistry, LiveChat, RequestKind } from "./registry.js";
 
 /** The refusals of a chat write that mean the chat is gone: a delete of its project or of its task. */
@@ -92,6 +93,9 @@ export class ChatStartRefusal extends Error {
     this.code = code;
   }
 }
+
+/** A message as the runner gets it: the files are stored, and the `user` event names them. */
+export type UserMessage = { text: string; client: string; files?: readonly ChatFile[] };
 
 export type OpenRequest = {
   kind: RequestKind;
@@ -139,7 +143,8 @@ export type ChatRunner = {
   }): Promise<LiveChat>;
   /**
    * As `start`, for a project chat in the folder of the project. The agent
-   * gets `text` as its first prompt. The chat stores `title` as it is given.
+   * gets `text` as its first prompt. The files are stored before the first
+   * `user` event, which names them. The chat stores `title` as it is given.
    * Each entry of `options` waits for the session as a pick does, and applies
    * before the first prompt; no caller waits for it, so a fault of it is a
    * line on stderr. A hidden value in `options` is an `option-refused` refusal.
@@ -151,6 +156,7 @@ export type ChatRunner = {
     text: string;
     client: string;
     options?: Readonly<Record<string, string>>;
+    files?: readonly IncomingFile[];
   }): Promise<LiveChat<ProjectChat>>;
   running(live: AnyLiveChat): RunningChat | undefined;
   /**
@@ -168,8 +174,9 @@ export type ChatRunner = {
    */
   unavailable(agent: ChatAgent): Promise<string | undefined>;
   /**
-   * Writes the `user` event and starts a turn with the text, and with the
-   * earlier texts of the chat that the agent has still to get. A chat with no
+   * Writes the `user` event, which names the stored files of the message, and
+   * starts a turn with the text, and with the earlier texts of the chat that the
+   * agent has still to get. A chat with no
    * agent process gets its agent started again in the background, on the
    * stored session, after the last process of the chat has ended. A message
    * while a pick starts the agent again joins that start: its `user` event
@@ -184,7 +191,7 @@ export type ChatRunner = {
    * chat ends for a restart, and with `chat-not-running` once `stopStarts()`
    * was called.
    */
-  message(live: AnyLiveChat, input: ChatMessageInput): Promise<void>;
+  message(live: AnyLiveChat, input: UserMessage): Promise<void>;
   /**
    * Cancels the turn that runs, also an own turn, and resolves its open requests
    * in the name of `client`. Each text of a message that the agent has not got
@@ -1271,11 +1278,11 @@ export function createChatRunner(options: {
    * Registered before the first await, so a second message joins the start
    * and `close()` sees the chat. Two processes never run on one session.
    */
-  async function restart(live: AnyLiveChat, text: string, client: string): Promise<void> {
+  async function restart(live: AnyLiveChat, input: UserMessage): Promise<void> {
     const last = lastRuns.get(live);
     const run = register(live);
     run.reopened = reopen(run, last);
-    await hold(run, text, client);
+    await hold(run, input);
     void relaunch(run);
   }
 
@@ -1306,7 +1313,7 @@ export function createChatRunner(options: {
    * `user` event and puts its text in `unsent`. A cancel after the message
    * drops the text in a chat with an answer, as `LiveChat.unanswered` does.
    */
-  function hold(run: Run, text: string, client: string): Promise<void> {
+  function hold(run: Run, input: UserMessage): Promise<void> {
     run.cancelledEarly = false;
     const cancels = run.earlyCancels;
     const before = run.held;
@@ -1315,46 +1322,46 @@ export function createChatRunner(options: {
       await run.reopened;
       refuseJoinIfStopping(run);
       // The run ended during the wait.
-      if (run.quiet) return message(run.live, { text, client });
+      if (run.quiet) return message(run.live, input);
       run.limit = undefined;
-      await record(run, { kind: "user", text, client });
-      if (run.earlyCancels === cancels || !run.live.answered) run.unsent.push({ text });
+      await record(run, userEvent(input));
+      if (run.earlyCancels === cancels || !run.live.answered) run.unsent.push({ text: input.text });
     })();
     run.held = held;
     return held;
   }
 
-  async function message(live: AnyLiveChat, { text, client }: ChatMessageInput): Promise<void> {
+  async function message(live: AnyLiveChat, input: UserMessage): Promise<void> {
     if (ending.has(live)) throw endingForRestart(live);
     if (stopping.signal.aborted) throw daemonStopping(live);
     const run = runs.get(live);
-    if (run === undefined) return restart(live, text, client);
+    if (run === undefined) return restart(live, input);
     if (run.pickRelaunch) {
       run.pickRelaunch = false;
       run.cancelReachesAgent = false;
       run.earlierPicks = picks.get(live);
-      return hold(run, text, client);
+      return hold(run, input);
     }
-    if (!run.turning) return startTurn(run, text, client);
-    if (!run.cancelReachesAgent) return hold(run, text, client);
-    return joinTurn(run, text, client);
+    if (!run.turning) return startTurn(run, input);
+    if (!run.cancelReachesAgent) return hold(run, input);
+    return joinTurn(run, input);
   }
 
   /** A message to a turn whose prompt is sent. The agent gets the text by a steer, or else as the next prompt. */
-  async function joinTurn(run: Run, text: string, client: string): Promise<void> {
-    const entry = { text };
+  async function joinTurn(run: Run, input: UserMessage): Promise<void> {
+    const entry = { text: input.text };
     run.unsent.push(entry);
     run.job = false;
     run.ownTurn = false;
     run.limit = undefined;
     run.idle?.touch();
-    const written = record(run, { kind: "user", text, client });
+    const written = record(run, userEvent(input));
     if (!run.cancelAsked) steer(run, run.session!, entry);
     await written;
   }
 
   /** A message to a run whose session is open and in no turn. */
-  async function startTurn(run: Run, text: string, client: string): Promise<void> {
+  async function startTurn(run: Run, input: UserMessage): Promise<void> {
     run.turning = true;
     run.job = false;
     run.ownTurn = false;
@@ -1362,8 +1369,8 @@ export function createChatRunner(options: {
     run.limit = undefined;
     run.messages += 1;
     run.idle?.touch();
-    run.unsent.push({ text });
-    const written = record(run, { kind: "user", text, client });
+    run.unsent.push({ text: input.text });
+    const written = record(run, userEvent(input));
     void runTurn(run, run.session!);
     await written;
   }
@@ -1513,7 +1520,7 @@ export function createChatRunner(options: {
       return live;
     },
 
-    async startProjectChat({ tag, title, agent, text, client, options: picks }) {
+    async startProjectChat({ tag, title, agent, text, client, options: picks, files: attached }) {
       for (const [configId, value] of Object.entries(picks ?? {})) {
         if (isHidden(agent, configId, value)) {
           throw new ChatStartRefusal("option-refused", `the agent ${agent} offers no value "${value}" for "${configId}"`);
@@ -1521,7 +1528,11 @@ export function createChatRunner(options: {
       }
       const { adapter, path } = await startSetup(tag, agent);
       const launch = await launchOf(adapter);
-      const live = await chats.createProjectChat(tag, { title, agent, folder: path }, { text, client });
+      const live = await chats.createProjectChat(
+        tag,
+        { title, agent, folder: path },
+        { text, client, files: attached },
+      );
       await launchCreated(live, adapter, launch, path, projectIdleMs, picks);
       return live;
     },

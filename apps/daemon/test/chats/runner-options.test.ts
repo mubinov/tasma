@@ -21,6 +21,7 @@ import type { Script } from "../agents/fake-agent.js";
 import {
   defaultsFile,
   fakeAdapter,
+  FILED,
   gate,
   heldTurns,
   modeUpdate,
@@ -1157,6 +1158,25 @@ describe("a pick on a chat with no agent process", () => {
       { kind: "interrupted" },
       { kind: "failed", reason },
       NEXT_USER,
+      { kind: "failed", reason },
+    ]);
+  });
+
+  it("keeps the files of a message that it handles again as a new message when the start ends before its user event", async () => {
+    const { adapter } = fakeAdapter();
+    const { runner, chats, folder } = await world({ adapter: { ...adapter, agent: "codex" } });
+    const live = await chats.create("ALPHA", "ALPHA-1", { step: START.step, agent: "claude", folder }, USER_MESSAGE);
+    const reason = "Tasma cannot run claude yet";
+
+    const picked = runner.setOption(live, PICK);
+    await runner.message(live, FILED);
+
+    await expect(picked).rejects.toMatchObject({ code: "chat-not-running" });
+    expect(await logUntil(live, "failed")).toEqual([
+      USER,
+      { kind: "interrupted" },
+      { kind: "failed", reason },
+      { kind: "user", ...FILED },
       { kind: "failed", reason },
     ]);
   });

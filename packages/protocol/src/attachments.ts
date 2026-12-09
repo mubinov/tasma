@@ -10,8 +10,12 @@ export type AttachmentKind
 
 type ImageType = Extract<AttachmentKind, { kind: "image" }>["mediaType"];
 
-/** In bytes: the largest image, the largest text file, and the largest sum of the files of one message. */
-export const ATTACHMENT_LIMITS = { image: 3_932_160, text: 5_000_000, message: 20_000_000 } as const;
+/**
+ * `count` is the most files of one message. The other values are in bytes: the
+ * largest image, the largest text file, and the largest sum of the files of one
+ * message.
+ */
+export const ATTACHMENT_LIMITS = { image: 3_932_160, text: 5_000_000, message: 20_000_000, count: 100 } as const;
 
 function ascii(text: string): number[] {
   return [...text].map((character) => character.charCodeAt(0));

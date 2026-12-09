@@ -9,6 +9,7 @@ import type { AgentFallback, ChatAgent, Diagnostic, ProjectChat, ProjectChatStar
 import { DaemonError } from "../http/failure.js";
 import type { ProjectHost } from "../projects/host.js";
 import { taskKey } from "../tasks/serialize.js";
+import type { IncomingMessage } from "./files.js";
 import { chatName } from "./registry.js";
 import type { ChatRegistry, LiveChat } from "./registry.js";
 import { ChatStartRefusal } from "./runner.js";
@@ -19,6 +20,9 @@ import type { StepAgentChoice } from "./step-agent.js";
 const TITLE_LENGTH = 200;
 
 type StepStart = { live: LiveChat; started: boolean; diagnostics: Diagnostic[]; fallback?: AgentFallback };
+
+/** The start of a project chat after the check of its body. */
+export type ProjectStart = Omit<ProjectChatStartInput, keyof IncomingMessage> & IncomingMessage;
 
 export type StepChats = {
   /**
@@ -39,8 +43,11 @@ export type StepChats = {
    * with `chat-agent-differs`, and no chat ends or starts.
    */
   start(tag: string, task: string, client: string, restart?: boolean, agent?: ChatAgent): Promise<StepStart>;
-  /** Each call makes a new chat, whose agent gets `input.text` as its first prompt. */
-  startProject(tag: string, input: ProjectChatStartInput): Promise<LiveChat<ProjectChat>>;
+  /**
+   * Each call makes a new chat, whose agent gets `input.text` as its first
+   * prompt. A chat with no text takes its title from the name of its first file.
+   */
+  startProject(tag: string, input: ProjectStart): Promise<LiveChat<ProjectChat>>;
 };
 
 function firstMessage(task: string): string {
@@ -50,7 +57,8 @@ function firstMessage(task: string): string {
 /** The first line with text, cut at `TITLE_LENGTH` code points so a cut never splits a surrogate pair. */
 function titleOf(text: string): string {
   const line = text.trimStart().split(/[\r\n]/, 1)[0]!.trimEnd();
-  return Array.from(line).slice(0, TITLE_LENGTH).join("");
+  // A code point takes one or two code units, so the slice holds the first `TITLE_LENGTH` code points.
+  return Array.from(line.slice(0, 2 * TITLE_LENGTH)).slice(0, TITLE_LENGTH).join("");
 }
 
 async function withDaemonRefusal<T>(start: Promise<T>): Promise<T> {
@@ -188,16 +196,19 @@ export function createStepChats(options: {
     start: (tag, task, client, restart, given) =>
       locked(taskKey(tag, task), () => startOf(tag, task, client, restart, given)),
 
-    async startProject(tag, { text, client, options, agent: given }) {
+    async startProject(tag, { text, client, options, agent: given, files }) {
       // The runner answers `project-invalid` for a tag with an invalid form.
       await host.open(tag);
+      // A body with no text has a file, whose name has a character that is not whitespace.
+      const title = titleOf(text) || titleOf(files![0]!.name);
       return withDaemonRefusal(runner.startProjectChat({
         tag,
-        title: titleOf(text),
+        title,
         agent: given ?? await agent(),
         text,
         client,
         ...(options === undefined ? {} : { options }),
+        ...(files === undefined ? {} : { files }),
       }));
     },
   };

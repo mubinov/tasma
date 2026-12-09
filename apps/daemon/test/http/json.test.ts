@@ -123,9 +123,10 @@ describe("reading a body", () => {
 
   it("refuses a chunked body over the cap mid-stream, and stops reading it", async () => {
     const megabyte = "x".repeat(1024 * 1024);
+    const count = 2 * BODY_LIMIT / megabyte.length;
     let sent = 0;
     async function* body() {
-      for (let index = 0; index < 16; index++) {
+      for (let index = 0; index < count; index++) {
         sent++;
         yield megabyte;
       }
@@ -133,7 +134,7 @@ describe("reading a body", () => {
     const request = incoming("POST", JSON_TYPE, body());
 
     await expect(refusalOf(readBody(request))).resolves.toBe("request-too-large");
-    expect(sent).toBeLessThan(16);
+    expect(sent).toBeLessThan(count);
     // Reading stops, and the request stays alive: the refusal is still to be
     // written on the connection carrying it.
     expect(request.isPaused()).toBe(true);

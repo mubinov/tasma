@@ -1,11 +1,12 @@
-import { appendFile, chmod, link, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, chmod, link, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { MockInstance } from "vitest";
 import { createChat, TaskStoreError } from "@tasma/engine";
 import type { ChatLog, ChatLogEntry, ProjectChatLog } from "@tasma/engine";
 import { chatBusy } from "@tasma/protocol";
-import type { ChatEntry, ChatEvent, FeedEvent } from "@tasma/protocol";
+import type { ChatEntry, ChatEvent, ChatFile, FeedEvent } from "@tasma/protocol";
+import type { IncomingFile } from "../../src/chats/files.js";
 import { createChatRegistry, isProjectChat } from "../../src/chats/registry.js";
 import type { ChatRegistry, LiveChat } from "../../src/chats/registry.js";
 import { createProjectHost } from "../../src/projects/host.js";
@@ -15,6 +16,7 @@ import { taskRoutes } from "../../src/tasks/routes.js";
 import { taskKey, WriteQueue } from "../../src/tasks/serialize.js";
 import {
   chatFolder,
+  filesOf,
   logFile,
   plant,
   plantProjectChat,
@@ -24,6 +26,7 @@ import {
   send,
   startTestServer,
   stillPending,
+  storedBytes,
   taskFile,
   taskText,
   TIMESTAMP,
@@ -33,8 +36,9 @@ import type { TestServer } from "../helpers.js";
 
 /**
  * The engine chat logs as the tests see them: how many were opened, the fault
- * the next open fails with, what each append waits for before it writes, and
- * what the next append does in place of the write, which it gets to call.
+ * the next open fails with, what each append waits for before it writes, what
+ * the next append does in place of the write, which it gets to call, and the
+ * fault that each store of a file after the first `storesBeforeFault` fails with.
  */
 const engineLog = vi.hoisted(() => {
   const state: {
@@ -42,7 +46,9 @@ const engineLog = vi.hoisted(() => {
     openFault?: unknown;
     appendsWait?: Promise<void>;
     nextAppend?: (write: () => Promise<ChatLogEntry>) => Promise<ChatLogEntry>;
-  } = { opens: 0 };
+    storeFault?: Error;
+    storesBeforeFault: number;
+  } = { opens: 0, storesBeforeFault: 0 };
   return state;
 });
 
@@ -72,6 +78,12 @@ vi.mock("@tasma/engine", async (importActual) => {
     openChatLog: (...args: Parameters<typeof actual.openChatLog>) => watched(() => actual.openChatLog(...args)),
     openProjectChatLog: (...args: Parameters<typeof actual.openProjectChatLog>) =>
       watched(() => actual.openProjectChatLog(...args)),
+    writeAttachment: (...args: Parameters<typeof actual.writeAttachment>) => {
+      if (engineLog.storeFault === undefined) return actual.writeAttachment(...args);
+      if (engineLog.storesBeforeFault === 0) return Promise.reject(engineLog.storeFault);
+      engineLog.storesBeforeFault -= 1;
+      return actual.writeAttachment(...args);
+    },
   };
 });
 
@@ -79,6 +91,8 @@ afterEach(() => {
   engineLog.openFault = undefined;
   engineLog.appendsWait = undefined;
   engineLog.nextAppend = undefined;
+  engineLog.storeFault = undefined;
+  engineLog.storesBeforeFault = 0;
 });
 
 const INPUT = { step: "dev:build", agent: "claude", folder: "/srv/alpha" } as const;
@@ -1235,6 +1249,109 @@ describe("a rename of the project of a live chat", () => {
 
     await expect(replaced.append(UPDATE)).rejects.toMatchObject({ code: "chat-not-found" });
     await expect(chats.get("BETA", "BETA-1", 1)).resolves.toBe(moved);
+  });
+});
+
+describe("the files of a chat", () => {
+  const PROJECT_INPUT = { title: "Plan the release", agent: "claude", folder: "/srv/alpha" } as const;
+
+  const TEXT = Buffer.from("Plan the spring release.\n");
+
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+
+  const FILES: IncomingFile[] = [
+    { name: "chart.png", bytes: PNG, kind: { kind: "image", mediaType: "image/png" } },
+    { name: "notes.txt", bytes: TEXT, kind: { kind: "text", mediaType: "text/plain" } },
+  ];
+
+  const STORED: ChatFile[] = [
+    { kind: "image", mediaType: "image/png", id: expect.any(String) as string, name: "chart.png", size: PNG.length },
+    { kind: "text", mediaType: "text/plain", id: expect.any(String) as string, name: "notes.txt", size: TEXT.length },
+  ];
+
+  it("stores the files of a task chat in order, in the turns of the chat, and gives them as the user event names them", async () => {
+    const root = await tree();
+    const { chats, writes } = await world(root);
+    const live = await chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    const asked = watchTurns(writes);
+
+    const stored = await live.storeFiles(FILES);
+
+    expect(stored).toEqual(STORED);
+    await expect(storedBytes(chatFolder(root, "ALPHA", "1", 1), stored)).resolves.toEqual([PNG, TEXT]);
+    expect(asked()).toEqual([["ALPHA", taskKey("ALPHA", "ALPHA-1")]]);
+  });
+
+  it("stores under the new tag and the new task id after a rename of the project", async () => {
+    const root = await tree();
+    const { chats, server } = await world(root);
+    const live = await chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    expect((await send(server, "POST", "/projects/ALPHA/rename", { tag: "BETA" })).status).toBe(200);
+
+    const stored = await live.storeFiles(FILES);
+
+    await expect(storedBytes(chatFolder(root, "BETA", "1", 1), stored)).resolves.toEqual([PNG, TEXT]);
+  });
+
+  it("refuses with chat-not-found after a delete of the task, and stores nothing", async () => {
+    const root = await tree();
+    const { chats, server } = await world(root);
+    const live = await chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    expect((await send(server, "DELETE", "/projects/ALPHA/tasks/ALPHA-1")).status).toBe(200);
+
+    await expect(live.storeFiles(FILES)).rejects.toMatchObject({ code: "chat-not-found" });
+    await expect(stat(chatFolder(root, "ALPHA", "1", 1))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("keeps the files stored before a failed store", async () => {
+    const root = await tree();
+    const { chats } = await world(root);
+    const live = await chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    engineLog.storeFault = new Error("the disk is full");
+    engineLog.storesBeforeFault = 1;
+
+    await expect(live.storeFiles(FILES)).rejects.toThrow("the disk is full");
+
+    const folders = await readdir(join(chatFolder(root, "ALPHA", "1", 1), "attachments"));
+    expect(folders).toHaveLength(1);
+    await expect(readdir(join(chatFolder(root, "ALPHA", "1", 1), "attachments", folders[0]!))).resolves.toEqual(["chart.png"]);
+  });
+
+  it("stores the files of the first message of a project chat, and its first user event names them", async () => {
+    const root = await tree();
+    const { chats } = await world(root);
+
+    const live = await chats.createProjectChat("ALPHA", PROJECT_INPUT, { ...MESSAGE, files: FILES });
+
+    const [entry] = await logEntries(projectLogFile(root, "ALPHA", 1));
+    expect(entry?.event).toEqual({ kind: "user", ...MESSAGE, files: STORED });
+    expect(live.chat).toMatchObject({ chat: 1, seq: 1, state: "working" });
+    await expect(storedBytes(projectChatFolder(root, "ALPHA", 1), filesOf(entry?.event))).resolves.toEqual([PNG, TEXT]);
+  });
+
+  it("writes no files key in the user event of a message with no files", async () => {
+    const root = await tree();
+    const { chats } = await world(root);
+
+    await chats.createProjectChat("ALPHA", PROJECT_INPUT, MESSAGE);
+    await chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+
+    for (const path of [projectLogFile(root, "ALPHA", 1), logFile(root, "ALPHA", "1", 1)]) {
+      const [entry] = await logEntries(path);
+      expect(Object.keys(entry!.event)).toEqual(["kind", "text", "client"]);
+    }
+  });
+
+  it("refuses the create of a project chat with the fault of a store, and leaves the chat with an empty log", async () => {
+    const root = await tree();
+    const { chats, events } = await world(root);
+    engineLog.storeFault = new Error("the disk is full");
+
+    await expect(chats.createProjectChat("ALPHA", PROJECT_INPUT, { ...MESSAGE, files: FILES })).rejects.toThrow("the disk is full");
+
+    expect(events).toEqual([]);
+    const live = await chats.getProjectChat("ALPHA", 1);
+    expect(live.chat).toMatchObject({ chat: 1, seq: 0 });
   });
 });
 

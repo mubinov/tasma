@@ -2,6 +2,7 @@
 // state, and the fold that derives the state from the events. No file stores
 // the state: the daemon and every client derive it from the log with `foldChat`.
 
+import type { AttachmentKind } from "./attachments.js";
 import type { Frontmatter } from "./task.js";
 import type { Workflow } from "./workflow.js";
 
@@ -25,10 +26,18 @@ export type ChatStatus
 export type AcpObject = Readonly<Record<string, unknown>>;
 
 /**
- * One event of a chat log. `request` is the id the daemon gives to a
- * permission request or a question, so that its resolution names it. `client`
- * names the client that sent a message or an answer; a resolution without it
- * was made by the daemon. `jobs` of `turn-end` holds the ACP `toolCallId` of
+ * One stored file of a `user` event. `name` is the stored name: with `id`, it
+ * builds the path of the file route. `size` is in bytes.
+ */
+export type ChatFile = AttachmentKind & { id: string; name: string; size: number };
+
+/**
+ * One event of a chat log. `files` of `user` holds the stored files of the
+ * message in the order of the message; it is absent when the message has none.
+ * `request` is the id the daemon gives to a permission request or a question,
+ * so that its resolution names it. `client` names the client that sent a
+ * message or an answer; a resolution without it was made by the daemon.
+ * `jobs` of `turn-end` holds the ACP `toolCallId` of
  * each open tool call that runs a `job` in the background when the turn ends;
  * it is absent when there is none. In `background`, `job` and `ownTurn` are as in
  * `ChatFold`, and `stopReason` is present only when the user stopped the own turn.
@@ -39,7 +48,7 @@ export type AcpObject = Readonly<Record<string, unknown>>;
  * `wanted` is not available for `reason`. It changes no state.
  */
 export type ChatEvent
-  = | { kind: "user"; text: string; client: string }
+  = | { kind: "user"; text: string; client: string; files?: ChatFile[] }
     | { kind: "update"; update: AcpObject }
     | { kind: "permission"; request: string; permission: AcpObject }
     | { kind: "permission-resolved"; request: string; outcome: AcpObject; client?: string }
@@ -166,7 +175,18 @@ export type ChatEventsReply
  * the command; the daemon writes it into the events the command causes and
  * does not interpret it.
  */
-export type ChatMessageInput = { text: string; client: string };
+export type ChatMessageInput = {
+  /**
+   * One or more characters that are not whitespace, or any text when `files`
+   * holds one or more files. An empty `files` is the same as none.
+   */
+  text: string;
+  client: string;
+  files?: ChatFileInput[];
+};
+
+/** One file of a message: its name, and its bytes in base64. */
+export type ChatFileInput = { name: string; data: string };
 
 export type ChatCancelInput = { client: string };
 
@@ -190,16 +210,19 @@ export type ChatInactiveInput = { client: string };
 export type ChatStartInput = { client: string; restart?: boolean; agent?: ChatAgent };
 
 /**
- * `text` is the first message of the chat. `options` holds the picks of the
- * user by option id; the session gets them before the first prompt. `agent` is
- * the agent of the chat; with none, the daemon uses the default agent. The
- * daemon refuses an agent that it does not offer.
+ * `text` and `files` are the first message of the chat, as in
+ * `ChatMessageInput`. A chat with no text takes the name of its first file as
+ * its title. `options` holds the picks of the user by option id; the session
+ * gets them before the first prompt. `agent` is the agent of the chat; with
+ * none, the daemon uses the default agent. The daemon refuses an agent that it
+ * does not offer.
  */
 export type ProjectChatStartInput = {
   text: string;
   client: string;
   options?: Readonly<Record<string, string>>;
   agent?: ChatAgent;
+  files?: ChatFileInput[];
 };
 
 /** A value for one config option of the agent of a chat, as ACP's `session/set_config_option` takes it. */

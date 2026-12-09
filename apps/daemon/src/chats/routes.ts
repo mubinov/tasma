@@ -29,9 +29,11 @@ import type {
 import { DaemonError } from "../http/failure.js";
 import type { HandlerRequest, RouteEntry } from "../http/router.js";
 import { assertNoQuery, readChatEventsQuery } from "../tasks/filter.js";
+import { readFiles } from "./files.js";
+import type { IncomingMessage } from "./files.js";
 import type { AnyLiveChat, ChatRegistry } from "./registry.js";
 import type { ChatRunner } from "./runner.js";
-import type { StepChats } from "./start.js";
+import type { ProjectStart, StepChats } from "./start.js";
 
 /** The most bytes of entries in one reply. A reply always holds at least one entry, however large. */
 const CHAT_REPLY_BYTES = 1024 * 1024;
@@ -46,10 +48,18 @@ type Accept = Extract<QuestionAnswer, { action: "accept" }>;
 
 type Decline = Extract<QuestionAnswer, { action: "decline" }>;
 
-const MESSAGE_KEYS = Object.keys({ text: true, client: true } satisfies Record<keyof ChatMessageInput, true>);
+const MESSAGE_KEYS = Object.keys(
+  { text: true, client: true, files: true } satisfies Record<keyof ChatMessageInput, true>,
+);
 
 const PROJECT_START_KEYS = Object.keys(
-  { text: true, client: true, options: true, agent: true } satisfies Record<keyof ProjectChatStartInput, true>,
+  {
+    text: true,
+    client: true,
+    options: true,
+    agent: true,
+    files: true,
+  } satisfies Record<keyof ProjectChatStartInput, true>,
 );
 
 const CANCEL_KEYS = Object.keys({ client: true } satisfies Record<keyof ChatCancelInput, true>);
@@ -117,17 +127,21 @@ function isQuestionValue(value: unknown): value is QuestionValue {
   return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
 }
 
-function messageOf(body: Record<string, unknown>): ChatMessageInput {
+function messageOf(body: Record<string, unknown>): IncomingMessage {
+  const files = Object.hasOwn(body, "files") ? readFiles(body.files) : [];
   const { text } = body;
-  if (typeof text !== "string" || !/\S/.test(text)) {
+  if (files.length > 0 && typeof text !== "string") throw malformed('"text" takes a string');
+  if (typeof text !== "string" || (files.length === 0 && !/\S/.test(text))) {
     throw malformed('"text" takes a string with at least one character that is not whitespace');
   }
-  return { text, client: clientOf(body) };
+  return { text, client: clientOf(body), ...(files.length === 0 ? {} : { files }) };
 }
 
-function readMessage(raw: unknown): ChatMessageInput {
+function readMessage(raw: unknown): IncomingMessage {
   const body = objectBody(raw);
-  assertKeys(body, MESSAGE_KEYS);
+  if (!Object.keys(body).every((key) => MESSAGE_KEYS.includes(key))) {
+    throw malformed('the request body takes the keys "text", "client", and optionally "files"');
+  }
   return messageOf(body);
 }
 
@@ -151,10 +165,10 @@ function agentOf(agent: unknown): ChatAgent {
 }
 
 /** Empty `options` are the same as none. */
-function readProjectStart(raw: unknown): ProjectChatStartInput {
+function readProjectStart(raw: unknown): ProjectStart {
   const body = objectBody(raw);
   if (!Object.keys(body).every((key) => PROJECT_START_KEYS.includes(key))) {
-    throw malformed('the request body takes the keys "text", "client", and optionally "options" and "agent"');
+    throw malformed('the request body takes the keys "text", "client", and optionally "options", "agent" and "files"');
   }
   const message = messageOf(body);
   const options = Object.hasOwn(body, "options") ? startOptionsOf(body.options) : {};
@@ -286,7 +300,11 @@ export function chatRoutes(chats: ChatRegistry, runner: ChatRunner, starts: Step
       },
       {
         route: names.message,
-        handler: command(readMessage, (live, input) => runner.message(live, input)),
+        handler: command(readMessage, async (live, { files, ...message }) => {
+          // The files are on disk before the runner writes the `user` event and sends the prompt or the steer.
+          const stored = files === undefined ? {} : { files: await live.storeFiles(files) };
+          return runner.message(live, { ...message, ...stored });
+        }),
       },
       {
         route: names.cancel,

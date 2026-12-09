@@ -7,6 +7,7 @@ import { TaskStoreError } from "@tasma/engine";
 import { DEFAULT_DAEMON_URL, routes } from "@tasma/protocol";
 import type { Route, Success } from "@tasma/protocol";
 import manifest from "../../../../package.json" with { type: "json" };
+import { BODY_LIMIT } from "../../src/http/json.js";
 import type { ByteHandler, ByteRouteEntry, Handler, RouteEntry } from "../../src/http/router.js";
 import { bearer, get, head, startTestServer, until } from "../helpers.js";
 
@@ -36,6 +37,11 @@ async function raw(url: string, head: string[], body = ""): Promise<string> {
   for await (const chunk of stream) chunks.push(chunk);
   return Buffer.concat(chunks).toString("utf8");
 }
+
+const MEBIBYTE = 1024 * 1024;
+
+/** A count of mebibytes over the cap. */
+const OVER_CAP = BODY_LIMIT / MEBIBYTE + 1;
 
 /** A body of `count` mebibytes, sent as chunks and declaring no length. */
 async function* megabytes(count: number): AsyncGenerator<Uint8Array> {
@@ -188,6 +194,24 @@ describe("the daemon server", () => {
     await expect(response.json()).resolves.toMatchObject({ error: { code: "unsupported-media-type" } });
   });
 
+  it("reads a body of 25 MB, which the files of one message in base64 can take", async () => {
+    let read: unknown;
+    const server = await startTestServer([entry(routes.createTask, (request) => {
+      read = request.body;
+      return ok(request);
+    })]);
+    const text = "a".repeat(25_000_000);
+
+    const response = await fetch(`${server.url}/projects/SAGA/tasks`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...bearer(server.token) },
+      body: JSON.stringify({ text }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(read).toEqual({ text });
+  });
+
   it("refuses a declared body over the cap", async () => {
     const server = await startTestServer([entry(routes.createTask, ok)]);
 
@@ -196,7 +220,7 @@ describe("the daemon server", () => {
       "host: 127.0.0.1",
       `authorization: Bearer ${server.token}`,
       "content-type: application/json",
-      `content-length: ${9 * 1024 * 1024}`,
+      `content-length: ${BODY_LIMIT + MEBIBYTE}`,
     ]);
 
     expect(answer).toContain("HTTP/1.1 413");
@@ -209,7 +233,7 @@ describe("the daemon server", () => {
     const response = await fetch(`${server.url}/projects/SAGA/tasks`, {
       method: "POST",
       headers: { "content-type": "application/json", ...bearer(server.token) },
-      body: megabytes(9),
+      body: megabytes(OVER_CAP),
       duplex: "half",
     });
 
@@ -225,7 +249,7 @@ describe("the daemon server", () => {
     const read = received(socket);
 
     socket.write(chunkedPost(server.token));
-    await writeChunks(socket, 9);
+    await writeChunks(socket, OVER_CAP);
     socket.write("0\r\n\r\n");
     await until(() => read().includes('"code":"request-too-large"'), "the refusal arrived");
     const refusal = read();

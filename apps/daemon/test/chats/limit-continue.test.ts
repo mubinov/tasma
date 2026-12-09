@@ -2,13 +2,14 @@ import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { readContinueAfterLimit } from "@tasma/engine";
-import type { ChatEvent, ChatLimit, ChatMessageInput, FeedEvent } from "@tasma/protocol";
+import type { ChatEvent, ChatLimit, FeedEvent } from "@tasma/protocol";
 import { CONTINUE_TEXT, createLimitContinue } from "../../src/chats/limit-continue.js";
 import type { LimitContinue } from "../../src/chats/limit-continue.js";
 import { chatScan } from "../../src/chats/list-routes.js";
 import type { StatedChats } from "../../src/chats/list-routes.js";
 import { chatName, createChatRegistry } from "../../src/chats/registry.js";
 import type { AnyLiveChat, ChatRegistry } from "../../src/chats/registry.js";
+import type { UserMessage } from "../../src/chats/runner.js";
 import { createProjectHost } from "../../src/projects/host.js";
 import { WriteQueue } from "../../src/tasks/serialize.js";
 import {
@@ -48,7 +49,7 @@ function limited(resetsAt = RESET): ChatEvent[] {
   return [USER, limit(resetsAt), TURN_END];
 }
 
-type Sent = { chat: string; input: ChatMessageInput };
+type Sent = { chat: string; input: UserMessage };
 
 type World = {
   root: string;
@@ -67,7 +68,7 @@ type WorldOptions = {
   enabled?: (root: string) => () => Promise<boolean>;
   scan?: (real: () => Promise<StatedChats>, world: Omit<World, "continues">) => () => Promise<StatedChats>;
   chats?: (real: ChatRegistry) => Pick<ChatRegistry, "get" | "getProjectChat">;
-  message?: (live: AnyLiveChat, input: ChatMessageInput) => Promise<void>;
+  message?: (live: AnyLiveChat, input: UserMessage) => Promise<void>;
   tickMs?: number;
   start?: boolean;
 };
