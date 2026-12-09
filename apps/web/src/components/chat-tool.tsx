@@ -18,7 +18,7 @@ import {
 import { ToolGroupContent, ToolGroupRoot, ToolGroupTrigger } from "@kit/components/assistant-ui/elements/tool-group.aui";
 import { useRef, useState, type PropsWithChildren, type ReactNode, type RefObject } from "react";
 import type { ChatRequest } from "../lib/chat-approval";
-import type { ChatNotice, ChatPlanEntry, ChatQuestion, ChatTool, ChatToolContent } from "../lib/chat-fold";
+import type { ChatPlanEntry, ChatQuestion, ChatTool, ChatToolContent } from "../lib/chat-fold";
 import {
   chatDiff,
   chatNoticeText,
@@ -29,6 +29,7 @@ import {
   chatToolResult,
   chatToolStatus,
   chatToolWaits,
+  type ChatNoticeData,
   type ChatTerminalView,
   type ChatToolArtifact,
 } from "../lib/chat-messages";
@@ -220,16 +221,16 @@ function PlanView({ data }: DataProps): ReactNode {
 }
 
 function NoticeView({ data }: DataProps): ReactNode {
-  const notice = data as ChatNotice;
+  const { notice, agent } = data as ChatNoticeData;
   if (notice.kind === "failed") {
     return (
       <p className="my-2 flex items-start gap-1.5 text-sm text-signal">
         <WarningIcon size={16} aria-hidden="true" className="mt-0.5 shrink-0" />
-        <span className="min-w-0 wrap-anywhere">{chatNoticeText(notice)}</span>
+        <span className="min-w-0 wrap-anywhere">{chatNoticeText(notice, agent)}</span>
       </p>
     );
   }
-  return <p className="my-2 text-sm text-subtle wrap-anywhere">{chatNoticeText(notice)}</p>;
+  return <p className="my-2 text-sm text-subtle wrap-anywhere">{chatNoticeText(notice, agent)}</p>;
 }
 
 /** A question with no tool. */

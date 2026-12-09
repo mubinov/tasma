@@ -1506,6 +1506,29 @@ describe("the working mark", () => {
     expect(lineText().textContent).toBe("Working · 5s");
   });
 
+  it("shows an agent fallback once under the user message, with the mark under it, and the answer of the agent after it", async () => {
+    const fallback: ChatEvent = { kind: "agent-fallback", wanted: "codex", reason: "codex is not installed." };
+    const log = logOf(chatEntries([userMessage("Run the step."), fallback]));
+    await renderPanel(log);
+
+    const mark = await findMark();
+    const chatLog = screen.getByRole("log");
+    const lines = within(chatLog).getAllByText("This chat runs in Claude, not in Codex, the agent of its step: codex is not installed.");
+    expect(lines).toHaveLength(1);
+    const [line] = lines as [HTMLElement];
+    expect(line.className).toBe("my-2 text-sm text-subtle wrap-anywhere");
+    expect(within(chatLog).getByText("Run the step.").compareDocumentPosition(line)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(line.compareDocumentPosition(mark)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    log.answer(2, { cursor: 3, entries: chatEntries([textChunk("The step is done.", "msg_01")], 3) });
+
+    const answer = await within(chatLog).findByText("The step is done.");
+    const replies = chatLog.querySelectorAll('[data-slot="aui_assistant-message-root"]');
+    expect(replies).toHaveLength(1);
+    expect(replies[0]!.contains(line) && replies[0]!.contains(answer)).toBe(true);
+    expect(line.compareDocumentPosition(answer)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   it("shows no mark for a message sent while a permission request is open, and shows it after the answer", async () => {
     const entries = [...PERMISSION_LOG.slice(0, 5), ...chatEntries([userMessage("Use the cache.")], 6)];
     const log = await renderAt(entries, 6);

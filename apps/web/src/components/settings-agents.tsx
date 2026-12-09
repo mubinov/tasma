@@ -81,8 +81,8 @@ function notReadyWarning(entry: AgentSetup, alone: boolean): string {
   const id = entry.installed === "pass" ? "loggedIn" : "installed";
   const failed = entry[id] === "fail";
   const reason = NOT_READY_WORDS[id][failed ? "fail" : "unknown"];
-  // A step chat starts the stored agent, which can work when a check cannot decide.
-  const result = failed ? "Step chats fail" : "Step chats can fail";
+  // The stored agent can work when a check cannot decide.
+  const result = `Step chats with no agent of their own ${failed ? "fail" : "can fail"}`;
   const way = alone ? "set it up." : "set it up or select another agent.";
 
   return `${agentTexts(entry.agent).name} is the default agent, but ${reason}. ${result} until you ${way}`;
@@ -213,7 +213,7 @@ function DefaultAgentSelect({ status, pending, onChange }: DefaultAgentSelectPro
     <div className="mt-6 w-full max-w-2xl">
       <AppSelect
         label="Default agent"
-        hint={pending === undefined ? "Step chats and new chats use this agent." : "Saving the default agent."}
+        hint={pending === undefined ? "New chats and step chats with no agent of their own use this agent." : "Saving the default agent."}
         apps={items}
         state={defaultAgent === undefined ? "failed" : "ready"}
         failureId={line === undefined ? undefined : lineId}

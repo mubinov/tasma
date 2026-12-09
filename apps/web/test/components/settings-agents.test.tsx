@@ -42,7 +42,7 @@ const LIMIT_LABEL = "Auto-continue chats after a usage limit resets";
 
 const UNREADABLE = "Tasma cannot read these settings from your configuration file.";
 
-const HINT = "Step chats and new chats use this agent.";
+const HINT = "New chats and step chats with no agent of their own use this agent.";
 
 const SAVING = "Saving the default agent.";
 
@@ -529,10 +529,10 @@ describe("the Default agent select", () => {
   });
 
   it.each<[string, Partial<AgentSetup>, string]>([
-    ["not installed", NOT_INSTALLED, "it is not installed. Step chats fail"],
-    ["of an install check that cannot decide", { installed: "unknown", loggedIn: "not-run" }, "Tasma cannot check if it is installed. Step chats can fail"],
-    ["not logged in", { loggedIn: "fail" }, "it is not logged in. Step chats fail"],
-    ["of a login check that cannot decide", { loggedIn: "unknown" }, "Tasma cannot check the login. Step chats can fail"],
+    ["not installed", NOT_INSTALLED, "it is not installed. Step chats with no agent of their own fail"],
+    ["of an install check that cannot decide", { installed: "unknown", loggedIn: "not-run" }, "Tasma cannot check if it is installed. Step chats with no agent of their own can fail"],
+    ["not logged in", { loggedIn: "fail" }, "it is not logged in. Step chats with no agent of their own fail"],
+    ["of a login check that cannot decide", { loggedIn: "unknown" }, "Tasma cannot check the login. Step chats with no agent of their own can fail"],
   ])("keeps a default that is %s as the value, in the list, with the warning", async (_name, codex, words) => {
     const stub = await openWith(withCodex(codex, "codex"));
     const warning = `Codex is the default agent, but ${words} until you set it up or select another agent.`;
@@ -548,7 +548,7 @@ describe("the Default agent select", () => {
 
     expect(trigger().textContent).toBe("Claude");
     expect(trigger().getAttribute("aria-disabled")).toBe("true");
-    expect(within(panel()).getByText("Claude is the default agent, but it is not logged in. Step chats fail until you set it up."))
+    expect(within(panel()).getByText("Claude is the default agent, but it is not logged in. Step chats with no agent of their own fail until you set it up."))
       .toBeDefined();
   });
 

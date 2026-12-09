@@ -467,7 +467,7 @@ function ChatTranscript(
     // One view for the whole log: a message that the kit first sees as running shows its text only
     // after the open scroll.
     messages: ready ? view.messages : NO_MESSAGES,
-    convertMessage: (message: ChatMessage) => chatThreadMessage(message, folder),
+    convertMessage: (message: ChatMessage) => chatThreadMessage(message, folder, agent),
     // The whole turn, also while it waits at a request: the kit shows Stop when the message input is empty.
     // A job wait shows no Stop.
     isRunning: ready && running,

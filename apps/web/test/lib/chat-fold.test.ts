@@ -1183,6 +1183,52 @@ describe("foldChatEntries: the end of a turn and the notices", () => {
       running: true,
     });
   });
+
+  describe("an agent-fallback after the first user message", () => {
+    const FALLBACK = { kind: "agent-fallback", wanted: "codex", reason: "codex is not installed." } as const;
+
+    it("opens a running agent message with the fallback notice as its first part", () => {
+      const view = foldEvents([userMessage("Start."), FALLBACK]);
+
+      expect(agentAt(view, 1)).toEqual({
+        role: "assistant",
+        id: "a2",
+        seq: 2,
+        at: atSeq(2),
+        lastAt: atSeq(2),
+        parts: [{ type: "notice", notice: { kind: "agent-fallback", wanted: "codex", reason: "codex is not installed." } }],
+        open: true,
+        running: true,
+      });
+      expect(view.fold).toEqual(foldEvents([userMessage("Start.")]).fold);
+    });
+
+    it("joins the first output of the agent to the same message, after the notice", () => {
+      const view = foldEvents([userMessage("Start."), FALLBACK, textChunk("Hello.")]);
+
+      expect(view.messages).toHaveLength(2);
+      expect(partsAt(view, 1)).toEqual([
+        { type: "notice", notice: { kind: "agent-fallback", wanted: "codex", reason: "codex is not installed." } },
+        { type: "text", text: "Hello." },
+      ]);
+      expect(agentAt(view, 1)).toMatchObject({ open: true, running: true });
+    });
+
+    it("joins a failure to the same message, and ends the turn", () => {
+      const view = foldEvents([userMessage("Start."), FALLBACK, { kind: "failed", reason: "The agent exited." }]);
+
+      expect(view.messages).toHaveLength(2);
+      expect(agentAt(view, 1)).toMatchObject({
+        parts: [
+          { type: "notice", notice: { kind: "agent-fallback", wanted: "codex", reason: "codex is not installed." } },
+          { type: "notice", notice: { kind: "failed", reason: "The agent exited." } },
+        ],
+        open: false,
+        running: false,
+      });
+      expect(view.fold.status).toEqual({ state: "failed" });
+    });
+  });
 });
 
 describe("foldChatEntries: running", () => {

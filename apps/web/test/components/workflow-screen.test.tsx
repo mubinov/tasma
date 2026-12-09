@@ -117,6 +117,27 @@ it("lists the steps in order, each with its number, name, file and owner", async
   ]);
 });
 
+it("shows the agent of each step that has one under its file, and marks a required agent", async () => {
+  const step = (name: string, agent: Record<string, unknown>) => ({ name, file: `/flows/orbit/steps/${name}.md`, owner: "agent", ...agent });
+  const steps = [
+    step("prefers", { agent: "codex" }),
+    step("requires", { agent: "codex", agent_required: true }),
+    step("not-required", { agent: "codex", agent_required: false }),
+    step("unknown", { agent: "gemini" }),
+    step("none", {}),
+  ];
+  await renderWorkflow(successReply({ ...ORBIT, steps }));
+
+  expect(stepRows().map((row) => row.textContent)).toEqual([
+    "1prefers/flows/orbit/steps/prefers.mdAgent: Codexagent",
+    "2requires/flows/orbit/steps/requires.mdAgent: Codex, requiredagent",
+    "3not-required/flows/orbit/steps/not-required.mdAgent: Codexagent",
+    "4unknown/flows/orbit/steps/unknown.mdAgent: geminiagent",
+    "5none/flows/orbit/steps/none.mdagent",
+  ]);
+  expect(within(stepRows()[1]!).getByText("Agent: Codex, required").className).toBe("mt-0.5 block text-xs text-subtle wrap-anywhere");
+});
+
 it("lists the workflow instructions, and says None where there are none", async () => {
   await renderWorkflow(successReply(ORBIT));
   expect(instructionsCard().textContent).toBe("/flows/shared.md/flows/orbit/rules.md");

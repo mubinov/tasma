@@ -1,6 +1,7 @@
 import type { AppendMessage, ThreadMessageLike, ToolCallMessagePartStatus } from "@assistant-ui/react";
 import {
   agentActive,
+  isChatAgent,
   ProtocolError,
   turnRuns,
   type ChatAgent,
@@ -27,6 +28,9 @@ import type {
 
 /** What a tool part carries to the views of the panel. */
 export type ChatToolArtifact = { tool: ChatTool; folder: string };
+
+/** What a notice part carries to the views of the panel: the agent is the agent of the chat. */
+export type ChatNoticeData = { notice: ChatNotice; agent: ChatAgent };
 
 export type ChatDiffLine = { kind: "context" | "added" | "removed"; text: string };
 
@@ -85,6 +89,11 @@ const ENDING_NOTICES: readonly ChatNotice["kind"][] = ["stopped", "failed", "int
 
 export function chatAgentName(agent: ChatAgent): string {
   return AGENT_NAMES[agent];
+}
+
+/** The engine does not check the agent of a step, so a name that Tasma does not know shows as written. */
+export function stepAgentName(name: string): string {
+  return isChatAgent(name) ? chatAgentName(name) : name;
 }
 
 export function chatOutsideName(where: ChatOutside): string {
@@ -169,7 +178,7 @@ export function messageText(message: AppendMessage): string {
   return message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
 }
 
-export function chatThreadMessage(message: ChatMessage, folder: string): ThreadMessageLike {
+export function chatThreadMessage(message: ChatMessage, folder: string, agent: ChatAgent): ThreadMessageLike {
   const createdAt = new Date(message.at);
 
   if (message.role === "user") {
@@ -180,7 +189,7 @@ export function chatThreadMessage(message: ChatMessage, folder: string): ThreadM
     role: "assistant",
     id: message.id,
     createdAt,
-    content: message.parts.map((part) => threadPart(part, folder)),
+    content: message.parts.map((part) => threadPart(part, folder, agent)),
     status: messageStatus(message),
     metadata: {
       custom: { folder, ...(message.running ? { activity: chatActivity(message) } : {}) } satisfies ThreadMessageCustom,
@@ -207,7 +216,7 @@ export function chatActivity({ parts, lastAt }: ChatAgentMessage): ChatActivity 
   };
 }
 
-function threadPart(part: ChatPart, folder: string): ThreadPart {
+function threadPart(part: ChatPart, folder: string, agent: ChatAgent): ThreadPart {
   switch (part.type) {
     case "text":
     case "reasoning":
@@ -215,7 +224,7 @@ function threadPart(part: ChatPart, folder: string): ThreadPart {
     case "plan":
       return { type: "data-plan", data: part.entries };
     case "notice":
-      return { type: "data-notice", data: part.notice };
+      return { type: "data-notice", data: { notice: part.notice, agent } satisfies ChatNoticeData };
     case "question":
       return { type: "data-question", data: part.question };
     case "tool":
@@ -329,11 +338,12 @@ function findNotice(parts: readonly ChatPart[], select: (notice: ChatNotice) => 
   return found?.type === "notice" ? found.notice : undefined;
 }
 
-export function chatNoticeText(notice: ChatNotice): string {
-  return noticeText(notice, (text) => text);
+/** `agent` is the agent of the chat. */
+export function chatNoticeText(notice: ChatNotice, agent: ChatAgent): string {
+  return noticeText(notice, agent, (text) => text);
 }
 
-function noticeText(notice: ChatNotice, shorten: (text: string) => string): string {
+function noticeText(notice: ChatNotice, agent: ChatAgent, shorten: (text: string) => string): string {
   switch (notice.kind) {
     case "failed":
       return `The chat failed: ${shorten(notice.reason)}`;
@@ -345,6 +355,9 @@ function noticeText(notice: ChatNotice, shorten: (text: string) => string): stri
       return "Continued in Tasma.";
     case "continued-outside":
       return `Continued in ${chatOutsideName(notice.where)}.`;
+    case "agent-fallback":
+      // Some reasons end with a period and some do not, so the reason goes last, as written.
+      return `This chat runs in ${chatAgentName(agent)}, not in ${stepAgentName(notice.wanted)}, the agent of its step: ${shorten(notice.reason)}`;
   }
 }
 
@@ -423,13 +436,13 @@ export function chatAnnouncements(
     words.push(`${name} stopped on a usage limit`);
   }
   if (failed !== undefined) {
-    words.push(noticeText(failed, spoken));
+    words.push(noticeText(failed, agent, spoken));
   }
   if (status.state === "continued-outside" && was !== "continued-outside") {
     words.push(`The chat continued in ${chatOutsideName(status.where)}`);
   }
   const notices = addedTurnNotices(before, after);
-  words.push(...notices.map((notice) => noticeText(notice, spoken)));
+  words.push(...notices.map((notice) => noticeText(notice, agent, spoken)));
   if (!before.fold.ownTurn && after.fold.ownTurn) {
     words.push(`${name} continues by itself`);
   }

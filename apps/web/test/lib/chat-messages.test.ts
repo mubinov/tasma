@@ -1,4 +1,4 @@
-import { ProtocolError, type ChatEntry, type ChatEvent } from "@tasma/protocol";
+import { ProtocolError, type ChatAgent, type ChatEntry, type ChatEvent } from "@tasma/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatRequest } from "../../src/lib/chat-approval";
 import {
@@ -32,6 +32,7 @@ import {
   chatToolName,
   chatToolStatus,
   isChatMissing,
+  stepAgentName,
 } from "../../src/lib/chat-messages";
 import {
   atSeq,
@@ -57,6 +58,10 @@ import {
 const AT = atSeq(2);
 
 const FOLDER = "/work/saga";
+
+const AGENT = "claude";
+
+const FALLBACK: ChatNotice = { kind: "agent-fallback", wanted: "codex", reason: "codex is not installed." };
 
 function tool(fields: Partial<ChatTool> = {}): ChatTool {
   return {
@@ -89,13 +94,13 @@ function views(start: readonly ChatEvent[], events: readonly ChatEvent[]): [Chat
 describe("chatThreadMessage", () => {
   /** The thread part of a message with one tool. */
   const partOf = (fields: Partial<ChatTool>) => {
-    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool(fields) }]), FOLDER)
+    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool(fields) }]), FOLDER, AGENT)
       .content as readonly Record<string, unknown>[];
     return part;
   };
 
   it("gives a user message its id, its time and its text", () => {
-    expect(chatThreadMessage({ role: "user", id: "u1", seq: 1, at: AT, text: "Run the tests." }, FOLDER)).toEqual({
+    expect(chatThreadMessage({ role: "user", id: "u1", seq: 1, at: AT, text: "Run the tests." }, FOLDER, AGENT)).toEqual({
       role: "user",
       id: "u1",
       createdAt: new Date(AT),
@@ -120,7 +125,7 @@ describe("chatThreadMessage", () => {
       { type: "question", question },
     ]);
 
-    expect(chatThreadMessage(message, FOLDER)).toEqual({
+    expect(chatThreadMessage(message, FOLDER, AGENT)).toEqual({
       role: "assistant",
       id: "a2",
       createdAt: new Date(AT),
@@ -128,7 +133,7 @@ describe("chatThreadMessage", () => {
         { type: "text", text: "I read it." },
         { type: "reasoning", text: "Looking at the file." },
         { type: "data-plan", data: entries },
-        { type: "data-notice", data: notice },
+        { type: "data-notice", data: { notice, agent: AGENT } },
         { type: "data-question", data: question },
       ],
       status: { type: "complete", reason: "stop" },
@@ -136,10 +141,16 @@ describe("chatThreadMessage", () => {
     });
   });
 
-  it("gives an assistant message the folder of its chat, and a user message no metadata", () => {
-    const user = chatThreadMessage({ role: "user", id: "u1", seq: 1, at: AT, text: "Run the tests." }, FOLDER);
+  it("gives a notice part the notice and the agent of the chat", () => {
+    const content = chatThreadMessage(agentMessage([{ type: "notice", notice: FALLBACK }]), FOLDER, "codex").content;
 
-    expect(chatThreadMessage(agentMessage([]), FOLDER).metadata).toEqual({ custom: { folder: FOLDER } });
+    expect(content).toEqual([{ type: "data-notice", data: { notice: FALLBACK, agent: "codex" } }]);
+  });
+
+  it("gives an assistant message the folder of its chat, and a user message no metadata", () => {
+    const user = chatThreadMessage({ role: "user", id: "u1", seq: 1, at: AT, text: "Run the tests." }, FOLDER, AGENT);
+
+    expect(chatThreadMessage(agentMessage([]), FOLDER, AGENT).metadata).toEqual({ custom: { folder: FOLDER } });
     expect(user).not.toHaveProperty("metadata");
   });
 
@@ -147,19 +158,19 @@ describe("chatThreadMessage", () => {
     const view = fold(chatEntries([userMessage("Test it."), toolCall({ toolCallId: "t1", title: "pnpm test", status: "in_progress" })]));
     const ended = fold(chatEntries([turnEnd()], 3), view);
 
-    expect(chatThreadMessage(view.messages[1]!, FOLDER).metadata).toEqual({
+    expect(chatThreadMessage(view.messages[1]!, FOLDER, AGENT).metadata).toEqual({
       custom: {
         folder: FOLDER,
         activity: { tools: { count: 1, title: "pnpm test", startedAt: atSeq(2) }, lastAt: atSeq(2), reasoning: false },
       },
     });
-    expect(chatThreadMessage(ended.messages[1]!, FOLDER).metadata).toEqual({ custom: { folder: FOLDER } });
+    expect(chatThreadMessage(ended.messages[1]!, FOLDER, AGENT).metadata).toEqual({ custom: { folder: FOLDER } });
   });
 
   it("gives a tool part its id, its name, its input and the tool with the folder", () => {
     const running = tool({ input: { command: "pnpm test" } });
 
-    expect(chatThreadMessage(agentMessage([{ type: "tool", tool: running }]), FOLDER).content).toEqual([
+    expect(chatThreadMessage(agentMessage([{ type: "tool", tool: running }]), FOLDER, AGENT).content).toEqual([
       {
         type: "tool-call",
         toolCallId: "toolu_01",
@@ -173,14 +184,14 @@ describe("chatThreadMessage", () => {
   });
 
   it("names a tool with no title by its kind, and gives empty arguments for an input that is not an object", () => {
-    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool({ title: "", input: ["a"] }) }]), FOLDER)
+    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool({ title: "", input: ["a"] }) }]), FOLDER, AGENT)
       .content as readonly Record<string, unknown>[];
 
     expect(part).toMatchObject({ toolName: "execute", args: {}, argsText: '[\n  "a"\n]' });
   });
 
   it("gives a tool with no input no arguments", () => {
-    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool() }]), FOLDER)
+    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool() }]), FOLDER, AGENT)
       .content as readonly Record<string, unknown>[];
 
     expect(part).toMatchObject({ args: {}, argsText: "" });
@@ -233,7 +244,7 @@ describe("chatThreadMessage", () => {
   });
 
   it("marks a failed tool as an error", () => {
-    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool({ status: "failed" }) }]), FOLDER)
+    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool({ status: "failed" }) }]), FOLDER, AGENT)
       .content as readonly Record<string, unknown>[];
 
     expect(part?.isError).toBe(true);
@@ -282,15 +293,16 @@ describe("chatThreadMessage", () => {
       { type: "incomplete", reason: "cancelled" },
     ],
     ["resumed", {}, [{ type: "notice", notice: { kind: "resumed" } }], { type: "complete", reason: "stop" }],
+    ["after an agent fallback", {}, [{ type: "notice", notice: FALLBACK }], { type: "complete", reason: "stop" }],
     ["done", {}, [{ type: "text", text: "Done." }], { type: "complete", reason: "stop" }],
   ])("gives a message that is %s its status", (_name, fields, parts, status) => {
-    expect(chatThreadMessage(agentMessage(parts, fields), FOLDER).status).toEqual(status);
+    expect(chatThreadMessage(agentMessage(parts, fields), FOLDER, AGENT).status).toEqual(status);
   });
 
   it("gives an equal result for the same message", () => {
     const message = agentMessage([{ type: "tool", tool: tool({ input: { a: 1 } }) }, { type: "text", text: "Done." }]);
 
-    expect(chatThreadMessage(message, FOLDER)).toEqual(chatThreadMessage(message, FOLDER));
+    expect(chatThreadMessage(message, FOLDER, AGENT)).toEqual(chatThreadMessage(message, FOLDER, AGENT));
   });
 });
 
@@ -352,7 +364,7 @@ describe("chatMessageActivity", () => {
   it("reads the activity that chatThreadMessage gives a running message, and none after its turn ends", () => {
     const view = fold(chatEntries([userMessage("Test it."), toolCall({ toolCallId: "t1", title: "pnpm test", status: "in_progress" })]));
     const ended = fold(chatEntries([turnEnd()], 3), view);
-    const custom = (message: ChatMessage) => chatThreadMessage(message, FOLDER).metadata?.custom ?? {};
+    const custom = (message: ChatMessage) => chatThreadMessage(message, FOLDER, AGENT).metadata?.custom ?? {};
 
     expect(chatMessageActivity(custom(view.messages[1]!))).toEqual(chatActivity(view.messages[1] as ChatAgentMessage));
     expect(chatMessageActivity(custom(ended.messages[1]!))).toBeUndefined();
@@ -607,6 +619,21 @@ describe("chatAnnouncements", () => {
     expect(chatAnnouncements(before, after, "claude")).toEqual([`The turn stopped: ${"z".repeat(119)}….`]);
   });
 
+  it("announces nothing about an agent fallback that comes with the first user message", () => {
+    const [before, after] = views([], [userMessage("Start."), { kind: "agent-fallback", wanted: "codex", reason: "codex is not installed." }]);
+
+    expect(chatAnnouncements(before, after, "claude")).toEqual([]);
+  });
+
+  it("announces the end of a turn after an agent fallback", () => {
+    const [before, after] = views(
+      [userMessage("Start."), { kind: "agent-fallback", wanted: "codex", reason: "codex is not installed." }, textChunk("Done.")],
+      [turnEnd()],
+    );
+
+    expect(chatAnnouncements(before, after, "claude")).toEqual(["Claude finished the turn"]);
+  });
+
   it("takes the notice of the turn that ended, not of an earlier turn", () => {
     const [before, after] = views(
       [userMessage("Build."), turnEnd("cancelled"), userMessage("Build again.")],
@@ -851,6 +878,16 @@ describe("chatAgentName", () => {
   });
 });
 
+describe("stepAgentName", () => {
+  it.each([
+    ["claude", "Claude"],
+    ["codex", "Codex"],
+    ["gemini", "gemini"],
+  ])("names the step agent %s", (agent, name) => {
+    expect(stepAgentName(agent)).toBe(name);
+  });
+});
+
 describe("chatOutsideName", () => {
   it("names the places", () => {
     expect(chatOutsideName("vscode")).toBe("VS Code");
@@ -911,7 +948,18 @@ describe("chatNoticeText", () => {
     [{ kind: "continued-outside", where: "vscode" }, "Continued in VS Code."],
     [{ kind: "continued-outside", where: "terminal" }, "Continued in terminal."],
   ])("gives the notice %j its whole text", (notice, text) => {
-    expect(chatNoticeText(notice)).toBe(text);
+    expect(chatNoticeText(notice, AGENT)).toBe(text);
+  });
+
+  it.each<[ChatAgent, ChatNotice, string]>([
+    ["claude", FALLBACK, "This chat runs in Claude, not in Codex, the agent of its step: codex is not installed."],
+    [
+      "codex",
+      { kind: "agent-fallback", wanted: "gemini", reason: "Tasma cannot run gemini yet" },
+      "This chat runs in Codex, not in gemini, the agent of its step: Tasma cannot run gemini yet",
+    ],
+  ])("names the chat agent %s and the step agent in the text of an agent fallback", (agent, notice, text) => {
+    expect(chatNoticeText(notice, agent)).toBe(text);
   });
 });
 

@@ -3,6 +3,7 @@ import { getRouteApi, Link } from "@tanstack/react-router";
 import type { Failure, Workflow, WorkflowStep } from "@tasma/protocol";
 import type { ReactNode } from "react";
 import { workflowReadQuery, workflowTitle, type WorkflowRead } from "../api/queries";
+import { stepAgentName } from "../lib/chat-messages";
 import { useDocumentTitle } from "../lib/document-title";
 import { ArrowLeftIcon, WarningIcon } from "../lib/icons";
 import { warningCount } from "../lib/warning-count";
@@ -29,6 +30,11 @@ function StepRow({ step, position }: { step: WorkflowStep; position: number }): 
       <span className="min-w-0 flex-1">
         <span className="block font-mono text-sm wrap-anywhere">{step.name}</span>
         <span className="mt-0.5 block font-mono text-xs text-dim wrap-anywhere">{step.file}</span>
+        {step.agent !== undefined && (
+          <span className="mt-0.5 block text-xs text-subtle wrap-anywhere">
+            {`Agent: ${stepAgentName(step.agent)}${step.agent_required === true ? ", required" : ""}`}
+          </span>
+        )}
       </span>
       <span className="inline-flex shrink-0 items-center gap-1.5 text-sm text-subtle">
         <span aria-hidden="true" className={`size-2 rounded-full ${OWNER_DOT_CLASS[step.owner]}`} />

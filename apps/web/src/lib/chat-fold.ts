@@ -1,4 +1,13 @@
-import { CHAT_START, foldChat, turnRuns, type AcpObject, type ChatEntry, type ChatFold, type ChatOutside } from "@tasma/protocol";
+import {
+  CHAT_START,
+  foldChat,
+  turnRuns,
+  type AcpObject,
+  type AgentFallback,
+  type ChatEntry,
+  type ChatFold,
+  type ChatOutside,
+} from "@tasma/protocol";
 
 export type ChatView = {
   /** The `seq` of the last folded entry, 0 for none. */
@@ -170,7 +179,8 @@ export type ChatNotice
     | { kind: "stopped"; stopReason: string }
     | { kind: "interrupted" }
     | { kind: "resumed" }
-    | { kind: "continued-outside"; where: ChatOutside };
+    | { kind: "continued-outside"; where: ChatOutside }
+    | ({ kind: "agent-fallback" } & AgentFallback);
 
 export const CHAT_VIEW_START: ChatView = {
   seq: 0,
@@ -414,6 +424,12 @@ function applyEvent(step: Step): void {
     case "resumed":
       addNotice(step, { kind: "resumed" });
       break;
+    case "agent-fallback": {
+      const notice: ChatNotice = { kind: "agent-fallback", wanted: event.wanted, reason: event.reason };
+      // An open message keeps the working mark of the kit until the first output of the agent.
+      changeOpen(step, (parts) => [...parts, { type: "notice", notice }]);
+      break;
+    }
   }
 }
 
