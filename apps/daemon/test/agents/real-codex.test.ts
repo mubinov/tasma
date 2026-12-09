@@ -37,7 +37,7 @@ import {
   taskFile,
   taskText,
 } from "../helpers.js";
-import { answerText, lastNonUpdate, runs, TURN_MS, turnsEnded, within } from "./real-chat.js";
+import { answerText, CODE_WORD, filesMessage, lastNonUpdate, runs, TURN_MS, turnsEnded, within } from "./real-chat.js";
 
 const WORD = `lantern-${String(Math.floor(Math.random() * 1_000_000))}`;
 
@@ -241,6 +241,20 @@ describe.skipIf(process.env.TASMA_REAL_CODEX !== "1")("a chat with the real Code
 
     expect(answerText(await answered(live)).toLowerCase()).toContain("pong");
     expect(live.chat.session).toBeDefined();
+  }, 2 * TURN_MS);
+
+  it("sees the image of a message and reads its text file, with no permission request", async () => {
+    const { runner, root } = await world(codexAdapter);
+    const live = await start(runner, "Reply with the single word: pong");
+    const first = await answered(live);
+
+    await runner.message(live, await filesMessage(root));
+    const second = (await turnsEnded(live, 2)).slice(first.length);
+
+    expect(lastNonUpdate(second)).toMatchObject({ kind: "turn-end" });
+    expect(second.some((event) => event.kind === "permission")).toBe(false);
+    expect(answerText(second).toLowerCase()).toContain("red");
+    expect(answerText(second).toLowerCase()).toContain(CODE_WORD);
   }, 2 * TURN_MS);
 
   it("resumes the conversation after the idle stop, with the context of the first turn", async () => {

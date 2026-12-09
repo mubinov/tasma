@@ -1,13 +1,23 @@
 // The chat runner of the tests: a daemon over one project with a fake agent,
 // and the helpers that the runner tests share.
 
+import { Buffer } from "node:buffer";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { expect, onTestFinished } from "vitest";
 import type { ContentBlock, PromptResponse, SessionConfigOption } from "@agentclientprotocol/sdk";
-import { openAgentCommands, openAgentDefaults, openAgentOptions } from "@tasma/engine";
+import {
+  attachmentPath,
+  chatPath,
+  openAgentCommands,
+  openAgentDefaults,
+  openAgentOptions,
+  projectChatPath,
+  readAttachment,
+} from "@tasma/engine";
 import type { AgentCommandsStore, AgentOptionsStore } from "@tasma/engine";
-import type { AcpObject, ChatEvent, FeedEvent } from "@tasma/protocol";
+import type { AcpObject, ChatEvent, ChatFile, FeedEvent } from "@tasma/protocol";
 import type { AgentProcess } from "../../src/agents/acp.js";
 import type { AgentAdapter, AgentEnv, AgentLaunch } from "../../src/agents/adapter.js";
 import type { ShellEnv } from "../../src/agents/shell-env.js";
@@ -112,14 +122,23 @@ export type WorldOptions = {
   agentCommands?: AgentCommandsStore;
   /** Without it, the runner gives the limits of the chats to no state. */
   agentLimits?: AgentLimits;
+  /** Without it, the runner uses its default budget of a prompt. */
+  promptBudget?: number;
+  /** Without it, the runner reads the stored files with the engine. */
+  readAttachment?: typeof readAttachment;
+  /** The tree of an earlier world, for a restart of the daemon over it. */
+  over?: World;
 };
 
 /** A daemon over project ALPHA, whose folder is a directory, with the task ALPHA-1. */
 export async function world(options: WorldOptions = {}): Promise<World> {
-  const root = await projectsRoot("ALPHA");
-  const folder = await target();
-  await plant(projectConfig(root, "ALPHA"), options.config?.(folder) ?? `path: ${folder}\n`);
-  await plant(taskFile(root, "ALPHA", "ALPHA-1"), taskText("ALPHA-1"));
+  const { over } = options;
+  const root = over?.root ?? await projectsRoot("ALPHA");
+  const folder = over?.folder ?? await target();
+  if (over === undefined) {
+    await plant(projectConfig(root, "ALPHA"), options.config?.(folder) ?? `path: ${folder}\n`);
+    await plant(taskFile(root, "ALPHA", "ALPHA-1"), taskText("ALPHA-1"));
+  }
   const host = createProjectHost({ root });
   onTestFinished(() => host.close());
   const writes = new WriteQueue();
@@ -164,9 +183,60 @@ export async function world(options: WorldOptions = {}): Promise<World> {
     publish,
     optionsWorkParent: workParent,
     agentLimits: options.agentLimits,
+    promptBudget: options.promptBudget,
+    readAttachment: options.readAttachment,
   });
   onTestFinished(() => runner.close());
   return { root, folder, chats, runner, writes, feed, errors, processes: agents.processes, envs, server, workParent };
+}
+
+/** The attachments folder of chat 1, the one extra folder of its session. `task` is `undefined` for a project chat. */
+export function attachmentsOf(root: string, task: string | undefined, tag = "ALPHA"): string {
+  const options = { project: tag, root };
+  return join(task === undefined ? projectChatPath(options, 1) : chatPath(options, task, 1), "attachments");
+}
+
+/** The fields of `session/new` and `session/resume` that name the attachments folder of chat 1 of ALPHA-1. */
+export function foldersOf(root: string) {
+  return { additionalDirectories: [attachmentsOf(root, START.task)] };
+}
+
+/** As `foldersOf`, for project chat 1. */
+export function projectFoldersOf(root: string, tag = "ALPHA") {
+  return { additionalDirectories: [attachmentsOf(root, undefined, tag)] };
+}
+
+/** A PNG file with one pixel. */
+export const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+/** The image block of `PNG` in a prompt. */
+export function imageOf(): ContentBlock {
+  return { type: "image", data: PNG.toString("base64"), mimeType: "image/png" };
+}
+
+/**
+ * A read of the stored files that waits for `release` before it reads, and
+ * the number of reads that started.
+ */
+export function heldReads(): { read: typeof readAttachment; started: () => number; release: () => void } {
+  const { opened, open } = gate();
+  let started = 0;
+  const read: typeof readAttachment = async (...args) => {
+    started += 1;
+    await opened;
+    return readAttachment(...args);
+  };
+  return { read, started: () => started, release: open };
+}
+
+/** The link block of a stored file of chat 1 of ALPHA-1 in a prompt. */
+export function linkOf(root: string, file: ChatFile): ContentBlock {
+  const uri = pathToFileURL(attachmentPath({ project: "ALPHA", root }, START.task, 1, file.id, file.name)).href;
+  const mimeType = file.kind === "text" ? "text/plain" : file.mediaType;
+  return { type: "resource_link", uri, name: file.name, mimeType, size: file.size };
 }
 
 /** The file of the config option defaults of the tree. */

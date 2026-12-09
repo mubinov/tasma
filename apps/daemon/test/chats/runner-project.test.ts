@@ -14,10 +14,12 @@ import {
   endedByRunner,
   fakeAdapter,
   filtered,
+  foldersOf,
   heldTurns,
   NEXT,
   PICK,
   plantDefaults,
+  projectFoldersOf,
   promptText,
   requestOf,
   SAVED_MANUAL,
@@ -396,7 +398,7 @@ describe("the session meta of a project chat", () => {
   }
 
   it("opens the session with the meta of the tag, and resumes it with the same meta in the next process", async () => {
-    const { runner, processes, folder } = await world({ adapter: withProjectMeta() });
+    const { root, runner, processes, folder } = await world({ adapter: withProjectMeta() });
     const live = await runner.startProjectChat(PROJECT_START);
     await logUntil(live, "turn-end");
 
@@ -404,12 +406,12 @@ describe("the session meta of a project chat", () => {
     await runner.message(live, NEXT);
     await until(() => processes[1]?.prompts.length === 1, "the agent got the message");
 
-    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [], _meta: metaOf("ALPHA") });
-    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [], _meta: metaOf("ALPHA") }]);
+    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [], ...projectFoldersOf(root), _meta: metaOf("ALPHA") });
+    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [], ...projectFoldersOf(root), _meta: metaOf("ALPHA") }]);
   });
 
   it("resumes with the new tag after a rename of the project", async () => {
-    const { runner, processes, folder, server } = await world({ adapter: withProjectMeta() });
+    const { root, runner, processes, folder, server } = await world({ adapter: withProjectMeta() });
     const live = await runner.startProjectChat(PROJECT_START);
     await logUntil(live, "turn-end");
 
@@ -418,17 +420,17 @@ describe("the session meta of a project chat", () => {
     await runner.message(live, NEXT);
     await until(() => processes[1]?.prompts.length === 1, "the agent got the message");
 
-    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [], _meta: metaOf("BETA") }]);
+    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [], ...projectFoldersOf(root, "BETA"), _meta: metaOf("BETA") }]);
   });
 
   it("opens the session with no meta when the adapter has no meta of a project chat", async () => {
-    const { runner, processes, folder } = await world({
+    const { root, runner, processes, folder } = await world({
       adapter: { ...fakeAdapter().adapter, sessionMeta: { systemPrompt: { append: "A step chat." } } },
     });
     const live = await runner.startProjectChat(PROJECT_START);
     await logUntil(live, "turn-end");
 
-    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [] });
+    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [], ...projectFoldersOf(root) });
   });
 });
 
@@ -441,7 +443,7 @@ describe("the system prompt of a project chat", () => {
   }
 
   it("opens the session with the text of the tag, and resumes it with the same text in the next process", async () => {
-    const { runner, processes, folder } = await world({ adapter: withSystemPrompt() });
+    const { root, runner, processes, folder } = await world({ adapter: withSystemPrompt() });
     const live = await runner.startProjectChat(PROJECT_START);
     await logUntil(live, "turn-end");
 
@@ -449,12 +451,12 @@ describe("the system prompt of a project chat", () => {
     await runner.message(live, NEXT);
     await until(() => processes[1]?.prompts.length === 1, "the agent got the message");
 
-    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [], systemPrompt: fieldOf("ALPHA") });
-    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [], systemPrompt: fieldOf("ALPHA") }]);
+    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [], ...projectFoldersOf(root), systemPrompt: fieldOf("ALPHA") });
+    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [], ...projectFoldersOf(root), systemPrompt: fieldOf("ALPHA") }]);
   });
 
   it("resumes with the new tag after a rename of the project", async () => {
-    const { runner, processes, folder, server } = await world({ adapter: withSystemPrompt() });
+    const { root, runner, processes, folder, server } = await world({ adapter: withSystemPrompt() });
     const live = await runner.startProjectChat(PROJECT_START);
     await logUntil(live, "turn-end");
 
@@ -463,20 +465,20 @@ describe("the system prompt of a project chat", () => {
     await runner.message(live, NEXT);
     await until(() => processes[1]?.prompts.length === 1, "the agent got the message");
 
-    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [], systemPrompt: fieldOf("BETA") }]);
+    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [], ...projectFoldersOf(root, "BETA"), systemPrompt: fieldOf("BETA") }]);
   });
 
   it("is the text of the project also when the adapter has a text of a step chat", async () => {
     const adapter = { ...withSystemPrompt(), stepSystemPrompt: STEP_PROMPT };
-    const { runner, processes, folder } = await world({ adapter });
+    const { root, runner, processes, folder } = await world({ adapter });
     const live = await runner.startProjectChat(PROJECT_START);
     await logUntil(live, "turn-end");
 
-    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [], systemPrompt: fieldOf("ALPHA") });
+    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [], ...projectFoldersOf(root), systemPrompt: fieldOf("ALPHA") });
   });
 
   it("is not sent on the new and the resumed session of a step chat", async () => {
-    const { runner, processes, folder } = await world({ adapter: withSystemPrompt() });
+    const { root, runner, processes, folder } = await world({ adapter: withSystemPrompt() });
     const live = await runner.start(START);
     await logUntil(live, "turn-end");
 
@@ -484,15 +486,15 @@ describe("the system prompt of a project chat", () => {
     await runner.message(live, NEXT);
     await until(() => processes[1]?.prompts.length === 1, "the agent got the message");
 
-    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [] });
-    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [] }]);
+    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [], ...foldersOf(root) });
+    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [], ...foldersOf(root) }]);
   });
 });
 
 describe("the system prompt of a step chat", () => {
   it("opens the session with the text of the adapter, and resumes it with the same text in the next process", async () => {
     const adapter = { ...fakeAdapter().adapter, stepSystemPrompt: STEP_PROMPT };
-    const { runner, processes, folder } = await world({ adapter });
+    const { root, runner, processes, folder } = await world({ adapter });
     const live = await runner.start(START);
     await logUntil(live, "turn-end");
 
@@ -501,8 +503,10 @@ describe("the system prompt of a step chat", () => {
     await until(() => processes[1]?.prompts.length === 1, "the agent got the message");
 
     const systemPrompt = { mode: "append", content: [{ type: "text", text: STEP_PROMPT }] };
-    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [], systemPrompt });
-    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [], systemPrompt }]);
+    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [], ...foldersOf(root), systemPrompt });
+    expect(processes[1]?.resumes).toEqual([
+      { sessionId: SESSION, cwd: folder, mcpServers: [], ...foldersOf(root), systemPrompt },
+    ]);
   });
 });
 

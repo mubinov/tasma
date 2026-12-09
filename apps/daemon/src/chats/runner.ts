@@ -9,7 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RequestPermissionRequest, SessionConfigOption } from "@agentclientprotocol/sdk";
-import { TaskStoreError } from "@tasma/engine";
+import { attachmentsDirectory, readAttachment, TaskStoreError } from "@tasma/engine";
 import type {
   AgentCommandsStore,
   AgentDefaultsStore,
@@ -64,6 +64,8 @@ import type { IdleLimit, IdleTimer } from "./idle.js";
 import { createOptionRefresh } from "./option-refresh.js";
 import { applyPlan, foldOptions, isHidden, offering, optionFiles, optionsEvent, wanted } from "./options.js";
 import type { IncomingFile } from "./files.js";
+import { buildPrompt, PROMPT_BUDGET } from "./prompt.js";
+import type { Prompt, UnsentMessage } from "./prompt.js";
 import { CANCELLED, chatFault, chatName, isProjectChat, resolution, userEvent } from "./registry.js";
 import type { AnyLiveChat, ChatRegistry, LiveChat, RequestKind } from "./registry.js";
 
@@ -175,31 +177,33 @@ export type ChatRunner = {
   unavailable(agent: ChatAgent): Promise<string | undefined>;
   /**
    * Writes the `user` event, which names the stored files of the message, and
-   * starts a turn with the text, and with the earlier texts of the chat that the
-   * agent has still to get. A chat with no
+   * starts a turn with the message, and with the earlier messages of the chat
+   * that the agent has still to get. A chat with no
    * agent process gets its agent started again in the background, on the
    * stored session, after the last process of the chat has ended. A message
    * while a pick starts the agent again joins that start: its `user` event
    * comes after the interrupt of the start, and its turn starts once the
    * session has that pick and each pick that came before the message.
    *
-   * A message during a turn goes into that turn. Before the first prompt is
-   * sent, its text joins the first prompt, and its `user` event comes after
-   * those of the messages before it. After that, the agent gets the text at
-   * its next step through a steer, or else as the next prompt of the same
-   * turn. It never waits for the agent. Refused with `turn-running` while the
-   * chat ends for a restart, and with `chat-not-running` once `stopStarts()`
-   * was called.
+   * A message during a turn goes into that turn. Before the build of the
+   * first prompt starts, it joins the first prompt, and its `user` event comes
+   * after those of the messages before it. After that, the agent gets it at
+   * its next step through a steer, or else in a next prompt of the same turn.
+   * While a prompt is built or other messages wait for the next prompt, it
+   * goes in a next prompt after them, with no steer. It never waits for the
+   * agent. Refused with
+   * `turn-running` while the chat ends for a restart, and with
+   * `chat-not-running` once `stopStarts()` was called.
    */
   message(live: AnyLiveChat, input: UserMessage): Promise<void>;
   /**
    * Cancels the turn that runs, also an own turn, and resolves its open requests
-   * in the name of `client`. Each text of a message that the agent has not got
-   * yet is dropped, except before the first prompt in a chat with no answer of
-   * the agent, as `LiveChat.unanswered` keeps them. Sends nothing to the agent
-   * when no turn runs, during the check after the prompt of a turn returned,
-   * and while a pick starts the agent again and no message has joined that
-   * start.
+   * in the name of `client`. Each message that the agent has not got yet is
+   * dropped, except in a chat with no answer of the agent, before the first
+   * prompt and while a prompt is built, as `LiveChat.unanswered` keeps them.
+   * Sends nothing to the agent when no turn runs, while a prompt is built,
+   * during the check after the prompt of a turn returned, and while a pick
+   * starts the agent again and no message has joined that start.
    */
   cancel(live: AnyLiveChat, input: ChatCancelInput): Promise<void>;
   answerPermission(live: AnyLiveChat, request: string, answer: PermissionAnswer): Promise<void>;
@@ -227,8 +231,8 @@ export type ChatRunner = {
    * Cancels the turn that runs, as `cancel` does, waits up to `endGraceMs` for
    * the turn to end, and then ends the agent of the chat. A turn that does not
    * end in time is interrupted, as `close()` interrupts each chat. A turn of a
-   * message is interrupted at once, with no cancel and no wait, until its
-   * prompt is sent. So is the turn of a pick that starts the agent again with
+   * message is interrupted at once, with no cancel and no wait, until the
+   * build of its first prompt starts. So is the turn of a pick that starts the agent again with
    * no message, until its session is open. Between turns, the open requests
    * are cancelled in the name of `client`, and a `background` event clears a
    * job or an own turn. The end of the process writes no event.
@@ -246,7 +250,7 @@ export type ChatRunner = {
    * Aborts a read of the login shell in progress and does not wait for it, and
    * clears every idle timer, so no idle stop starts after it. A start that has
    * not spawned its agent yet then spawns none, a restart and a message that
-   * joined a start get no prompt, a text that waits at the end of a prompt
+   * joined a start get no prompt, a message that waits at the end of a prompt
    * gets no next prompt, and a later message is refused. The agent of a
    * refresh of the options ends, and no refresh starts after it. `close()`
    * does the same.
@@ -273,11 +277,15 @@ type WaitingPick = {
 /** Sends the result of one waiting pick to its caller. */
 type PickAnswer = () => void;
 
-/** A text of the chat that the agent has not got. Its identity tells it from another text with the same words. */
-type Unsent = { readonly text: string };
+/** A message of the chat that the agent has not got. Its identity tells it from another message with the same words. */
+type Unsent = UnsentMessage;
 
-function unsentOf(texts: readonly string[]): Unsent[] {
-  return texts.map((text) => ({ text }));
+function unsentOf(messages: readonly UnsentMessage[]): Unsent[] {
+  return messages.map((message) => ({ ...message }));
+}
+
+function entryOf({ text, files }: UserMessage): Unsent {
+  return { text, files };
 }
 
 /** A text that the adapter can take as a command of the agent. */
@@ -297,11 +305,15 @@ type Run = RunningChat & {
   reopened: Promise<void> | undefined;
   /**
    * The writes of the `user` events of the messages that came before the
-   * first prompt of the run, each with the push of its text into `unsent`, in
-   * message order. Each message adds its write at the end.
+   * build of the first prompt of the run started, each with the push of its
+   * message into `unsent`, in message order. Each message adds its write at
+   * the end.
    */
   held: Promise<void> | undefined;
-  /** The cancels of the turn before its first prompt is sent. A message records the count at its arrival. */
+  /**
+   * The cancels of the turn before the build of its first prompt starts. A
+   * message records the count at its arrival.
+   */
   earlyCancels: number;
   /** The end of the picks of the chat that came before the message that joined a pick relaunch. */
   earlierPicks: Promise<void> | undefined;
@@ -342,20 +354,39 @@ type Run = RunningChat & {
   settingOption: boolean;
   /**
    * Set from the send of a prompt that starts with a command of the agent until
-   * the check of its turn end, and cleared when a steer takes a text that is no
-   * command into that turn. An adapter can answer a command with no request to
+   * the check of its turn end, and cleared when a steer takes a message whose
+   * text is no command into that turn. An adapter can answer a command with no request to
    * the model, so its output and its end show nothing about the limit of the agent.
    */
   commandPrompt: boolean;
   /**
-   * The texts of the chat that no prompt and no steer has taken to the agent,
-   * in log order. A new session takes every text.
+   * The messages of the chat that no prompt and no steer has taken to the
+   * agent, in log order. A new session takes every message.
    */
   unsent: Unsent[];
-  /** The steers of the run whose answer has not come. */
+  /** The steers of the run whose answer has not come, from their message on. */
   steering: Set<Promise<void>>;
-  /** Set by a cancel after the prompt of the turn was sent, until the next prompt. A message then sends no steer. */
+  /** Resolves once the last steer of the run is sent or dropped. The next steer makes its blocks after it. */
+  steerSent: Promise<void>;
+  /**
+   * Set by a cancel or an `end` of a turn whose first prompt is sent or built,
+   * until the next build. A message then sends no steer.
+   */
   cancelAsked: boolean;
+  /**
+   * Set while a turn builds its next prompt: from the moment it takes the
+   * messages of `unsent` until it sends the prompt or ends the turn. The agent
+   * has no prompt of the turn then, so a cancel sends nothing to it.
+   */
+  building: boolean;
+  /** Set by a message that joins the turn, and cleared by each cancel and `end`. */
+  messageAfterCancel: boolean;
+  /**
+   * Set while messages wait for the next prompt of the turn from the send of
+   * the prompt that runs: messages that did not fit in it, and messages that
+   * came while it was built.
+   */
+  queued: boolean;
   /** Set when the run writes no more events: at a failure, once the chat is gone, and at a stop. */
   quiet: boolean;
   /** Set at the first refusal or fault of the log. */
@@ -470,7 +501,11 @@ function newRun(live: AnyLiveChat): Run {
     commandPrompt: false,
     unsent: [],
     steering: new Set(),
+    steerSent: Promise.resolve(),
     cancelAsked: false,
+    building: false,
+    messageAfterCancel: false,
+    queued: false,
     quiet: false,
     halted: false,
     turning: true,
@@ -513,6 +548,10 @@ export function createChatRunner(options: {
   optionsWorkParent?: string;
   /** Where each limit of a chat and each output of its main agent goes. */
   agentLimits?: AgentLimits;
+  /** The most bytes of the blocks of one prompt or steer. */
+  promptBudget?: number;
+  /** Reads the bytes of an image of a message for its prompt. */
+  readAttachment?: typeof readAttachment;
 }): ChatRunner {
   const { root, chats, adapters, env, defaults, agentOptions, agentCommands, publish, agentLimits } = options;
   const endGraceMs = options.endGraceMs ?? END_GRACE_MS;
@@ -523,6 +562,8 @@ export function createChatRunner(options: {
   const idleLimit = options.idleLimit ?? (() => Promise.resolve(AGENT_STEP_IDLE_MS));
   const projectIdleMs = options.projectIdleMs ?? PROJECT_CHAT_IDLE_MS;
   const stderr = options.stderr ?? process.stderr;
+  const promptBudget = options.promptBudget ?? PROMPT_BUDGET;
+  const readStored = options.readAttachment ?? readAttachment;
   const files = optionFiles({ root, defaults, agentOptions, agentCommands, stderr, publish });
   /** The writes of the options of a new session and of the commands of a chat that have not ended. */
   const keeping = new Set<Promise<unknown>>();
@@ -789,45 +830,86 @@ export function createChatRunner(options: {
     }
   }
 
-  /** Gives the text to the turn that runs. A text that the agent does not take stays in `unsent`. */
+  /** The prompt of the first messages of `messages` that fit in the budget, in the current place of the chat. */
+  function promptOf(run: Run, messages: readonly Unsent[], note?: string): Promise<Prompt> {
+    const { live } = run;
+    return buildPrompt(messages, note, {
+      options: { project: live.tag, root },
+      task: isProjectChat(live) ? undefined : live.chat.task,
+      chat: live.chat.chat,
+      read: readStored,
+    }, promptBudget);
+  }
+
+  /** Called only for a prompt that is sent or a steer that the agent takes, so a message writes its lines once. */
+  function writeFaults(run: Run, { faults }: Prompt): void {
+    for (const fault of faults) stderr.write(chatFault(run.live, fault));
+  }
+
+  /**
+   * Gives the message to the turn that runs, after the steer before it is
+   * sent, so the steers reach the agent in message order. A message that the
+   * agent does not take stays in `unsent`.
+   */
   function steer(run: Run, session: AgentSession, entry: Unsent): void {
-    const answered = session.steer(entry.text).then(
+    // In an object, so the promise of the answer is not awaited with it.
+    const sent = run.steerSent.then(async () => {
+      const prompt = await promptOf(run, [entry]);
+      return run.cancelAsked || run.quiet ? undefined : { prompt, answer: session.steer(prompt.blocks) };
+    });
+    run.steerSent = sent.then(() => undefined);
+    const answered = sent.then((steered) => steered?.answer.then(
       (outcome) => {
         if (outcome !== "injected") return;
         run.unsent = run.unsent.filter((one) => one !== entry);
         if (!isCommand(entry.text)) run.commandPrompt = false;
+        writeFaults(run, steered.prompt);
       },
       (error: unknown) => {
         // The exit of the process reports a closed connection.
         if (error instanceof AgentClosed) return;
         stderr.write(chatFault(run.live, `the steer of a message failed: ${errorReason(run.adapter!, error)}`));
       },
-    );
+    ));
     run.steering.add(answered);
     void answered.then(() => run.steering.delete(answered));
   }
 
   /**
-   * Sends the texts of `unsent` as one prompt. A text that waits when the
-   * prompt returns goes as the next prompt of the same turn, so the turn ends
-   * only when no text waits.
+   * Builds a prompt of the messages of `unsent` that fit in the budget, and
+   * sends it. A message that waits when the prompt returns goes in the next
+   * prompt of the same turn, so the turn ends only when no message waits.
    */
   async function runTurn(run: Run, session: AgentSession): Promise<void> {
-    const text = run.unsent.map((one) => one.text).join("\n\n");
-    run.unsent = [];
+    const messages = [...run.unsent];
     run.cancelAsked = false;
+    run.queued = false;
     const note = notes.get(run.live);
-    notes.delete(run.live);
-    const prompt = note === undefined ? text : `${note}\n\n${text}`;
-    run.commandPrompt = isCommand(prompt);
-    const result = await send(run, () => session.prompt(prompt));
+    run.building = true;
+    const prompt = await promptOf(run, messages, note);
+    run.building = false;
+    if (run.quiet) return;
+    // The run stays in its turn, for `close()`.
+    if (stopping.signal.aborted) return;
+    if (run.cancelAsked) {
+      if (run.messageAfterCancel) return runTurn(run, session);
+      return endTurn(run, "cancelled");
+    }
+    const taken = new Set(messages.slice(0, prompt.count));
+    run.unsent = run.unsent.filter((one) => !taken.has(one));
+    run.queued = run.unsent.length > 0;
+    if (note !== undefined) notes.delete(run.live);
+    const [first] = prompt.blocks;
+    run.commandPrompt = first?.type === "text" && isCommand(first.text);
+    writeFaults(run, prompt);
+    const result = await send(run, () => session.prompt(prompt.blocks));
     if (result === undefined) {
       run.commandPrompt = false;
       return;
     }
     run.endCheck = true;
     const state = await backgroundState(run);
-    // An injected text leaves `unsent` at the answer of its steer, which can come after the prompt result.
+    // An injected message leaves `unsent` at the answer of its steer, which can come after the prompt result.
     await steersAnswered(run);
     run.endCheck = false;
     if (!run.commandPrompt && run.limitWatch?.turnEndFrees === true && result.stopReason !== "cancelled") {
@@ -921,21 +1003,40 @@ export function createChatRunner(options: {
   }
 
   /**
+   * The attachments folder of the chat, made when it is absent, as the one
+   * extra folder of its session, or none when it cannot be made.
+   */
+  async function sessionFolders(live: AnyLiveChat): Promise<string[]> {
+    try {
+      // A rename of the project changes the tag and the task id, so both are read in the turns of the chat.
+      const folder = await live.inTurns((tag) => {
+        const task = isProjectChat(live) ? undefined : live.chat.task;
+        return attachmentsDirectory({ project: tag, root }, task, live.chat.chat);
+      });
+      return [folder];
+    } catch (error) {
+      report(live, error);
+      return [];
+    }
+  }
+
+  /**
    * Resumes the stored session of the chat, or opens a new one, which gets
-   * every text of the chat. An agent that never answered in a session may have
-   * saved nothing of it, so its loss then fails nothing.
+   * every message of the chat. An agent that never answered in a session may
+   * have saved nothing of it, so its loss then fails nothing.
    */
   async function openSession(
     run: Run,
     connection: AgentConnection,
   ): Promise<{ session: AgentSession; created: boolean } | undefined> {
     const { live } = run;
+    const directories = await sessionFolders(live);
     const { folder, session: stored } = live.chat;
     const projectChat = isProjectChat(live);
     const meta = projectChat ? run.adapter!.projectSessionMeta?.(live.tag) : run.adapter!.sessionMeta;
     const systemPrompt = projectChat ? run.adapter!.projectSystemPrompt?.(live.tag) : run.adapter!.stepSystemPrompt;
     if (stored !== undefined) {
-      const resumed = await send(run, () => connection.resume(folder, stored, meta, systemPrompt).catch(
+      const resumed = await send(run, () => connection.resume(folder, directories, stored, meta, systemPrompt).catch(
         (error: unknown) => {
           if (error instanceof SessionNotFound) return "lost" as const;
           if (run.adapter!.sessionLost?.(errorReason(run.adapter!, error)) === true) return "lost" as const;
@@ -950,7 +1051,7 @@ export function createChatRunner(options: {
       }
     }
     run.unsent = unsentOf(live.unanswered);
-    const session = await send(run, () => connection.create(folder, meta, systemPrompt));
+    const session = await send(run, () => connection.create(folder, directories, meta, systemPrompt));
     if (session === undefined) return undefined;
     try {
       await live.setSession(session.sessionId);
@@ -1108,7 +1209,7 @@ export function createChatRunner(options: {
       await heldWritten(run);
       // Once the daemon stops, `pickNow` refuses the earlier picks. The run stays in a turn for `close()`.
       if (run.quiet || stopping.signal.aborted) return;
-      // The `user` event of a message can come after `openSession` took the texts.
+      // The `user` event of a message can come after `openSession` took the messages.
       if (opened.created) run.unsent = unsentOf(run.live.unanswered);
     }
     run.cancelReachesAgent = true;
@@ -1164,7 +1265,11 @@ export function createChatRunner(options: {
     if (jobs.length === 0) void setBackground(run, false, run.ownTurn);
     const held = (jobs.length > 0 || run.ownTurn) && idle.idleMs() < jobHoldMs;
     if (held || (jobs.length === 0 && ended > 0)) return idle.rearm();
-    if (state.running.length > 0) notes.set(run.live, stopNote([...jobs, ...others]));
+    if (state.running.length > 0) {
+      const kept = notes.get(run.live);
+      const note = stopNote([...jobs, ...others]);
+      notes.set(run.live, kept === undefined ? note : `${kept}\n\n${note}`);
+    }
     if (jobs.length > 0) return fail(run, holdReason(jobs, others, jobHoldMs));
     if (run.ownTurn) return fail(run, ownTurnReason(jobHoldMs));
     await quit(run);
@@ -1258,7 +1363,7 @@ export function createChatRunner(options: {
   async function reopen(run: Run, last: Run | undefined): Promise<void> {
     const { live } = run;
     await ends.get(live);
-    // The log cannot show which texts of a cancelled turn with no answer reached the agent; the last run knows.
+    // The log cannot show which messages of a cancelled turn with no answer reached the agent; the last run knows.
     // A cancel during the wait drops them in a chat with an answer, as `LiveChat.unanswered` does.
     run.unsent = run.earlyCancels > 0 && live.answered ? [] : [...(last?.unsent ?? unsentOf(live.unanswered))];
     refuseIfOvertaken(run);
@@ -1302,8 +1407,8 @@ export function createChatRunner(options: {
   /**
    * The part of a message that joins the start of the agent: after the writes
    * of the messages before it and the interrupt of the start, it writes its
-   * `user` event and puts its text in `unsent`. A cancel after the message
-   * drops the text in a chat with an answer, as `LiveChat.unanswered` does.
+   * `user` event and puts it in `unsent`. A cancel after the message drops it
+   * in a chat with an answer, as `LiveChat.unanswered` does.
    */
   function hold(run: Run, input: UserMessage): Promise<void> {
     run.cancelledEarly = false;
@@ -1317,7 +1422,7 @@ export function createChatRunner(options: {
       if (run.quiet) return message(run.live, input);
       run.limit = undefined;
       await record(run, userEvent(input));
-      if (run.earlyCancels === cancels || !run.live.answered) run.unsent.push({ text: input.text });
+      if (run.earlyCancels === cancels || !run.live.answered) run.unsent.push(entryOf(input));
     })();
     run.held = held;
     return held;
@@ -1339,16 +1444,22 @@ export function createChatRunner(options: {
     return joinTurn(run, input);
   }
 
-  /** A message to a turn whose prompt is sent. The agent gets the text by a steer, or else as the next prompt. */
+  /**
+   * A message to a turn whose first prompt is sent or built. The agent gets it
+   * by a steer, or else in the next prompt of the turn. While a prompt is
+   * built or messages wait for the next prompt, it goes in a next prompt,
+   * after them, so the agent gets the messages in their order.
+   */
   async function joinTurn(run: Run, input: UserMessage): Promise<void> {
-    const entry = { text: input.text };
+    const entry = entryOf(input);
     run.unsent.push(entry);
+    run.messageAfterCancel = true;
     run.job = false;
     run.ownTurn = false;
     run.limit = undefined;
     run.idle?.touch();
     const written = record(run, userEvent(input));
-    if (!run.cancelAsked) steer(run, run.session!, entry);
+    if (!run.cancelAsked && !run.building && !run.queued) steer(run, run.session!, entry);
     await written;
   }
 
@@ -1361,7 +1472,7 @@ export function createChatRunner(options: {
     run.limit = undefined;
     run.messages += 1;
     run.idle?.touch();
-    run.unsent.push({ text: input.text });
+    run.unsent.push(entryOf(input));
     const written = record(run, userEvent(input));
     void runTurn(run, run.session!);
     await written;
@@ -1381,6 +1492,23 @@ export function createChatRunner(options: {
     }
     run.idle?.touch();
     return pickOn(run, session, configId, value);
+  }
+
+  /**
+   * Marks a cancel of a turn whose first prompt is sent or built, and drops
+   * the messages that the agent has not got. Gives whether the agent has a
+   * prompt of the turn to cancel: during a build it has none, and a chat with
+   * no answer keeps its messages, as `LiveChat.unanswered` does.
+   */
+  function askCancel(run: Run): boolean {
+    run.cancelAsked = true;
+    run.messageAfterCancel = false;
+    if (run.building) {
+      if (run.live.answered) run.unsent = [];
+      return false;
+    }
+    run.unsent = [];
+    return true;
   }
 
   /**
@@ -1421,10 +1549,8 @@ export function createChatRunner(options: {
     const run = runs.get(live);
     if (run?.turning && run.cancelReachesAgent) {
       const turnEnd = waitForTurnEnd(run);
-      run.cancelAsked = true;
-      run.unsent = [];
       // ACP wants `session/cancel` before the cancelled responses.
-      run.session!.cancel();
+      if (askCancel(run)) run.session!.cancel();
       await Promise.all([turnEnd, Promise.all(cancelOpen(run, client))]);
       // `close()` interrupts the run.
       if (stopping.signal.aborted) throw daemonStopping(live);
@@ -1562,12 +1688,12 @@ export function createChatRunner(options: {
       // A pick relaunch that no message joined has no turn of a message to cancel.
       if (!run?.turning || run.pickRelaunch) return;
       if (run.cancelReachesAgent) {
-        run.cancelAsked = true;
-        run.unsent = [];
-        // The prompt has returned, and a `session/cancel` with no prompt can lose the later report of a job.
-        if (run.endCheck) return;
-        // ACP wants `session/cancel` before the cancelled responses.
-        run.session!.cancel();
+        if (askCancel(run)) {
+          // The prompt has returned, and a `session/cancel` with no prompt can lose the later report of a job.
+          if (run.endCheck) return;
+          // ACP wants `session/cancel` before the cancelled responses.
+          run.session!.cancel();
+        }
       } else {
         run.cancelledEarly = true;
         run.earlyCancels += 1;

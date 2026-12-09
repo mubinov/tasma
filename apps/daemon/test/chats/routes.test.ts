@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
@@ -929,7 +929,7 @@ describe("the chat commands", () => {
     await expect(failure(response)).resolves.toMatchObject({ kind: "daemon", code });
     expect(messages).toEqual([]);
     expect(await logOf(live)).toEqual(before);
-    await expect(stat(join(chatFolder(root, "ALPHA", "1", 1), "attachments"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readdir(join(chatFolder(root, "ALPHA", "1", 1), "attachments"))).toEqual([]);
   });
 
   it("refuses a query on a command with 400", async () => {

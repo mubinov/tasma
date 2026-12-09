@@ -14,10 +14,12 @@ import {
   endedByRunner,
   fakeAdapter,
   filtered,
+  foldersOf,
   FILED,
   gate,
   heldTurns,
   LAUNCH,
+  linkOf,
   NEXT,
   requestOf,
   slowEnd,
@@ -153,7 +155,7 @@ describe("createChatRunner idle stop", () => {
 
 describe("createChatRunner.message to a chat with no process", () => {
   it("starts a new process in the folder of the chat, resumes the stored session, and prompts with the message", async () => {
-    const { runner, processes, folder } = await world();
+    const { root, runner, processes, folder } = await world();
     const live = await runner.start(START);
     const log = await logUntil(live, "turn-end");
     await runner.stop(live);
@@ -167,14 +169,14 @@ describe("createChatRunner.message to a chat with no process", () => {
       { kind: "turn-end", stopReason: "end_turn" },
     ]);
     expect(processes.map((fake) => fake.folder)).toEqual([folder, folder]);
-    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [] }]);
+    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [], ...foldersOf(root) }]);
     expect(processes[1]?.newSession).toBeUndefined();
     expect(processes[1]?.prompts).toEqual([{ sessionId: SESSION, prompt: [{ type: "text", text: NEXT.text }] }]);
     expect(runner.running(live)?.process).toBe(processes[1]);
   });
 
-  it("names the files in the user event of a message, and prompts with the text", async () => {
-    const { runner, processes } = await world();
+  it("names the files in the user event of a message, and prompts with the text and a link to each text file", async () => {
+    const { root, runner, processes } = await world();
     const live = await runner.start(START);
     const log = await logUntil(live, "turn-end");
     await runner.stop(live);
@@ -186,7 +188,7 @@ describe("createChatRunner.message to a chat with no process", () => {
       { kind: "user", ...FILED },
       { kind: "turn-end", stopReason: "end_turn" },
     ]);
-    expect(processes[1]?.prompts).toEqual([{ sessionId: SESSION, prompt: [{ type: "text", text: FILED.text }] }]);
+    expect(processes[1]?.prompts).toEqual([{ sessionId: SESSION, prompt: [{ type: "text", text: FILED.text }, linkOf(root, FILED.files![0]!)] }]);
   });
 
   for (const cause of ["an idle stop", "a failure"] as const) {
@@ -268,7 +270,8 @@ describe("createChatRunner.message to a chat with no process", () => {
 
   it("opens a new session for a chat with no session, prompts with all its messages, and keeps the new id", async () => {
     let launch: AgentLaunch | { failed: string } = { failed: "No agent here" };
-    const { runner, processes, folder } = await world({ adapter: { ...fakeAdapter().adapter, launch: () => launch } });
+    const adapter = { ...fakeAdapter().adapter, launch: () => launch };
+    const { root, runner, processes, folder } = await world({ adapter });
     const live = await runner.start(START);
     expect(await logOf(live)).toEqual([USER, { kind: "failed", reason: "No agent here" }]);
     launch = LAUNCH;
@@ -277,7 +280,7 @@ describe("createChatRunner.message to a chat with no process", () => {
 
     expect((await logUntil(live, "turn-end")).slice(-2)).toEqual([{ kind: "user", ...NEXT }, { kind: "turn-end", stopReason: "end_turn" }]);
     expect(processes[0]?.resumes).toEqual([]);
-    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [] });
+    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [], ...foldersOf(root) });
     expect(processes[0]?.prompts.map((prompt) => prompt.prompt)).toEqual([[{ type: "text", text: `${START.text}\n\n${NEXT.text}` }]]);
     expect(live.chat.session).toBe(SESSION);
   });
@@ -1062,7 +1065,7 @@ describe("createChatRunner.end", () => {
   });
 
   it("resumes the stored session at a message after it", async () => {
-    const { runner, processes, folder } = await world();
+    const { root, runner, processes, folder } = await world();
     const live = await runner.start(START);
     await logUntil(live, "turn-end");
     await runner.end(live, RESTART);
@@ -1070,7 +1073,7 @@ describe("createChatRunner.end", () => {
     await runner.message(live, NEXT);
     await logUntil(live, "turn-end");
 
-    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [] }]);
+    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: folder, mcpServers: [], ...foldersOf(root) }]);
     expect(processes[1]?.prompts.map((prompt) => prompt.prompt)).toEqual([[{ type: "text", text: NEXT.text }]]);
   });
 

@@ -16,6 +16,7 @@ import {
   chatState,
   endedByRunner,
   fakeAdapter,
+  foldersOf,
   filtered,
   heldTurns,
   LAUNCH,
@@ -32,7 +33,7 @@ const FALLBACK = { wanted: "codex", reason: "Codex is not installed" };
 
 describe("createChatRunner.start", () => {
   it("writes the updates, a permission request and the turn end in order, and keeps the session", async () => {
-    const { runner, feed, folder, processes, envs } = await world({
+    const { root, runner, feed, folder, processes, envs } = await world({
       script: {
         async prompt(_params, agent) {
           await agent.update(text("Reading"));
@@ -62,7 +63,7 @@ describe("createChatRunner.start", () => {
     ]);
     expect(live.chat).toMatchObject({ state: "needs-you", session: SESSION, folder, agent: "claude", step: START.step });
     expect(processes.map((fake) => fake.folder)).toEqual([folder]);
-    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [] });
+    expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [], ...foldersOf(root) });
     expect(processes[0]?.prompts).toEqual([{ sessionId: SESSION, prompt: [{ type: "text", text: START.text }] }]);
     expect(envs).toEqual([{ PATH: "/usr/bin", HOME: "/home/alice" }]);
   });

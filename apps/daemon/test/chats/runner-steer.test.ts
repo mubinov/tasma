@@ -112,7 +112,7 @@ describe("createChatRunner.message with files", () => {
 });
 
 describe("createChatRunner.message", () => {
-  it("takes two messages sent in one synchronous step: the first starts a turn, and the second steers it", async () => {
+  it("takes two messages sent in one synchronous step: the first starts a turn, and the second goes in its next prompt", async () => {
     const { runner, processes } = await world();
     const live = await runner.start(START);
     await logUntil(live, "turn-end");
@@ -120,8 +120,8 @@ describe("createChatRunner.message", () => {
     await Promise.all([runner.message(live, NEXT), runner.message(live, LATER)]);
 
     await logUntil(live, "turn-end");
-    expect(promptsOf(processes[0])).toEqual([START.text, NEXT.text]);
-    expect(steersOf(processes[0])).toEqual([LATER.text]);
+    expect(promptsOf(processes[0])).toEqual([START.text, NEXT.text, LATER.text]);
+    expect(steersOf(processes[0])).toEqual([]);
     expect((await logOf(live)).slice(2)).toEqual([userOf(NEXT), userOf(LATER), TURN_END]);
   });
 
@@ -455,7 +455,7 @@ describe("createChatRunner.message", () => {
 
       expect((await logOf(live)).slice(-2)).toEqual([userOf(NEXT), { kind: "interrupted" }]);
       expect(processes[0]?.prompts).toHaveLength(1);
-      expect(live.unanswered).toEqual([NEXT.text]);
+      expect(live.unanswered).toEqual([{ text: NEXT.text }]);
     });
 
     it("sends a text that waits when the process ends with the next message, before its text", async () => {

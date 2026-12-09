@@ -59,6 +59,7 @@ import type { ProjectHost } from "../projects/host.js";
 import { taskKey } from "../tasks/serialize.js";
 import type { WriteQueue } from "../tasks/serialize.js";
 import type { IncomingFile, IncomingMessage } from "./files.js";
+import type { UnsentMessage } from "./prompt.js";
 
 export type RequestKind = "permission" | "question";
 
@@ -107,10 +108,11 @@ export type LiveChat<C extends Chat | ProjectChat = Chat> = {
   /** Whether the log holds an answer of the agent. */
   readonly answered: boolean;
   /**
-   * The texts of the `user` events after the last answer of the agent, in log
-   * order. Once the chat has an answer, a cancelled turn end clears them too.
+   * The text and the files of each `user` event after the last answer of the
+   * agent, in log order. Once the chat has an answer, a cancelled turn end
+   * clears them too.
    */
-  readonly unanswered: readonly string[];
+  readonly unanswered: readonly UnsentMessage[];
   /** Calls on one handle write in call order. */
   append(event: ChatEvent): Promise<ChatEntry>;
   /**
@@ -253,7 +255,7 @@ type Loaded<K extends ChatKind> = { context: Context<K>; handles: Map<string, Li
 /** The kind of each open request of a fold, in open order. */
 type Asked = Map<string, RequestKind>;
 
-type Answers = { answered: boolean; unanswered: string[] };
+type Answers = { answered: boolean; unanswered: UnsentMessage[] };
 
 type Opened<L> = { log: L; fold: ChatFold; stateSeq: number; asked: Asked; answers: Answers };
 
@@ -294,16 +296,34 @@ function isAnswer(event: ChatEvent): boolean {
   }
 }
 
+/** A file of a `user` event of the log with the shape of a stored file, as a new object; the engine checks no field. */
+function storedFile(value: unknown): ChatFile | undefined {
+  if (!isRecord(value)) return undefined;
+  const { kind, mediaType, id, name, size } = value;
+  if (kind !== "image" && kind !== "text") return undefined;
+  if (typeof mediaType !== "string" || typeof id !== "string" || typeof name !== "string") return undefined;
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) return undefined;
+  return { kind, mediaType, id, name, size } as ChatFile;
+}
+
+function messageOf(event: Extract<ChatEvent, { kind: "user" }>): UnsentMessage | undefined {
+  const text: unknown = event.text;
+  if (typeof text !== "string") return undefined;
+  const files: unknown = event.files;
+  if (!Array.isArray(files)) return { text };
+  return { text, files: files.flatMap((file: unknown) => storedFile(file) ?? []) };
+}
+
 function trackAnswers(answers: Answers, event: ChatEvent): void {
   if (event.kind === "user") {
-    const text: unknown = event.text;
-    if (typeof text === "string") answers.unanswered.push(text);
+    const message = messageOf(event);
+    if (message !== undefined) answers.unanswered.push(message);
   } else if (isAnswer(event)) {
     answers.answered = true;
     answers.unanswered = [];
   } else if (event.kind === "turn-end" && answers.answered) {
-    // A cancel takes the texts of its turn back. A chat with no answer keeps
-    // them: only such a chat gets a new session, which needs every text.
+    // A cancel takes the messages of its turn back. A chat with no answer keeps
+    // them: only such a chat gets a new session, which needs every message.
     answers.unanswered = [];
   }
 }
@@ -462,7 +482,7 @@ class Live<K extends ChatKind> implements LiveChat<K["chat"]> {
     return this.#answers.answered;
   }
 
-  get unanswered(): readonly string[] {
+  get unanswered(): readonly UnsentMessage[] {
     return this.#answers.unanswered;
   }
 

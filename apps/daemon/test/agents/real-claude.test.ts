@@ -25,7 +25,7 @@ import type { ChatRunner } from "../../src/chats/runner.js";
 import { createProjectHost } from "../../src/projects/host.js";
 import { WriteQueue } from "../../src/tasks/serialize.js";
 import { freePort, logOf, plant, projectConfig, projectsRoot, target, taskFile, taskText } from "../helpers.js";
-import { answerText, lastNonUpdate, runs, TURN_MS, turnsEnded, within } from "./real-chat.js";
+import { answerText, CODE_WORD, filesMessage, lastNonUpdate, runs, TURN_MS, turnsEnded, within } from "./real-chat.js";
 
 const PING = "Reply with the single word: pong";
 
@@ -170,6 +170,21 @@ describe.skipIf(process.env.TASMA_REAL_CLAUDE !== "1")("a chat with the real Cla
     );
     expect(stdout.toLowerCase()).toContain("pong");
   }, 3 * TURN_MS);
+
+  it("sees the image of a message and reads its text file, with no permission request", async () => {
+    const env = { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token() };
+    const { runner, root } = await world(claudeAdapter, env);
+    const live = await start(runner);
+    const first = await answered(live);
+
+    await runner.message(live, await filesMessage(root));
+    const second = (await turnsEnded(live, 2)).slice(first.length);
+
+    expect(lastNonUpdate(second)).toMatchObject({ kind: "turn-end" });
+    expect(second.some((event) => event.kind === "permission")).toBe(false);
+    expect(answerText(second).toLowerCase()).toContain("red");
+    expect(answerText(second).toLowerCase()).toContain(CODE_WORD);
+  }, 2 * TURN_MS);
 
   it("steers a running turn with a message, which the agent answers in the same turn", async () => {
     const seen: AnyMessage[] = [];

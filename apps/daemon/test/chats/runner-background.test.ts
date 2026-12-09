@@ -5,10 +5,10 @@ import type { AgentAdapter, BackgroundState, RunningCommand } from "../../src/ag
 import { holdReason, ownTurnReason, stopNote } from "../../src/chats/idle.js";
 import { faultLine } from "../../src/chats/registry.js";
 import type { LiveChat } from "../../src/chats/registry.js";
-import { logOf, logUntil, until } from "../helpers.js";
+import { logOf, logUntil, storeFile, until } from "../helpers.js";
 import { actAsAdapter, modelOption, modeOption, text } from "../agents/fake-agent.js";
 import type { Script } from "../agents/fake-agent.js";
-import { chatState, endedByRunner, fakeAdapter, filtered, gate, heldTurns, NEXT, PICK, requestOf, START, world } from "./runner-world.js";
+import { chatState, endedByRunner, fakeAdapter, filtered, foldersOf, gate, heldReads, heldTurns, NEXT, PICK, PNG, requestOf, START, world } from "./runner-world.js";
 import type { World, WorldOptions } from "./runner-world.js";
 
 const META = { systemPrompt: { append: "Mark each command." } };
@@ -200,9 +200,14 @@ describe("createChatRunner with the background commands of the adapter", () => {
     await setup.runner.message(setup.live, NEXT);
     await logUntil(setup.live, "turn-end");
 
-    expect(setup.processes[0]?.newSession).toEqual({ cwd: setup.folder, mcpServers: [], _meta: META });
+    expect(setup.processes[0]?.newSession).toEqual({
+      cwd: setup.folder,
+      mcpServers: [],
+      ...foldersOf(setup.root),
+      _meta: META,
+    });
     expect(setup.processes[1]?.resumes).toEqual([
-      { sessionId: setup.live.chat.session, cwd: setup.folder, mcpServers: [], _meta: META },
+      { sessionId: setup.live.chat.session, cwd: setup.folder, mcpServers: [], ...foldersOf(setup.root), _meta: META },
     ]);
   });
 
@@ -1104,7 +1109,7 @@ describe("createChatRunner with the background commands of the adapter", () => {
     expect(promptsOf(setup, 2)).toEqual([`${stopNote([SERVICE])}\n\n${NEXT.text}`]);
   });
 
-  it("replaces the note at a later stop that found running commands", async () => {
+  it("adds the note of a later stop that found running commands after the kept note", async () => {
     const setup = await started(
       { script: { configOptions: [modeOption()] } },
       (control) => (control.state = { running: [SERVICE], jobsEnded: 0 }),
@@ -1117,6 +1122,29 @@ describe("createChatRunner with the background commands of the adapter", () => {
     await setup.runner.message(setup.live, NEXT);
     await logUntil(setup.live, "turn-end");
 
-    expect(promptsOf(setup, 2)).toEqual([`${stopNote([UNMARKED])}\n\n${NEXT.text}`]);
+    expect(promptsOf(setup, 2)).toEqual([`${stopNote([SERVICE])}\n\n${stopNote([UNMARKED])}\n\n${NEXT.text}`]);
+  });
+
+  it("keeps the note when a cancel ends the turn while an image of its prompt is read", async () => {
+    const reads = heldReads();
+    const setup = await started(
+      { readAttachment: reads.read },
+      (control) => (control.state = { running: [SERVICE], jobsEnded: 0 }),
+    );
+    await stopped(setup);
+    setup.control.state = { running: [], jobsEnded: 0 };
+    const shot = await storeFile(setup.root, "shot.png", PNG);
+    await setup.runner.message(setup.live, { text: "Look at this", client: "web", files: [shot] });
+    await until(() => reads.started() === 1, "the read of the image started");
+
+    await setup.runner.cancel(setup.live, CANCEL);
+    reads.release();
+    await logUntil(setup.live, "turn-end");
+    await setup.runner.message(setup.live, NEXT);
+    await logUntil(setup.live, "turn-end");
+
+    const prompts = setup.processes.flatMap((_fake, index) => promptsOf(setup, index));
+    expect(prompts).toEqual([START.text, `${stopNote([SERVICE])}\n\n${NEXT.text}`]);
+    expect(setup.processes[1]?.cancels).toEqual([]);
   });
 });

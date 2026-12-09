@@ -7,6 +7,7 @@ import { Readable, Writable } from "node:stream";
 import { client, ndJsonStream, PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk";
 import type {
   AnyMessage,
+  ContentBlock,
   CreateElicitationResponse,
   RequestPermissionResponse,
   SessionConfigOption,
@@ -50,13 +51,13 @@ export type AgentSession = {
   configOptions: SessionConfigOption[];
   /** Gives the full list after the change. A refusal of the agent rejects with its `RequestError`. */
   setConfigOption(configId: string, value: string): Promise<SessionConfigOption[]>;
-  prompt(text: string): Promise<{ stopReason: string }>;
+  prompt(blocks: readonly ContentBlock[]): Promise<{ stopReason: string }>;
   /**
-   * Gives the text to the turn that runs, which the agent reads at its next
+   * Gives the blocks to the turn that runs, which the agent reads at its next
    * step. Gives `prompt-required`, and keeps nothing, when no turn runs.
    * Rejects as `prompt` does.
    */
-  steer(text: string): Promise<"injected" | "prompt-required">;
+  steer(blocks: readonly ContentBlock[]): Promise<"injected" | "prompt-required">;
   /** Sends `session/cancel`. Never throws: a send that fails means that the connection closes. */
   cancel(): void;
   /** Sends `session/close`. Rejects as `prompt` does. */
@@ -69,16 +70,29 @@ export type AgentConnection = {
   /** The first request on a connection. */
   initialize(): Promise<void>;
   /**
-   * Opens a new session in `folder`. `meta` goes as the `_meta` of the
-   * request, and the agent appends `systemPrompt` to its system prompt.
+   * Opens a new session in `folder`, with `directories` as its extra folders.
+   * `meta` goes as the `_meta` of the request, and the agent appends
+   * `systemPrompt` to its system prompt.
    */
-  create(folder: string, meta?: AcpObject, systemPrompt?: string): Promise<AgentSession>;
+  create(
+    folder: string,
+    directories: readonly string[],
+    meta?: AcpObject,
+    systemPrompt?: string,
+  ): Promise<AgentSession>;
   /**
-   * Opens a session of an earlier process again, with `meta` and
-   * `systemPrompt` as `create` has them. Rejects with `SessionNotFound` when
-   * the agent no longer has it.
+   * Opens a session of an earlier process again, with `directories`, `meta`
+   * and `systemPrompt` as `create` has them. `directories` is the complete
+   * list of the session. Rejects with `SessionNotFound` when the agent no
+   * longer has it.
    */
-  resume(folder: string, sessionId: string, meta?: AcpObject, systemPrompt?: string): Promise<AgentSession>;
+  resume(
+    folder: string,
+    directories: readonly string[],
+    sessionId: string,
+    meta?: AcpObject,
+    systemPrompt?: string,
+  ): Promise<AgentSession>;
 };
 
 /**
@@ -113,13 +127,18 @@ function systemPromptOf(text: string | undefined): SystemPromptField {
   return text === undefined ? {} : { systemPrompt: { mode: "append", content: [{ type: "text", text }] } };
 }
 
+function directoriesOf(directories: readonly string[]): { additionalDirectories?: string[] } {
+  return directories.length === 0 ? {} : { additionalDirectories: [...directories] };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
 /**
  * The SDK sends an error that a handler of the agent throws as `Internal error`,
- * its message in `data.details`. Codex gives the text of its error in `data.message`.
+ * its message in `data.details`. Codex gives the text of its error in
+ * `data.message`, and the text of some refusals as `data` itself.
  */
 export function errorReason(adapter: AgentAdapter, error: unknown): string {
   if (error instanceof RequestError) {
@@ -127,6 +146,7 @@ export function errorReason(adapter: AgentAdapter, error: unknown): string {
     const data: unknown = error.data;
     if (isRecord(data) && typeof data.details === "string") return data.details;
     if (isRecord(data) && typeof data.message === "string") return data.message;
+    if (typeof data === "string" && data !== "") return data;
   }
   return causeOf(error);
 }
@@ -259,17 +279,17 @@ export function connectAgent(stream: Stream, handlers: AgentHandlers): AgentConn
         const answer = await call(connection.agent.request("session/set_config_option", { sessionId, configId, value }));
         return answer.configOptions;
       },
-      async prompt(text) {
+      async prompt(blocks) {
         const { stopReason } = await call(connection.agent.request("session/prompt", {
           sessionId,
-          prompt: [{ type: "text", text }],
+          prompt: [...blocks],
         }));
         return { stopReason };
       },
-      async steer(text) {
+      async steer(blocks) {
         const { outcome } = await call(connection.agent.request<{ outcome: unknown }>(STEER_METHOD, {
           sessionId,
-          prompt: [{ type: "text", text }],
+          prompt: [...blocks],
           _meta: { steering: { idleBehavior: "promptRequired" } },
         }));
         if (outcome === "injected") return "injected";
@@ -298,21 +318,23 @@ export function connectAgent(stream: Stream, handlers: AgentHandlers): AgentConn
         },
       }));
     },
-    async create(folder, meta, systemPrompt) {
+    async create(folder, directories, meta, systemPrompt) {
       const { sessionId, configOptions } = await call(connection.agent.request("session/new", {
         cwd: folder,
         mcpServers: [],
+        ...directoriesOf(directories),
         ...(meta === undefined ? {} : { _meta: meta }),
         ...systemPromptOf(systemPrompt),
       }));
       return sessionOf(sessionId, configOptions);
     },
-    async resume(folder, sessionId, meta, systemPrompt) {
+    async resume(folder, directories, sessionId, meta, systemPrompt) {
       try {
         const { configOptions } = await call(connection.agent.request("session/resume", {
           sessionId,
           cwd: folder,
           mcpServers: [],
+          ...directoriesOf(directories),
           ...(meta === undefined ? {} : { _meta: meta }),
           ...systemPromptOf(systemPrompt),
         }));

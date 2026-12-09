@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk";
+import type { ContentBlock } from "@agentclientprotocol/sdk";
 import type { AcpObject } from "@tasma/protocol";
 import { AgentClosed, connectAgent, errorReason, SessionNotFound, spawnAgent } from "../../src/agents/acp.js";
 import type { AgentHandlers } from "../../src/agents/acp.js";
@@ -24,6 +25,18 @@ import type { Script } from "./fake-agent.js";
 const LAUNCH: AgentLaunch = { command: "fake-agent", args: [], env: {} };
 
 const FOLDER = "/srv/alpha";
+
+/** One text block, the prompt of a message with no files. */
+function say(words: string): ContentBlock[] {
+  return [{ type: "text", text: words }];
+}
+
+/** A text, an image and a link to a stored text file, in the order of a prompt. */
+const BLOCKS: ContentBlock[] = [
+  { type: "text", text: "Read the notes" },
+  { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+  { type: "resource_link", uri: "file:///srv/alpha/notes.txt", name: "notes.txt", mimeType: "text/plain", size: 25 },
+];
 
 type Seen
   = | { update: AcpObject }
@@ -54,7 +67,7 @@ async function started(script: Script = {}, handlers = recorder().handlers) {
   const fake = fakeAgent(script).spawn(LAUNCH, FOLDER);
   const connection = connectAgent(fake.stream, handlers);
   await connection.initialize();
-  const session = await connection.create(FOLDER);
+  const session = await connection.create(FOLDER, []);
   return { fake, connection, session };
 }
 
@@ -91,8 +104,8 @@ describe("connectAgent", () => {
     const connection = connectAgent(fake.stream, recorder().handlers);
     await connection.initialize();
 
-    const session = await connection.resume(FOLDER, "session-7");
-    await session.prompt("Go on");
+    const session = await connection.resume(FOLDER, [], "session-7");
+    await session.prompt(say("Go on"));
 
     expect(session.sessionId).toBe("session-7");
     expect(fake.resumes).toEqual([{ sessionId: "session-7", cwd: FOLDER, mcpServers: [] }]);
@@ -106,8 +119,8 @@ describe("connectAgent", () => {
     await connection.initialize();
     const meta = { systemPrompt: { append: "Mark each command." } };
 
-    await connection.create(FOLDER, meta);
-    await connection.resume(FOLDER, "session-7", meta);
+    await connection.create(FOLDER, [], meta);
+    await connection.resume(FOLDER, [], "session-7", meta);
 
     expect(fake.newSession).toEqual({ cwd: FOLDER, mcpServers: [], _meta: meta });
     expect(fake.resumes).toEqual([{ sessionId: "session-7", cwd: FOLDER, mcpServers: [], _meta: meta }]);
@@ -120,11 +133,28 @@ describe("connectAgent", () => {
     const meta = { other: { kept: true } };
     const systemPrompt = { mode: "append", content: [{ type: "text", text: "The project is ALPHA." }] };
 
-    await connection.create(FOLDER, meta, "The project is ALPHA.");
-    await connection.resume(FOLDER, "session-7", undefined, "The project is ALPHA.");
+    await connection.create(FOLDER, [], meta, "The project is ALPHA.");
+    await connection.resume(FOLDER, [], "session-7", undefined, "The project is ALPHA.");
 
     expect(fake.newSession).toEqual({ cwd: FOLDER, mcpServers: [], _meta: meta, systemPrompt });
     expect(fake.resumes).toEqual([{ sessionId: "session-7", cwd: FOLDER, mcpServers: [], systemPrompt }]);
+  });
+
+  it("sends the folders as additionalDirectories of a new and of a resumed session, and no key with no folders", async () => {
+    const fake = fakeAgent().spawn(LAUNCH, FOLDER);
+    const connection = connectAgent(fake.stream, recorder().handlers);
+    await connection.initialize();
+    const folders = ["/srv/alpha/.chats/1/attachments"];
+
+    await connection.create(FOLDER, folders);
+    await connection.resume(FOLDER, folders, "session-7");
+    await connection.resume(FOLDER, [], "session-8");
+
+    expect(fake.newSession).toEqual({ cwd: FOLDER, mcpServers: [], additionalDirectories: folders });
+    expect(fake.resumes).toEqual([
+      { sessionId: "session-7", cwd: FOLDER, mcpServers: [], additionalDirectories: folders },
+      { sessionId: "session-8", cwd: FOLDER, mcpServers: [] },
+    ]);
   });
 
   it("rejects a resume with SessionNotFound when the agent has no such session, and then creates one", async () => {
@@ -136,8 +166,8 @@ describe("connectAgent", () => {
     const connection = connectAgent(fake.stream, recorder().handlers);
     await connection.initialize();
 
-    const error = await rejection(connection.resume(FOLDER, "session-7"));
-    const session = await connection.create(FOLDER);
+    const error = await rejection(connection.resume(FOLDER, [], "session-7"));
+    const session = await connection.create(FOLDER, []);
 
     expect(error).toBeInstanceOf(SessionNotFound);
     expect(error).toMatchObject({ message: "the agent has no session session-7" });
@@ -154,7 +184,7 @@ describe("connectAgent", () => {
     const connection = connectAgent(fake.stream, recorder().handlers);
     await connection.initialize();
 
-    const error = await rejection(connection.resume(FOLDER, "session-7"));
+    const error = await rejection(connection.resume(FOLDER, [], "session-7"));
 
     expect(error).toBeInstanceOf(RequestError);
     expect(error).toMatchObject({ code: -32000 });
@@ -165,8 +195,8 @@ describe("connectAgent", () => {
     const connection = connectAgent(fake.stream, recorder().handlers);
     await connection.initialize();
 
-    const created = await connection.create(FOLDER);
-    const resumed = await connection.resume(FOLDER, "session-7");
+    const created = await connection.create(FOLDER, []);
+    const resumed = await connection.resume(FOLDER, [], "session-7");
 
     expect(created.configOptions).toEqual([modeOption(), modelOption()]);
     expect(resumed.configOptions).toEqual([modeOption(), modelOption()]);
@@ -183,8 +213,8 @@ describe("connectAgent", () => {
     const connection = connectAgent(fake.stream, recorder().handlers);
     await connection.initialize();
 
-    expect((await connection.create(FOLDER)).configOptions).toEqual([]);
-    expect((await connection.resume(FOLDER, "session-7")).configOptions).toEqual([]);
+    expect((await connection.create(FOLDER, [])).configOptions).toEqual([]);
+    expect((await connection.resume(FOLDER, [], "session-7")).configOptions).toEqual([]);
   });
 
   it("sets a config option with the session id, and gives the list of the answer after the updates before it", async () => {
@@ -227,17 +257,27 @@ describe("connectAgent", () => {
       },
     }, handlers);
 
-    const result = await session.prompt("Build the parser");
+    const result = await session.prompt(say("Build the parser"));
 
     expect(fake.prompts).toEqual([{ sessionId: SESSION, prompt: [{ type: "text", text: "Build the parser" }] }]);
     expect(result).toEqual({ stopReason: "max_tokens" });
     expect(seen).toEqual([{ update: text("one") }, { update: text("two") }]);
   });
 
+  it("sends the blocks of a prompt and of a steer unchanged", async () => {
+    const { fake, session } = await started();
+
+    await session.prompt(BLOCKS);
+    await session.steer(BLOCKS);
+
+    expect(fake.prompts).toEqual([{ sessionId: SESSION, prompt: BLOCKS }]);
+    expect(fake.steers.map(({ prompt }) => prompt)).toEqual([BLOCKS]);
+  });
+
   it("steers the turn with _session/steering, one text block and a prompt asked for when no turn runs", async () => {
     const { fake, session } = await started();
 
-    await session.steer("Use the other parser");
+    await session.steer(say("Use the other parser"));
 
     expect(fake.steers).toEqual([{
       sessionId: SESSION,
@@ -252,19 +292,19 @@ describe("connectAgent", () => {
   ] as const)("gives the steering answer %s as %s", async (_outcome, answer, result) => {
     const { session } = await started({ steer: async () => answer });
 
-    await expect(session.steer("Use the other parser")).resolves.toBe(result);
+    await expect(session.steer(say("Use the other parser"))).resolves.toBe(result);
   });
 
   it("rejects a steering answer with another outcome, and names it", async () => {
     const { session } = await started({ steer: async () => ({ outcome: "startedNewTurn" }) });
 
-    await expect(session.steer("Use the other parser")).rejects.toThrow("startedNewTurn");
+    await expect(session.steer(say("Use the other parser"))).rejects.toThrow("startedNewTurn");
   });
 
   it("rejects a steer that the agent refuses with the error of the agent", async () => {
     const { session } = await started({ steer: () => Promise.reject(RequestError.internalError(undefined, "the session ended")) });
 
-    const error = await rejection(session.steer("Use the other parser"));
+    const error = await rejection(session.steer(say("Use the other parser")));
 
     expect(error).toBeInstanceOf(RequestError);
     expect(error).toMatchObject({ code: -32603 });
@@ -273,7 +313,7 @@ describe("connectAgent", () => {
   it("rejects a steer with AgentClosed when the connection closes", async () => {
     const { fake, session } = await started({ steer: () => forever() });
 
-    const steered = rejection(session.steer("Use the other parser"));
+    const steered = rejection(session.steer(say("Use the other parser")));
     await until(() => fake.steers.length === 1, "the agent got the steer");
     fake.exit({ code: 0, signal: null });
 
@@ -321,7 +361,7 @@ describe("connectAgent", () => {
       },
     }, handlers);
 
-    await session.prompt("Build the parser");
+    await session.prompt(say("Build the parser"));
 
     expect(seen).toEqual([{ permission: PERMISSION }, { question: QUESTION }]);
     expect(answers).toEqual([granted, replied]);
@@ -341,7 +381,7 @@ describe("connectAgent", () => {
       },
     }, handlers);
 
-    await session.prompt("Build the parser");
+    await session.prompt(say("Build the parser"));
 
     expect(seen).toEqual([{ permission: PERMISSION }, { cancelled: PERMISSION }]);
     expect(outcome).toMatchObject({ code: -32800 });
@@ -355,7 +395,7 @@ describe("connectAgent", () => {
         return forever();
       },
     }, handlers);
-    const turn = rejection(session.prompt("Build the parser"));
+    const turn = rejection(session.prompt(say("Build the parser")));
     await until(() => seen.length === 1, "the question reached the client");
 
     fake.exit({ code: 0, signal: null });
@@ -446,7 +486,7 @@ describe("connectAgent", () => {
         },
       }, handlers);
 
-      await session.prompt("Build the parser");
+      await session.prompt(say("Build the parser"));
 
       expect(seen).toEqual([{ update: text("last") }]);
     });
@@ -461,7 +501,7 @@ describe("connectAgent", () => {
         },
       });
 
-      expect(await rejection(session.prompt("Build the parser"))).toBeInstanceOf(AgentClosed);
+      expect(await rejection(session.prompt(say("Build the parser")))).toBeInstanceOf(AgentClosed);
     });
 
     it("with AgentClosed when the process is gone before the session starts", async () => {
@@ -479,7 +519,7 @@ describe("connectAgent", () => {
         },
       });
 
-      expect(await rejection(session.prompt("Build the parser"))).toBeInstanceOf(AgentClosed);
+      expect(await rejection(session.prompt(say("Build the parser")))).toBeInstanceOf(AgentClosed);
     });
 
     it("with the error of the agent while the connection is open", async () => {
@@ -491,7 +531,7 @@ describe("connectAgent", () => {
 
       const connection = connectAgent(fake.stream, recorder().handlers);
       await connection.initialize();
-      const error = await rejection(connection.create(FOLDER));
+      const error = await rejection(connection.create(FOLDER, []));
 
       expect(error).toBeInstanceOf(RequestError);
       expect(error).toMatchObject({ code: -32000 });
@@ -504,7 +544,7 @@ describe("connectAgent", () => {
         },
       });
 
-      const error = await rejection(session.prompt("Build the parser"));
+      const error = await rejection(session.prompt(say("Build the parser")));
 
       expect(error).toBeInstanceOf(RequestError);
       expect(error).toMatchObject({ code: -32603, data: { details: "the model is gone" } });
@@ -769,6 +809,17 @@ describe("errorReason", () => {
       "You have reached the usage limit of your plan.",
     ],
     ["the details before the message", RequestError.internalError({ details: "the turn failed", message: "a turn error" }), "the turn failed"],
+    [
+      "the data of a refusal whose data is a string",
+      RequestError.invalidRequest("The current model does not support image input"),
+      "The current model does not support image input",
+    ],
+    [
+      "the details of an error of a handler whose details name a lost thread",
+      RequestError.internalError({ details: "no rollout found for thread id 0f6e9d42" }),
+      "no rollout found for thread id 0f6e9d42",
+    ],
+    ["the message of a refusal whose data is an empty string", new RequestError(-32600, "Invalid request", ""), "Invalid request"],
     ["the message of an error with neither", new RequestError(-32603, "Internal error", { reason: "unknown" }), "Internal error"],
     ["the message of an error with no data", new Error("the pipe broke"), "the pipe broke"],
   ])("gives %s", (_case, error, reason) => {

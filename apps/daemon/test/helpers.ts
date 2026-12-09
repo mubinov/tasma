@@ -7,8 +7,9 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, onTestFinished } from "vitest";
+import { writeAttachment } from "@tasma/engine";
 import type { IndexedProject } from "@tasma/engine";
-import { DAEMON_RECORD_FILE } from "@tasma/protocol";
+import { attachmentKind, DAEMON_RECORD_FILE } from "@tasma/protocol";
 import type { ChatEvent, ChatFile, DaemonRecord, Diagnostic, Failure } from "@tasma/protocol";
 import { REMOVED_VARIABLES } from "../src/agents/process.js";
 import type { AnyLiveChat } from "../src/chats/registry.js";
@@ -412,6 +413,12 @@ export async function untilGone(out: string, ...names: string[]): Promise<void> 
 
 export async function logOf(live: AnyLiveChat): Promise<ChatEvent[]> {
   return (await live.read(0)).map((entry) => entry.event);
+}
+
+/** Stores a file in chat 1 of ALPHA-1, and gives it as the `user` event names it. */
+export async function storeFile(root: string, name: string, bytes: Uint8Array): Promise<ChatFile> {
+  const stored = await writeAttachment({ project: "ALPHA", root }, "ALPHA-1", 1, { name, bytes });
+  return { ...attachmentKind(bytes)!, id: stored.id, name: stored.name, size: bytes.length };
 }
 
 /** Waits until the log of the chat ends with an event of `kind`, and gives the events. */

@@ -84,7 +84,7 @@ export function createOptionRefresh(options: {
     signal.addEventListener("abort", end, { once: true });
     try {
       await connection.initialize();
-      const { configOptions } = await connection.create(folder, meta);
+      const { configOptions } = await connection.create(folder, [], meta);
       clearTimeout(timer);
       if (configOptions.length === 0) return { failed: "the agent opened a session with no options" };
       return (await keep(adapter.agent, configOptions)) ? "kept" : "logged";

@@ -21,6 +21,7 @@ import type { Script } from "../agents/fake-agent.js";
 import {
   defaultsFile,
   fakeAdapter,
+  foldersOf,
   FILED,
   gate,
   heldTurns,
@@ -890,7 +891,9 @@ describe("a pick on a chat with no agent process", () => {
 
     await expect(runner.setOption(live, PICK)).resolves.toEqual([]);
 
-    expect(processes[1]?.resumes).toEqual([{ sessionId: SESSION, cwd: processes[0]?.folder, mcpServers: [] }]);
+    expect(processes[1]?.resumes).toEqual([
+      { sessionId: SESSION, cwd: processes[0]?.folder, mcpServers: [], ...foldersOf(root) },
+    ]);
     expect(processes[1]?.prompts).toEqual([]);
     expect(await logOf(live)).toEqual([
       ...log,

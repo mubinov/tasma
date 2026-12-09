@@ -898,12 +898,12 @@ describe("the answers of the agent in a chat", () => {
   it("gives the messages after the last answer, after each append and after a restart", async () => {
     const root = await tree();
     const live = await (await world(root)).chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
-    expect([live.answered, live.unanswered]).toEqual([false, [MESSAGE.text]]);
+    expect([live.answered, live.unanswered]).toEqual([false, [{ text: MESSAGE.text }]]);
 
     await live.append({ kind: "update", update: { sessionUpdate: "available_commands_update" } });
     await live.append({ kind: "turn-end", stopReason: "cancelled" });
     await live.append({ kind: "user", text: "Add a printer", client: "web" });
-    expect([live.answered, live.unanswered]).toEqual([false, [MESSAGE.text, "Add a printer"]]);
+    expect([live.answered, live.unanswered]).toEqual([false, [{ text: MESSAGE.text }, { text: "Add a printer" }]]);
 
     await live.append(UPDATE);
     expect([live.answered, live.unanswered]).toEqual([true, []]);
@@ -912,7 +912,7 @@ describe("the answers of the agent in a chat", () => {
     await live.append({ kind: "failed", reason: "No agent here" });
 
     const loaded = await (await world(root)).chats.get("ALPHA", "ALPHA-1", 1);
-    expect([loaded.answered, loaded.unanswered]).toEqual([true, ["Add a lexer"]]);
+    expect([loaded.answered, loaded.unanswered]).toEqual([true, [{ text: "Add a lexer" }]]);
   });
 
   it("takes back the messages of a cancelled turn once the agent has answered, also after a restart", async () => {
@@ -927,7 +927,7 @@ describe("the answers of the agent in a chat", () => {
     await live.append({ kind: "interrupted" });
 
     const loaded = await (await world(root)).chats.get("ALPHA", "ALPHA-1", 1);
-    expect([loaded.answered, loaded.unanswered]).toEqual([true, ["Add a lexer"]]);
+    expect([loaded.answered, loaded.unanswered]).toEqual([true, [{ text: "Add a lexer" }]]);
   });
 
   it("loads a log whose events hold fields of another shape, and takes them for no answer and no message", async () => {
@@ -945,9 +945,59 @@ describe("the answers of the agent in a chat", () => {
 
     const live = await chats.get("ALPHA", "ALPHA-1", 1);
 
-    expect([live.answered, live.unanswered]).toEqual([false, [MESSAGE.text]]);
+    expect([live.answered, live.unanswered]).toEqual([false, [{ text: MESSAGE.text }]]);
     expect(live.chat.state).toBe("needs-you");
     await expect(chats.list("ALPHA", "ALPHA-1")).resolves.toMatchObject({ chats: [live], diagnostics: [] });
+  });
+
+  it("keeps the files of each message, with no files key for a message with none, and clears them with the texts", async () => {
+    const root = await tree();
+    const live = await (await world(root)).chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    const files: ChatFile[] = [
+      { kind: "image", mediaType: "image/png", id: "3c9e1a7b-2d4f-4b6a-9e8c-5f1d2a3b4c6e", name: "shot.png", size: 120 },
+      { kind: "text", mediaType: "text/plain", id: "7a2b4c6d-8e1f-4a3b-8c5d-9e0f1a2b3c4d", name: "notes.txt", size: 0 },
+    ];
+
+    await live.append({ kind: "user", text: "", client: "web", files });
+    const loaded = await (await world(root)).chats.get("ALPHA", "ALPHA-1", 1);
+
+    expect(live.unanswered).toStrictEqual([{ text: MESSAGE.text }, { text: "", files }]);
+    expect(loaded.unanswered).toStrictEqual([{ text: MESSAGE.text }, { text: "", files }]);
+    await live.append(UPDATE);
+    expect(live.unanswered).toEqual([]);
+  });
+
+  it("keeps only the files of a log entry that have the shape of a stored file", async () => {
+    const root = await tree();
+    await (await world(root)).chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    const valid = { kind: "text", mediaType: "text/plain", id: "7a2b4c6d-8e1f-4a3b-8c5d-9e0f1a2b3c4d", name: "notes.txt", size: 9 };
+    const files = [
+      null,
+      "notes.txt",
+      [valid],
+      { ...valid, id: 7 },
+      { ...valid, name: 7 },
+      { ...valid, mediaType: null },
+      { ...valid, kind: "video" },
+      { ...valid, size: -1 },
+      { ...valid, size: 1.5 },
+      { ...valid, size: "9" },
+      { ...valid, extra: true },
+      valid,
+    ];
+    const lines = [
+      { kind: "user", text: "Read the notes", client: "web", files },
+      { kind: "user", text: "And these", client: "web", files: "notes.txt" },
+    ].map((event, index) => `${JSON.stringify({ seq: index + 2, at: "2026-01-01T00:00:00.000Z", event })}\n`);
+    await appendFile(logFile(root, "ALPHA", "1", 1), lines.join(""));
+
+    const live = await (await world(root)).chats.get("ALPHA", "ALPHA-1", 1);
+
+    expect(live.unanswered).toStrictEqual([
+      { text: MESSAGE.text },
+      { text: "Read the notes", files: [valid, valid] },
+      { text: "And these" },
+    ]);
   });
 
   it.each([
