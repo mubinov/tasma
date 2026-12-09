@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { RequestError } from "@agentclientprotocol/sdk";
 import type { AgentAdapter, AgentEnv, LimitWatch } from "./adapter.js";
+import { FILE_LINK_RULE } from "./chat-rules.js";
 import { CODEX_BACKGROUND_RULE, codexBackground } from "./codex-background.js";
 import {
   adapterLaunch,
@@ -188,8 +189,8 @@ export function createCodexAdapter(options: { host?: AgentHost; commandTimeoutMs
     },
     filterUpdate: (update) => update,
     limits: () => codexLimits(),
-    stepSystemPrompt: CODEX_BACKGROUND_RULE,
-    projectSystemPrompt: (tag) => `${CODEX_BACKGROUND_RULE}\n\n${projectChatContext(tag)}`,
+    stepSystemPrompt: `${CODEX_BACKGROUND_RULE}\n\n${FILE_LINK_RULE}`,
+    projectSystemPrompt: (tag) => `${CODEX_BACKGROUND_RULE}\n\n${FILE_LINK_RULE}\n\n${projectChatContext(tag)}`,
     backgroundCommands: () => codexBackground(),
     // Codex keeps a thread with no turn in memory alone, so the session of a refresh leaves nothing on disk.
     optionsSessionMeta: {},

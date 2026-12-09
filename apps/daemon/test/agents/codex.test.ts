@@ -8,6 +8,7 @@ import type { AcpObject } from "@tasma/protocol";
 import type { AgentLaunch } from "../../src/agents/adapter.js";
 import { codexAdapter, codexLimits, createCodexAdapter } from "../../src/agents/codex.js";
 import { CODEX_BACKGROUND_RULE } from "../../src/agents/codex-background.js";
+import { FILE_LINK_RULE } from "../../src/agents/chat-rules.js";
 import { SESSION_ENV, target, untilGone } from "../helpers.js";
 
 /** Counts the evaluations of the adapter entry. The real entry would serve ACP over the stdio of the test worker. */
@@ -78,13 +79,18 @@ describe("codexAdapter", () => {
     expect(codexAdapter).not.toHaveProperty("projectSessionMeta");
   });
 
-  it("appends the background rule to the system prompt of a step chat", () => {
-    expect(codexAdapter.stepSystemPrompt).toBe(CODEX_BACKGROUND_RULE);
+  it("appends the background rule and then the file link rule to the system prompt of a step chat", () => {
+    expect(codexAdapter.stepSystemPrompt).toBe(`${CODEX_BACKGROUND_RULE}\n\n${FILE_LINK_RULE}`);
   });
 
   it("has a rule that asks for both marks at the end of the command line", () => {
     expect(CODEX_BACKGROUND_RULE).toContain("`npm test # [job]`");
     expect(CODEX_BACKGROUND_RULE).toContain("`npm run dev # [service]`");
+  });
+
+  it("has a file link rule that shows an absolute link and asks to encode a space, #, ? and % in the path", () => {
+    expect(FILE_LINK_RULE).toContain("](/Users/me/projects/shop/src/cart.ts#L12)");
+    expect(FILE_LINK_RULE).toContain("Write each space, `#`, `?` and `%` in the path as `%20`, `%23`, `%3F` and `%25`.");
   });
 
   it("gives a new tracker of background commands for each process", async () => {
@@ -95,9 +101,9 @@ describe("codexAdapter", () => {
     expect(await codexAdapter.backgroundCommands?.(() => {}).running()).toEqual({ running: [], jobsEnded: 0 });
   });
 
-  it("appends the background rule and then the context of the project to the system prompt of a project chat", () => {
+  it("appends the background rule, the file link rule and the context of the project to the system prompt of a project chat", () => {
     expect(codexAdapter.projectSystemPrompt?.("ALPHA")).toBe(
-      `${CODEX_BACKGROUND_RULE}\n\n`
+      `${CODEX_BACKGROUND_RULE}\n\n${FILE_LINK_RULE}\n\n`
       + "This chat runs in the Tasma app, a local task manager. The chat belongs to the Tasma project with the tag "
       + "ALPHA, and your working directory is the folder of this project. The chat has no task and no workflow step.\n\n"
       + "Before you act on a request about tasks, comments, projects or workflows, load the tasma skill. If the skill "
