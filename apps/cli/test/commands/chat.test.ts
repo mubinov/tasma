@@ -252,6 +252,60 @@ describe("chat start", () => {
     expect(err).toBe("tasma: chat 3 of SAGA-1 failed at its start: line one\\u000aline two\n");
   });
 
+  describe("with a fallback in the answer", () => {
+    const FALLBACK = { wanted: "codex", reason: "Codex is not installed" };
+
+    const NOTE = "tasma: chat 3 of SAGA-1 runs in claude, not in codex that its step names: Codex is not installed\n";
+
+    /** A start answer of a chat that it started, with `fallback`, and the fields of the chat. */
+    function fellBack(state: string, fallback: unknown, fields: Record<string, unknown> = {}): unknown {
+      return ok({ chat: chatIn(state, fields), started: true, fallback });
+    }
+
+    it("writes the note before the line of the chat it started", async () => {
+      const { code, out, err } = await runChat(START_ARGS, { [START]: fellBack("working", FALLBACK) });
+
+      expect(code).toBe(0);
+      expect(out).toBe("3\n");
+      expect(err).toBe(`${NOTE}tasma: started chat 3 of SAGA-1 for step plan:review\n`);
+    });
+
+    it("writes the note before the line of a chat that failed at its start, at exit 1", async () => {
+      const { code, out, err } = await runChat(START_ARGS, {
+        [START]: fellBack("failed", FALLBACK),
+        [EVENTS]: logOf(entry(1, { kind: "failed", reason: "Log in first" })),
+      });
+
+      expect(code).toBe(1);
+      expect(out).toBe("");
+      expect(err).toBe(`${NOTE}tasma: chat 3 of SAGA-1 failed at its start: Log in first\n`);
+    });
+
+    it.each<[string, unknown, Record<string, unknown>]>([
+      ["a fallback that is not an object", "codex", {}],
+      ["a fallback with no reason", { wanted: "codex" }, {}],
+      ["a wanted that is not a string", { wanted: 7, reason: "Codex is not installed" }, {}],
+      ["a reason that is not a string", { wanted: "codex", reason: null }, {}],
+      ["an agent of the chat that is not a string", FALLBACK, { agent: 7 }],
+    ])("writes no note for %s, and the line of the chat as before", async (_case, fallback, fields) => {
+      const { code, err } = await runChat(START_ARGS, { [START]: fellBack("working", fallback, fields) });
+
+      expect(code).toBe(0);
+      expect(err).toBe("tasma: started chat 3 of SAGA-1 for step plan:review\n");
+    });
+
+    it("escapes the agents and the reason of the note", async () => {
+      const { err } = await runChat(START_ARGS, {
+        [START]: fellBack("working", { wanted: "co\u001bdex", reason: "line one\nline two" }, { agent: "cla\u0007ude" }),
+      });
+
+      expect(err).toBe(
+        "tasma: chat 3 of SAGA-1 runs in cla\\u0007ude, not in co\\u001bdex that its step names: line one\\u000aline two\n"
+        + "tasma: started chat 3 of SAGA-1 for step plan:review\n",
+      );
+    });
+  });
+
   it("reports a failed chat with no reason where the log gives none, at exit 1", async () => {
     const logs: [string, unknown][] = [
       ["a refusal of the read", { ok: false, error: { kind: "store", code: "chat-not-found", message: "no chat 3" } }],

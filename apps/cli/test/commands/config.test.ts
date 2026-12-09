@@ -276,7 +276,9 @@ describe("config edit", () => {
     expect(out).toContain(
       "Remove a field: statuses, default_status, final_statuses, priorities, workflows_path, default_agent, continue_after_limit",
     );
-    expect(out).toMatch(/--default-agent <agent> +The agent of a new chat: claude or codex\n/);
+    expect(out).toMatch(
+      /--default-agent <agent> +The agent of a new chat that gets no agent from its start or its step: claude or codex\n/,
+    );
     expect(out).toContain("--continue-after-limit <on|off>  Continue a chat after its usage limit resets\n");
   });
 });

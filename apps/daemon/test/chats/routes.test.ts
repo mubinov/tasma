@@ -40,6 +40,7 @@ import {
   onWorkflow,
   plant,
   plantSteps,
+  plantWorkflow,
   projectChatFolder,
   projectConfig,
   projectsRoot,
@@ -119,6 +120,7 @@ async function world(
   root: string,
   options: { holdMs?: number; script?: Script; adapters?: AgentAdapter[] } = {},
 ): Promise<World> {
+  const adapters = options.adapters ?? [ADAPTER];
   const host = createProjectHost({ root });
   const writes = new WriteQueue();
   const events: FeedEvent[] = [];
@@ -129,7 +131,7 @@ async function world(
   const runner = createChatRunner({
     root,
     chats,
-    adapters: options.adapters ?? [ADAPTER],
+    adapters,
     env: {},
     spawn,
     stderr: { write: (line: string) => errors.push(line) },
@@ -142,7 +144,15 @@ async function world(
     chats.close();
     await host.close();
   });
-  const steps = createStepChats({ root, host, chats, runner, agent: () => Promise.resolve("claude") });
+  const steps = createStepChats({
+    root,
+    host,
+    chats,
+    runner,
+    agent: () => Promise.resolve("claude"),
+    offered: adapters.map((adapter) => adapter.agent),
+    unavailable: (one) => runner.unavailable(one),
+  });
   const stepStarts: World["stepStarts"] = [];
   const projectStarts: ProjectChatStartInput[] = [];
   const starts: StepChats = {
@@ -273,9 +283,32 @@ describe("POST …/chats", () => {
     expect([first.status, second.status]).toEqual([200, 200]);
     const started = await success<ChatStart>(first);
     expect(started.data).toMatchObject({ started: true, chat: { task: "ALPHA-3", chat: 1, step: "build", agent: "claude" } });
+    expect(started.data).not.toHaveProperty("fallback");
     expect(started.diagnostics).toMatchObject([{ code: "config-key-unknown", path: userConfig(root) }]);
     const again = await success<ChatStart>(second);
     expect(again.data).toMatchObject({ started: false, chat: { chat: 1, step: "build" } });
+    expect(again.data).not.toHaveProperty("fallback");
+  });
+
+  it("gives the fallback of a start whose step prefers an agent that is not available", async () => {
+    const root = await stepTree();
+    await plantWorkflow(root, "flow", [
+      "steps:",
+      "  - {name: plan, file: steps/plan.md, owner: agent}",
+      "  - {name: build, file: steps/build.md, owner: agent, agent: codex}",
+      "",
+    ].join("\n"));
+    const { server } = await world(root);
+
+    const response = await send(server, "POST", START, { client: "cli" });
+
+    expect(response.status).toBe(200);
+    const { data } = await success<ChatStart>(response);
+    expect(data).toMatchObject({
+      started: true,
+      chat: { chat: 1, agent: "claude" },
+      fallback: { wanted: "codex", reason: "Tasma cannot run codex yet" },
+    });
   });
 
   it.each([

@@ -38,7 +38,7 @@ const EDIT_HELP = [
   "      --final-status <s>               A status that closes a task; repeat it for every one; the list replaces the stored one",
   "      --priority <p>                   A priority; repeat it for every priority; the list replaces the stored one",
   "      --workflows-path <path>          The workflows directory; relative to the working directory",
-  "      --default-agent <agent>          The agent of a new chat: claude or codex",
+  "      --default-agent <agent>          The agent of a new chat that gets no agent from its start or its step: claude or codex",
   "      --continue-after-limit <on|off>  Continue a chat after its usage limit resets",
   "      --clear <field>                  Remove a field: statuses, default_status, final_statuses, priorities, workflows_path, default_agent, continue_after_limit",
   "  -h, --help                           Print this help",

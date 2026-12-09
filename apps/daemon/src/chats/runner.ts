@@ -21,6 +21,7 @@ import type {
 import { chatBusy } from "@tasma/protocol";
 import type {
   AcpObject,
+  AgentFallback,
   ChatAgent,
   ChatCancelInput,
   ChatEvent,
@@ -34,6 +35,7 @@ import type {
 } from "@tasma/protocol";
 import { AgentClosed, connectAgent, errorReason, SessionNotFound, spawnAgent } from "../agents/acp.js";
 import type { AgentConnection, AgentEnd, AgentHandlers, AgentProcess, AgentSession } from "../agents/acp.js";
+import { cannotRun } from "../agents/adapter.js";
 import type {
   AgentAdapter,
   AgentEnv,
@@ -121,7 +123,9 @@ export type ChatRunner = {
    * its agent in the background. A `ChatStartRefusal` comes before the chat is
    * created. A start waits for a read of the login shell, before the create,
    * when the agent binary is neither on the `PATH` of the daemon nor in the
-   * shell environment of an earlier start.
+   * shell environment of an earlier start. `fallback` is written right after
+   * the first message. With `failure`, the chat fails with it, and no binary
+   * search runs and no agent starts.
    */
   start(input: {
     tag: string;
@@ -130,6 +134,8 @@ export type ChatRunner = {
     agent: ChatAgent;
     text: string;
     client: string;
+    fallback?: AgentFallback;
+    failure?: string;
   }): Promise<LiveChat>;
   /**
    * As `start`, for a project chat in the folder of the project. The agent
@@ -154,6 +160,13 @@ export type ChatRunner = {
    * cannot tell gives `false`, and so does a check that `stopStarts()` ends.
    */
   ready(agent: ChatAgent): Promise<boolean>;
+  /**
+   * Why `agent`, one of the agents of the runner, is not available for a new
+   * chat, or `undefined` when it is available. The binary search is the one of
+   * a start, and shares its read of the login shell. A login check that cannot
+   * tell counts as available. Never rejects.
+   */
+  unavailable(agent: ChatAgent): Promise<string | undefined>;
   /**
    * Writes the `user` event and starts a turn with the text, and with the
    * earlier texts of the chat that the agent has still to get. A chat with no
@@ -584,6 +597,14 @@ export function createChatRunner(options: {
   function report(live: AnyLiveChat, error: unknown): void {
     if (error instanceof TaskStoreError && GONE.has(error.code)) return;
     stderr.write(chatFault(live, error));
+  }
+
+  async function appendOrReport(live: AnyLiveChat, event: ChatEvent): Promise<void> {
+    try {
+      await live.append(event);
+    } catch (error) {
+      report(live, error);
+    }
   }
 
   function register(live: AnyLiveChat): Run {
@@ -1185,7 +1206,7 @@ export function createChatRunner(options: {
     const { live } = run;
     const { agent, folder } = live.chat;
     const adapter = adapters.find((one) => one.agent === agent);
-    if (adapter === undefined) return fail(run, `Tasma cannot run ${agent} yet`);
+    if (adapter === undefined) return fail(run, cannotRun(agent));
     if (!(await isDirectory(folder))) {
       const next = isProjectChat(live) ? "Start a new chat." : "Start a new chat for this step.";
       return fail(run, `The folder of this chat no longer exists: ${folder}. ${next}`);
@@ -1436,7 +1457,7 @@ export function createChatRunner(options: {
   /** The adapter and the folder of a new chat, or the `ChatStartRefusal` of the start. */
   async function startSetup(tag: string, agent: ChatAgent): Promise<{ adapter: AgentAdapter; path: string }> {
     const adapter = adapters.find((one) => one.agent === agent);
-    if (adapter === undefined) throw new ChatStartRefusal("agent-not-supported", `Tasma cannot run ${agent} yet`);
+    if (adapter === undefined) throw new ChatStartRefusal("agent-not-supported", cannotRun(agent));
     const { path } = await readProjectDeclaration({ project: tag, root });
     if (path === undefined || !(await isDirectory(path))) {
       throw new ChatStartRefusal("project-has-no-folder", `project ${tag} has no folder for an agent to work in`);
@@ -1472,11 +1493,7 @@ export function createChatRunner(options: {
     // After `stopStarts()`, the chat stays with no agent, as a daemon stop leaves every other chat.
     if (stopping.signal.aborted) return;
     if ("failed" in launch) {
-      try {
-        await live.append({ kind: "failed", reason: launch.failed });
-      } catch (error) {
-        report(live, error);
-      }
+      await appendOrReport(live, { kind: "failed", reason: launch.failed });
       return;
     }
 
@@ -1486,11 +1503,12 @@ export function createChatRunner(options: {
   }
 
   return {
-    async start({ tag, task, step, agent, text, client }) {
+    async start({ tag, task, step, agent, text, client, fallback, failure }) {
       const { adapter, path } = await startSetup(tag, agent);
-      const launch = await launchOf(adapter);
+      const launch = failure === undefined ? await launchOf(adapter) : { failed: failure };
       const limitMs = await idleLimit(tag, task, step);
       const live = await chats.create(tag, task, { step, agent, folder: path }, { text, client });
+      if (fallback !== undefined) await appendOrReport(live, { kind: "agent-fallback", ...fallback });
       await launchCreated(live, adapter, launch, path, limitMs);
       return live;
     },
@@ -1516,6 +1534,15 @@ export function createChatRunner(options: {
       const adapter = adapters.find((one) => one.agent === agent)!;
       const searched = await search(adapter);
       return "found" in searched && (await adapter.loggedIn(searched.found, stopping.signal)) === true;
+    },
+
+    async unavailable(agent) {
+      const adapter = adapters.find((one) => one.agent === agent)!;
+      const searched = await search(adapter);
+      if (!("found" in searched)) return searched.failed;
+      if ("failed" in searched.launch) return searched.launch.failed;
+      const login = await adapter.loggedIn(searched.found, stopping.signal);
+      return login === false ? adapter.notLoggedIn : undefined;
     },
 
     message,

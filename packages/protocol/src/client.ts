@@ -115,8 +115,13 @@ export type Client = {
    * new chat, after the agent of the latest chat of the task has stopped when
    * that chat is of the step; refused with `chat-not-current` when the task
    * moves to another step while that agent stops. A new chat runs in `agent`
-   * where the input names one; without `restart`, a start whose `agent` is not
-   * the agent of the chat that the step already has is refused with
+   * where the input names one, else in the agent of the step, else in the
+   * default agent. `fallback` in the answer: the new chat runs in the default
+   * agent because the agent that the step prefers is not available. A start
+   * with no `agent` that would start a new chat for a step that requires an
+   * agent that the daemon does not offer is refused with
+   * `agent-not-supported`. Without `restart`, a start whose `agent` is not the
+   * agent of the chat that the step already has is refused with
    * `chat-agent-differs`.
    */
   startChat(tag: string, id: string, input: ChatStartInput): Promise<Success<ChatStart>>;

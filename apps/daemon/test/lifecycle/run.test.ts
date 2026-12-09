@@ -42,6 +42,7 @@ import {
   plant,
   plantChat,
   plantSteps,
+  plantWorkflow,
   projectConfig,
   projectsRoot,
   seedRecord,
@@ -605,6 +606,19 @@ describe("the start of a chat", () => {
     const response = await send(server, "POST", "/projects/ONE/tasks/ONE-1/chats", { client: "cli" });
 
     expect((await success<ChatStart>(response)).data).toMatchObject({ started: true, chat: { task: "ONE-1", agent } });
+  });
+
+  it("starts a step that prefers Codex, which the daemon cannot find, in the default agent, and gives the fallback", async () => {
+    const server = await noAgentReady(undefined);
+    await plantWorkflow(server.root, "flow", "steps:\n  - {name: build, file: steps/build.md, owner: agent, agent: codex}\n");
+
+    const response = await send(server, "POST", "/projects/ONE/tasks/ONE-1/chats", { client: "cli" });
+
+    expect((await success<ChatStart>(response)).data).toMatchObject({
+      started: true,
+      chat: { task: "ONE-1", agent: "claude" },
+      fallback: { wanted: "codex", reason: expect.stringContaining("could not read the environment of your login shell") as string },
+    });
   });
 
   it("refuses a start with a default_agent the reader refuses, naming the file", async () => {

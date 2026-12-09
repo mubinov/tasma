@@ -28,6 +28,8 @@ import {
 } from "./runner-world.js";
 import type { World } from "./runner-world.js";
 
+const FALLBACK = { wanted: "codex", reason: "Codex is not installed" };
+
 describe("createChatRunner.start", () => {
   it("writes the updates, a permission request and the turn end in order, and keeps the session", async () => {
     const { runner, feed, folder, processes, envs } = await world({
@@ -191,6 +193,40 @@ describe("createChatRunner.start", () => {
 
     await logUntil(live, "turn-end");
     expect(answers).toEqual([{ outcome: { outcome: "selected", optionId: "allow" } }, { action: "decline" }]);
+  });
+
+  it("writes the fallback of the start after the first message, before the events of the agent, and changes no state with it", async () => {
+    const { runner, feed } = await world({
+      script: {
+        async prompt(_params, agent) {
+          await agent.update(text("Reading"));
+          return { stopReason: "end_turn" };
+        },
+      },
+    });
+
+    const live = await runner.start({ ...START, fallback: FALLBACK });
+
+    expect(await logUntil(live, "turn-end")).toEqual([
+      USER,
+      { kind: "agent-fallback", ...FALLBACK },
+      filtered(text("Reading")),
+      { kind: "turn-end", stopReason: "end_turn" },
+    ]);
+    expect(feed.filter((event) => event.kind === "chat")).toEqual([chatState("working"), chatState("needs-you")]);
+  });
+
+  it("fails with the failure of the start, and searches for no binary and starts no agent", async () => {
+    const { runner, processes, envs, feed } = await world();
+
+    const live = await runner.start({ ...START, failure: "Codex is not installed" });
+
+    expect(await logOf(live)).toEqual([USER, { kind: "failed", reason: "Codex is not installed" }]);
+    expect(live.chat.state).toBe("failed");
+    expect(feed.filter((event) => event.kind === "chat")).toEqual([chatState("working"), chatState("failed")]);
+    expect(envs).toEqual([]);
+    expect(processes).toEqual([]);
+    expect(runner.running(live)).toBeUndefined();
   });
 
   describe("refuses before it creates a chat", () => {
@@ -452,20 +488,20 @@ describe("createChatRunner.start with the environment of the login shell", () =>
     expect(await logOf(live)).toEqual([USER]);
   });
 
-  describe("ready", () => {
-    /** As `pathAdapter`, with a login check that answers `login` and records the environment it gets. */
-    function loginAdapter(login: boolean | undefined, installed = { path: AGENT_PATH }) {
-      const checked: { env: AgentEnv; signal: AbortSignal }[] = [];
-      const adapter: AgentAdapter = {
-        ...pathAdapter(installed).adapter,
-        async loggedIn(env, signal) {
-          checked.push({ env, signal });
-          return login;
-        },
-      };
-      return { adapter, checked };
-    }
+  /** As `pathAdapter`, with a login check that answers `login` and records the environment it gets. */
+  function loginAdapter(login: boolean | undefined, installed = { path: AGENT_PATH }) {
+    const checked: { env: AgentEnv; signal: AbortSignal }[] = [];
+    const adapter: AgentAdapter = {
+      ...pathAdapter(installed).adapter,
+      async loggedIn(env, signal) {
+        checked.push({ env, signal });
+        return login;
+      },
+    };
+    return { adapter, checked };
+  }
 
+  describe("ready", () => {
     it("is true with a binary in the environment of the daemon and a login, and reads no shell", async () => {
       const { adapter, checked } = loginAdapter(true, { path: DAEMON_ENV.PATH! });
       const { shellEnv, signals } = shellReads({ env: SHELL_ENV });
@@ -520,6 +556,58 @@ describe("createChatRunner.start with the environment of the login shell", () =>
       runner.stopStarts();
 
       expect(checked[0]?.signal.aborted).toBe(true);
+    });
+  });
+
+  describe("unavailable", () => {
+    it("is undefined with a binary in the environment of the shell and a login, and checks the login there", async () => {
+      const { adapter, checked } = loginAdapter(true);
+      const { shellEnv } = shellReads({ env: SHELL_ENV });
+      const { runner } = await world({ adapter, env: DAEMON_ENV, shellEnv });
+
+      await expect(runner.unavailable("claude")).resolves.toBeUndefined();
+      expect(checked.map((check) => check.env)).toEqual([SHELL_ENV]);
+    });
+
+    it("is undefined with a login check that cannot tell", async () => {
+      const { adapter } = loginAdapter(undefined, { path: DAEMON_ENV.PATH! });
+      const { runner } = await world({ adapter, env: DAEMON_ENV });
+
+      await expect(runner.unavailable("claude")).resolves.toBeUndefined();
+    });
+
+    it("is the text of the adapter for no login", async () => {
+      const { adapter } = loginAdapter(false, { path: DAEMON_ENV.PATH! });
+      const { runner } = await world({ adapter, env: DAEMON_ENV });
+
+      await expect(runner.unavailable("claude")).resolves.toBe("Log in to the agent first");
+    });
+
+    it.each<[string, ShellEnv, string]>([
+      ["the missing text of the adapter for no binary in the environment of the shell either", { env: DAEMON_ENV }, "No agent binary"],
+      ["the reason of a failed read of the shell", { failed: "Tasma could not read the shell" }, "Tasma could not read the shell"],
+    ])("is %s, and checks no login", async (_case, read, reason) => {
+      const { adapter, checked } = loginAdapter(true);
+      const { shellEnv } = shellReads(read);
+      const { runner } = await world({ adapter, env: DAEMON_ENV, shellEnv });
+
+      await expect(runner.unavailable("claude")).resolves.toBe(reason);
+      expect(checked).toEqual([]);
+    });
+
+    it("is the reason of a launch that fails in the environment where the binary is, and checks no login", async () => {
+      const checked: AgentEnv[] = [];
+      const adapter: AgentAdapter = {
+        ...fakeAdapter({ failed: "The agent adapter is not in this build" }).adapter,
+        async loggedIn(env) {
+          checked.push(env);
+          return true;
+        },
+      };
+      const { runner } = await world({ adapter, env: DAEMON_ENV });
+
+      await expect(runner.unavailable("claude")).resolves.toBe("The agent adapter is not in this build");
+      expect(checked).toEqual([]);
     });
   });
 });
@@ -1294,6 +1382,29 @@ describe("createChatRunner when the chat is gone", () => {
     await runner.start(START);
 
     expect(errors).toEqual(["tasma-daemon: chat 1 of ALPHA-1: the disk is gone\n"]);
+  });
+
+  it("reports a fault of the log when the fallback cannot be written, and starts the agent", async () => {
+    const { runner, errors, processes } = await world({
+      chats: (chats) => ({
+        ...chats,
+        async create(...args) {
+          const live = await chats.create(...args);
+          const append = live.append.bind(live);
+          vi.spyOn(live, "append").mockImplementation(async (event) => {
+            if (event.kind === "agent-fallback") throw new Error("the disk is gone");
+            return append(event);
+          });
+          return live;
+        },
+      }),
+    });
+
+    const live = await runner.start({ ...START, fallback: FALLBACK });
+
+    expect(await logUntil(live, "turn-end")).toEqual([USER, { kind: "turn-end", stopReason: "end_turn" }]);
+    expect(errors).toEqual(["tasma-daemon: chat 1 of ALPHA-1: the disk is gone\n"]);
+    expect(processes).toHaveLength(1);
   });
 });
 

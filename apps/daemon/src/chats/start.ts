@@ -4,7 +4,8 @@
 // start of a project chat, with the title that its first message gives.
 
 import { openWorkflows, TaskStoreError } from "@tasma/engine";
-import type { ChatAgent, Diagnostic, ProjectChat, ProjectChatStartInput } from "@tasma/protocol";
+import type { WorkflowStep } from "@tasma/engine";
+import type { AgentFallback, ChatAgent, Diagnostic, ProjectChat, ProjectChatStartInput } from "@tasma/protocol";
 import { DaemonError } from "../http/failure.js";
 import type { ProjectHost } from "../projects/host.js";
 import { taskKey } from "../tasks/serialize.js";
@@ -12,8 +13,12 @@ import { chatName } from "./registry.js";
 import type { ChatRegistry, LiveChat } from "./registry.js";
 import { ChatStartRefusal } from "./runner.js";
 import type { ChatRunner } from "./runner.js";
+import { chooseStepAgent } from "./step-agent.js";
+import type { StepAgentChoice } from "./step-agent.js";
 
 const TITLE_LENGTH = 200;
+
+type StepStart = { live: LiveChat; started: boolean; diagnostics: Diagnostic[]; fallback?: AgentFallback };
 
 export type StepChats = {
   /**
@@ -26,16 +31,14 @@ export type StepChats = {
    * is of the step, its agent stops first, and the step is read again then:
    * the start is refused with `chat-not-current` when the step changed.
    *
-   * A new chat runs in `agent`, else in the agent that the resolver gives;
-   * never in the agent of an old chat. Without `restart`, an `agent` that is
-   * not the agent of the chat that is given back is refused with
-   * `chat-agent-differs`, and no chat ends or starts.
+   * A new chat runs in `agent`, else in the agent of the step, else in the
+   * default agent that the resolver gives; never in the agent of an old chat.
+   * `fallback` is set when the new chat runs in the default agent because
+   * the agent that the step prefers is not available. Without `restart`, an
+   * `agent` that is not the agent of the chat that is given back is refused
+   * with `chat-agent-differs`, and no chat ends or starts.
    */
-  start(tag: string, task: string, client: string, restart?: boolean, agent?: ChatAgent): Promise<{
-    live: LiveChat;
-    started: boolean;
-    diagnostics: Diagnostic[];
-  }>;
+  start(tag: string, task: string, client: string, restart?: boolean, agent?: ChatAgent): Promise<StepStart>;
   /** Each call makes a new chat, whose agent gets `input.text` as its first prompt. */
   startProject(tag: string, input: ProjectChatStartInput): Promise<LiveChat<ProjectChat>>;
 };
@@ -85,10 +88,12 @@ export function createStepChats(options: {
   host: ProjectHost;
   chats: ChatRegistry;
   runner: Pick<ChatRunner, "start" | "end" | "startProjectChat">;
-  /** The agent of a new chat, asked at each new chat. */
+  /** The default agent of a new chat, asked at each new chat that needs it. */
   agent: () => Promise<ChatAgent>;
+  offered: readonly ChatAgent[];
+  unavailable: (agent: ChatAgent) => Promise<string | undefined>;
 }): StepChats {
-  const { root, host, chats, runner, agent } = options;
+  const { root, host, chats, runner, agent, offered, unavailable } = options;
   /** The last start of each task that runs or waits. */
   const locks = new Map<string, Promise<void>>();
 
@@ -107,7 +112,10 @@ export function createStepChats(options: {
     }
   }
 
-  async function stepOf(tag: string, task: string): Promise<{ step: string; diagnostics: Diagnostic[] }> {
+  async function stepOf(
+    tag: string,
+    task: string,
+  ): Promise<{ step: string; entry: WorkflowStep; diagnostics: Diagnostic[] }> {
     const { index } = await host.open(tag);
     const read = await index.readTask(task);
     const { workflow: name, step } = read.task.frontmatter;
@@ -123,15 +131,28 @@ export function createStepChats(options: {
     const diagnostics = [...read.diagnostics, ...configFindings, ...workflowFindings];
 
     // The loader refuses a workflow with no steps.
-    if (step === undefined) return { step: workflow.steps[0]!.name, diagnostics };
-    if (!workflow.steps.some((entry) => entry.name === step)) {
+    if (step === undefined) {
+      const first = workflow.steps[0]!;
+      return { step: first.name, entry: first, diagnostics };
+    }
+    const entry = workflow.steps.find((one) => one.name === step);
+    if (entry === undefined) {
       throw new DaemonError("step-stale", `task ${task} carries the step "${step}", which the workflow "${name}" does not declare`);
     }
-    return { step, diagnostics };
+    return { step, entry, diagnostics };
   }
 
-  function launch(tag: string, task: string, step: string, client: string, chosen: ChatAgent): Promise<LiveChat> {
-    return withDaemonRefusal(runner.start({ tag, task, step, agent: chosen, text: firstMessage(task), client }));
+  async function launch(
+    tag: string,
+    task: string,
+    step: string,
+    client: string,
+    choice: StepAgentChoice,
+    diagnostics: Diagnostic[],
+  ): Promise<StepStart> {
+    const text = firstMessage(task);
+    const live = await withDaemonRefusal(runner.start({ tag, task, step, text, client, ...choice }));
+    return { live, started: true, diagnostics, fallback: choice.fallback };
   }
 
   async function startOf(
@@ -140,20 +161,19 @@ export function createStepChats(options: {
     client: string,
     restart = false,
     given?: ChatAgent,
-  ): ReturnType<StepChats["start"]> {
-    const agentOfNew = async (): Promise<ChatAgent> => given ?? await agent();
-    const { step, diagnostics: stepFindings } = await stepOf(tag, task);
+  ): Promise<StepStart> {
+    const { step, entry, diagnostics: stepFindings } = await stepOf(tag, task);
+    const choiceOfNew = () => chooseStepAgent({ given, step: entry, offered, unavailable, defaultAgent: agent });
     const listed = await chats.list(tag, task);
     const latest = listed.chats.at(-1);
     if (restart && latest?.chat.step === step) {
-      // Asked before the end, so a refused agent leaves the old chat running.
-      const chosen = await agentOfNew();
+      // Chosen before the end, so a refused agent leaves the old chat running.
+      const choice = await choiceOfNew();
       await runner.end(latest, { client });
       // The agent of the old chat can move the task to another step before it stops.
       const now = await stepOf(tag, task);
       if (now.step !== step) throw movedTo(latest, now.step);
-      const diagnostics = [...now.diagnostics, ...listed.diagnostics];
-      return { live: await launch(tag, task, step, client, chosen), started: true, diagnostics };
+      return launch(tag, task, step, client, choice, [...now.diagnostics, ...listed.diagnostics]);
     }
 
     const diagnostics = [...stepFindings, ...listed.diagnostics];
@@ -161,7 +181,7 @@ export function createStepChats(options: {
       if (given !== undefined && given !== latest.chat.agent) throw agentDiffers(latest, given);
       return { live: latest, started: false, diagnostics };
     }
-    return { live: await launch(tag, task, step, client, await agentOfNew()), started: true, diagnostics };
+    return launch(tag, task, step, client, await choiceOfNew(), diagnostics);
   }
 
   return {

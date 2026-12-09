@@ -6,6 +6,11 @@ import type { AcpObject, ChatAgent, ChatLimit } from "@tasma/protocol";
 /** The flag that runs the daemon binary as the ACP server of one agent: `tasma-daemon --agent <name>`. */
 export const AGENT_MODE = "--agent";
 
+/** The reason for an agent that no adapter of the daemon serves. */
+export function cannotRun(agent: string): string {
+  return `Tasma cannot run ${agent} yet`;
+}
+
 export type AgentEnv = Record<string, string | undefined>;
 
 export type AgentLaunch = { command: string; args: string[]; env: AgentEnv };

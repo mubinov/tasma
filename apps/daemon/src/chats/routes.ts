@@ -332,8 +332,9 @@ export function chatRoutes(chats: ChatRegistry, runner: ChatRunner, starts: Step
         assertNoQuery(request.query);
         const { client, restart, agent } = readStart(request.body);
         const { project, id } = request.params;
-        const { live, started, diagnostics } = await starts.start(project!, id!, client, restart === true, agent);
-        return { data: { chat: live.chat, started }, diagnostics };
+        const start = await starts.start(project!, id!, client, restart === true, agent);
+        const { live, started, diagnostics, fallback } = start;
+        return { data: { chat: live.chat, started, fallback }, diagnostics };
       },
     },
     {

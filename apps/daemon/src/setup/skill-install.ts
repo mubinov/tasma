@@ -10,6 +10,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import type { AgentSkillInstall, ChatAgent, SkillInstall, SkillInstallRequest } from "@tasma/protocol";
+import { cannotRun } from "../agents/adapter.js";
 import type { AgentAdapter, AgentEnv } from "../agents/adapter.js";
 import { cachesFolder, childEnv, childPath, isExecutableFile, killGroup, safeWorkParent } from "../agents/process.js";
 import { readShellEnv } from "../agents/shell-env.js";
@@ -189,7 +190,7 @@ export function createSkillInstaller(options: {
 
   function adapterOf(agent: ChatAgent): AgentAdapter {
     const adapter = adapters.find((entry) => entry.agent === agent);
-    if (adapter === undefined) throw new DaemonError("agent-not-supported", `Tasma cannot run ${agent} yet`);
+    if (adapter === undefined) throw new DaemonError("agent-not-supported", cannotRun(agent));
     return adapter;
   }
 

@@ -303,7 +303,15 @@ export async function startDaemon(options: {
     stderr,
   });
   continues.note = (event) => limitContinue.note(event);
-  const starts = createStepChats({ root, host, chats, runner, agent });
+  const starts = createStepChats({
+    root,
+    host,
+    chats,
+    runner,
+    agent,
+    offered,
+    unavailable: (one) => runner.unavailable(one),
+  });
   const setup = createSetupChecks({ root, host, adapters, env });
   const installer = createSkillInstaller({ adapters, env });
   const entries = [

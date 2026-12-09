@@ -29,15 +29,19 @@ const START_HELP = [
 /**
  * The route answers after the agent starts. Before that, a restart waits for the
  * old agent to stop, and a start can read the login shell for up to 10 s. With
- * no agent binary on the PATH of the daemon, a start can read it three times:
- * the readiness check of each agent, then the launch. Such a start can reach
- * this limit before the answer; its chat fails anyway, since no read found a
- * binary.
+ * no agent binary on the PATH of the daemon, a start can read it four times:
+ * the check of the step agent, the readiness check of each agent, then the
+ * launch. Such a start can reach this limit before the answer; its chat usually
+ * fails anyway, since no read found a binary.
  */
 const START_TIMEOUT_MS = 30_000;
 
-/** The fields of a start answer that this verb reads. */
-type StartAnswer = { chat: { chat: number; step: string; state: string }; started: boolean };
+/** The fields of a start answer that this verb reads. `isStartAnswer` checks none of the `unknown` ones. */
+type StartAnswer = {
+  chat: { chat: number; step: string; state: string; agent: unknown };
+  started: boolean;
+  fallback?: unknown;
+};
 
 function isStartAnswer(answer: unknown): answer is StartAnswer {
   const { chat, started } = fieldsOf(answer);
@@ -72,6 +76,16 @@ async function failureReason(client: Client, task: TaskId, chatNumber: number): 
   const reason = failures.at(-1)?.reason;
 
   return typeof reason === "string" ? reason : undefined;
+}
+
+/** The note of a start that ran the chat in another agent than the agent of its step, or nothing. */
+function fallbackNote(answer: StartAnswer, chatLabel: string): string | undefined {
+  const { agent } = answer.chat;
+  const { wanted, reason } = fieldsOf(answer.fallback);
+
+  if (typeof agent !== "string" || typeof wanted !== "string" || typeof reason !== "string") return undefined;
+
+  return `tasma: ${chatLabel} runs in ${wireText(agent)}, not in ${wireText(wanted)} that its step names: ${wireText(reason)}\n`;
 }
 
 async function start(args: string[], io: Io, target: Target): Promise<number> {
@@ -132,6 +146,9 @@ async function start(args: string[], io: Io, target: Target): Promise<number> {
 
     const chatNumber = wireText(answer.chat.chat);
     const chatLabel = `chat ${chatNumber} of ${wireText(task.id)}`;
+    const note = fallbackNote(answer, chatLabel);
+
+    if (note !== undefined) io.stderr.write(note);
 
     if (answer.chat.state === "failed") {
       io.stderr.write(`tasma: ${chatLabel} failed at its start${reason === undefined ? "" : `: ${wireText(reason)}`}\n`);

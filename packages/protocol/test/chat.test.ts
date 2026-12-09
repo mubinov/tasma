@@ -64,6 +64,15 @@ describe("foldChat", () => {
     expect(foldChat(working, { kind: "update", update: { sessionUpdate: "agent_message_chunk" } })).toBe(working);
   });
 
+  it.each([
+    ["a working chat", fold(USER)],
+    ["a chat that needs the user", fold(USER, TURN_END)],
+  ])("changes nothing at an agent fallback in %s", (_case, before) => {
+    const fallback: ChatEvent = { kind: "agent-fallback", wanted: "codex", reason: "Codex is not installed" };
+
+    expect(foldChat(before, fallback)).toBe(before);
+  });
+
   it("changes nothing at an event of a kind it does not know", () => {
     const working = fold(USER);
     const unknown = { kind: "later-kind", detail: 1 } as unknown as ChatEvent;

@@ -18,6 +18,7 @@ import {
   plant,
   plantChat,
   plantSteps,
+  plantWorkflow,
   projectConfig,
   projectsRoot,
   stepsOnly,
@@ -43,25 +44,30 @@ type World = {
   ends: { chat: number; client: string }[];
   /** The name of each call of the runner, in call order. */
   order: ("start" | "end" | "startProjectChat")[];
-  /** How many times the starts asked for the agent of a new chat. */
+  /** How many times the starts asked for the default agent of a new chat. */
   asked: { agent: number };
+  /** Each agent whose availability the starts checked, in call order. */
+  checked: ChatAgent[];
   /**
-   * Replaces what the next calls of the runner and of the agent resolver do.
-   * Without it, a start creates the chat with its first message, an end does
-   * nothing, and the resolver gives the agent of `world`.
+   * Replaces what the next calls of the runner, of the agent resolver and of
+   * the availability check do. Without it, a start creates the chat with its
+   * first message, an end does nothing, the resolver gives the agent of
+   * `world`, and every agent is available.
    */
   next: {
     start?: (input: StartInput) => Promise<LiveChat>;
     end?: (live: LiveChat) => Promise<void>;
     startProjectChat?: (input: ProjectStartInput) => Promise<LiveChat<ProjectChat>>;
     agent?: () => Promise<ChatAgent>;
+    unavailable?: (agent: ChatAgent) => Promise<string | undefined>;
   };
 };
 
 /**
  * Project ALPHA declares the workflow "flow", with the steps "plan" and
  * "build". ALPHA-1 is at "build", ALPHA-2 is at "plan", ALPHA-3 follows "flow"
- * with no step, and ALPHA-4 has no workflow. The agent resolver gives `agent`.
+ * with no step, and ALPHA-4 has no workflow. The daemon offers Claude and
+ * Codex. The agent resolver gives `agent`.
  */
 async function world(agent: ChatAgent = "claude"): Promise<World> {
   const root = await projectsRoot("ALPHA");
@@ -108,9 +114,23 @@ async function world(agent: ChatAgent = "claude"): Promise<World> {
     asked.agent += 1;
     return next.agent === undefined ? Promise.resolve(agent) : next.agent();
   };
-  const starts = createStepChats({ root, host, chats, runner, agent: resolve });
-  return { root, chats, starts, calls, projectCalls, ends, order, asked, next };
+  const checked: ChatAgent[] = [];
+  const unavailable = (one: ChatAgent) => {
+    checked.push(one);
+    return next.unavailable === undefined ? Promise.resolve(undefined) : next.unavailable(one);
+  };
+  const starts = createStepChats({ root, host, chats, runner, agent: resolve, offered: ["claude", "codex"], unavailable });
+  return { root, chats, starts, calls, projectCalls, ends, order, asked, checked, next };
 }
+
+/** Writes the workflow "flow" again, with `fields` on the entry of `step`, for example `agent: codex`. */
+async function plantStepFields(root: string, step: "plan" | "build", fields: string): Promise<void> {
+  const entry = (name: string) =>
+    `  - {name: "${name}", file: steps/${name}.md, owner: agent${name === step ? `, ${fields}` : ""}}`;
+  await plantWorkflow(root, "flow", `steps:\n${entry("plan")}\n${entry("build")}\n`);
+}
+
+const NOT_INSTALLED = "Codex is not installed";
 
 /** The refusal a start rejects with. */
 async function refusal(start: Promise<unknown>): Promise<unknown> {
@@ -650,6 +670,133 @@ describe("a start of the chat of a step with an agent", () => {
     expect(live.chat).toMatchObject({ chat: 2, step: "build", agent: "codex" });
     expect(calls).toEqual([expect.objectContaining({ agent: "codex" })]);
     expect(ends).toEqual([]);
+  });
+});
+
+describe("a start of the chat of a step that names an agent", () => {
+  it("starts a chat in the agent of the step when it is available, and does not ask the resolver", async () => {
+    const { root, starts, calls, asked, checked } = await world("claude");
+    await plantStepFields(root, "build", "agent: codex");
+
+    const reply = await starts.start("ALPHA", "ALPHA-1", "cli");
+
+    expect(reply).toMatchObject({ started: true, live: { chat: { step: "build", agent: "codex" } } });
+    expect(reply.fallback).toBeUndefined();
+    expect(calls).toEqual([{
+      tag: "ALPHA",
+      task: "ALPHA-1",
+      step: "build",
+      agent: "codex",
+      text: "Run the current step of Tasma task ALPHA-1.",
+      client: "cli",
+    }]);
+    expect(checked).toEqual(["codex"]);
+    expect(asked.agent).toBe(0);
+  });
+
+  it("starts a task with no step in the agent of the first step of its workflow", async () => {
+    const { root, starts, checked } = await world("claude");
+    await plantStepFields(root, "plan", "agent: codex");
+
+    const { live } = await starts.start("ALPHA", "ALPHA-3", "cli");
+
+    expect(live.chat).toMatchObject({ step: "plan", agent: "codex" });
+    expect(checked).toEqual(["codex"]);
+  });
+
+  it("starts a chat in the default agent for a preferred agent that is not available, and gives the fallback", async () => {
+    const { root, starts, calls, next } = await world("claude");
+    await plantStepFields(root, "build", "agent: codex");
+    next.unavailable = () => Promise.resolve(NOT_INSTALLED);
+
+    const reply = await starts.start("ALPHA", "ALPHA-1", "cli");
+
+    const fallback = { wanted: "codex", reason: NOT_INSTALLED };
+    expect(reply).toMatchObject({ started: true, fallback, live: { chat: { agent: "claude" } } });
+    expect(calls).toEqual([expect.objectContaining({ agent: "claude", fallback })]);
+    expect(calls[0]).not.toHaveProperty("failure");
+  });
+
+  it("gives the runner the required agent that is not available with its failure, and no fallback", async () => {
+    const { root, starts, calls, asked, next } = await world("claude");
+    await plantStepFields(root, "build", "agent: codex, agent_required: true");
+    next.unavailable = () => Promise.resolve(NOT_INSTALLED);
+
+    const reply = await starts.start("ALPHA", "ALPHA-1", "cli");
+
+    expect(reply.fallback).toBeUndefined();
+    expect(calls).toEqual([expect.objectContaining({ agent: "codex", failure: NOT_INSTALLED })]);
+    expect(calls[0]).not.toHaveProperty("fallback");
+    expect(asked.agent).toBe(0);
+  });
+
+  it("refuses with agent-not-supported a step that requires an agent that the daemon does not offer, and starts no chat", async () => {
+    const { root, starts, calls } = await world();
+    await plantStepFields(root, "build", "agent: gemini, agent_required: true");
+
+    const error = await refusal(starts.start("ALPHA", "ALPHA-1", "cli"));
+
+    expect(error).toBeInstanceOf(DaemonError);
+    expect(error).toMatchObject({ code: "agent-not-supported" });
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses a restart of a step that requires an agent that the daemon does not offer, and leaves the old chat running", async () => {
+    const { root, starts, calls, ends } = await world();
+    await starts.start("ALPHA", "ALPHA-1", "cli");
+    await plantStepFields(root, "build", "agent: gemini, agent_required: true");
+
+    const error = await refusal(starts.start("ALPHA", "ALPHA-1", "app", true));
+
+    expect(error).toMatchObject({ code: "agent-not-supported" });
+    expect(ends).toEqual([]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("restarts a step that names Codex in Codex, after a chat in Claude", async () => {
+    const { root, starts, calls } = await world("claude");
+    await starts.start("ALPHA", "ALPHA-1", "cli");
+    await plantStepFields(root, "build", "agent: codex");
+
+    const { live, started } = await starts.start("ALPHA", "ALPHA-1", "app", true);
+
+    expect(started).toBe(true);
+    expect(live.chat).toMatchObject({ chat: 2, agent: "codex" });
+    expect(calls.map((call) => call.agent)).toEqual(["claude", "codex"]);
+  });
+
+  it("starts a chat in the agent of the start, and checks no agent", async () => {
+    const { root, starts, calls, checked } = await world();
+    await plantStepFields(root, "build", "agent: codex");
+
+    const { live } = await starts.start("ALPHA", "ALPHA-1", "cli", false, "claude");
+
+    expect(live.chat.agent).toBe("claude");
+    expect(calls.map((call) => call.agent)).toEqual(["claude"]);
+    expect(checked).toEqual([]);
+  });
+
+  it("starts a step with no agent in the default agent, and checks no agent", async () => {
+    const { starts, calls, asked, checked } = await world("codex");
+
+    await starts.start("ALPHA", "ALPHA-1", "cli");
+
+    expect(calls.map((call) => call.agent)).toEqual(["codex"]);
+    expect(asked.agent).toBe(1);
+    expect(checked).toEqual([]);
+  });
+
+  it("gives back the chat of the step in another agent than the agent of the step, and checks no agent", async () => {
+    const { root, starts, calls, checked } = await world();
+    await starts.start("ALPHA", "ALPHA-1", "cli");
+    await plantStepFields(root, "build", "agent: codex");
+
+    const { live, started } = await starts.start("ALPHA", "ALPHA-1", "cli");
+
+    expect(started).toBe(false);
+    expect(live.chat.agent).toBe("claude");
+    expect(calls).toHaveLength(1);
+    expect(checked).toEqual([]);
   });
 });
 

@@ -34,7 +34,9 @@ export type AcpObject = Readonly<Record<string, unknown>>;
  * `ChatFold`, and `stopReason` is present only when the user stopped the own turn.
  * `limit` means that a usage limit stopped the agent, and `resetsAt` is an ISO
  * 8601 time with a UTC offset. `limit-cleared` means that the main agent gave
- * other output after a limit.
+ * other output after a limit. `agent-fallback` means that the chat runs in
+ * another agent than `wanted`, the agent that its step prefers, because
+ * `wanted` is not available for `reason`. It changes no state.
  */
 export type ChatEvent
   = | { kind: "user"; text: string; client: string }
@@ -50,7 +52,14 @@ export type ChatEvent
     | { kind: "resumed" }
     | { kind: "continued-outside"; where: ChatOutside }
     | { kind: "limit"; resetsAt?: string }
-    | { kind: "limit-cleared" };
+    | { kind: "limit-cleared" }
+    | ({ kind: "agent-fallback" } & AgentFallback);
+
+/**
+ * A new step chat runs in the default agent, not in `wanted`, the agent of its
+ * step, because `wanted` is not available for `reason`.
+ */
+export type AgentFallback = { wanted: string; reason: string };
 
 export type ChatEntry = { seq: number; at: string; event: ChatEvent };
 
@@ -168,9 +177,15 @@ export type ChatInactiveInput = { client: string };
  * when that chat is of the step, and starts a new chat for the step. Without
  * it, the daemon gives back the chat that the step already has, or starts one.
  *
- * `agent` is the agent of the new chat of the start; with none, the daemon uses
- * the default agent. The daemon refuses an agent that it does not offer. A
- * restart with no `agent` does not use the agent of the old chat.
+ * `agent` is the agent of the new chat of the start. The daemon refuses an agent
+ * that it does not offer. With no `agent`, the new chat runs in the agent of its
+ * step, or in the default agent when the step names none or names a preferred
+ * agent that is not available. A required step agent that is not available
+ * gives a chat in that agent that fails with the reason, and so does a
+ * preferred one when the default agent is that agent. The daemon refuses a
+ * start with no `agent` that would start a new chat for a step that requires an
+ * agent that it does not offer. A restart with no `agent` does not use the
+ * agent of the old chat.
  */
 export type ChatStartInput = { client: string; restart?: boolean; agent?: ChatAgent };
 
@@ -224,8 +239,12 @@ export type AgentOptions = { agent: ChatAgent; options: AcpObject[]; updated?: s
  */
 export type AgentCommands = { agent: ChatAgent; commands: AcpObject[] };
 
-/** `started` is false when the answer is a chat that the task already had. */
-export type ChatStart = { chat: Chat; started: boolean };
+/**
+ * `started` is false when the answer is a chat that the task already had.
+ * `fallback` is present only when this start started a new chat in the default
+ * agent in place of the agent of the step.
+ */
+export type ChatStart = { chat: Chat; started: boolean; fallback?: AgentFallback };
 
 export type ProjectChatStart = { chat: ProjectChat };
 
