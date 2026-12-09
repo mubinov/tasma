@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { ALL_PROJECTS, boardValue, readBoard, splitList } from "../lib/board";
 import { DEFAULT_LINK_SETTINGS, type LinkSettings, readLinkSettings } from "../lib/link-settings";
 import { THEME_PREFERENCES, type ThemePreference } from "../lib/theme-preference";
+import { preferenceStorage } from "./storage";
 
 export { THEME_PREFERENCES };
 export type { ThemePreference };
@@ -38,37 +39,8 @@ function readSidebarState(stored: string | null): boolean | null {
   return null;
 }
 
-export type PreferenceStorage = {
-  read: (key: string) => string | null;
-  write: (key: string, value: string) => void;
-};
-
 function isThemePreference(value: unknown): value is ThemePreference {
   return THEME_PREFERENCES.some((preference) => preference === value);
-}
-
-// On a file:// origin, touching localStorage throws rather than returning null.
-export const browserPreferenceStorage: PreferenceStorage = {
-  read(key) {
-    try {
-      return window.localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  },
-  write(key, value) {
-    try {
-      window.localStorage.setItem(key, value);
-    } catch {
-      // A preference that cannot be persisted still applies for this session.
-    }
-  },
-};
-
-let storage: PreferenceStorage = browserPreferenceStorage;
-
-export function setPreferenceStorage(next: PreferenceStorage): void {
-  storage = next;
 }
 
 /** The address of a board. */
@@ -222,32 +194,32 @@ export type UpdateDialog = { kind: "update" | "restart" | "failure"; returnTo: H
 export const useUiStore = create<UiState>((set, get) => ({
   themePreference: "system",
   setThemePreference: (preference) => {
-    storage.write(THEME_STORAGE_KEY, preference);
+    preferenceStorage().write(THEME_STORAGE_KEY, preference);
     set({ themePreference: preference });
   },
   sidebarCollapsed: false,
   setSidebarCollapsed: (collapsed) => {
-    storage.write(SIDEBAR_STORAGE_KEY, collapsed ? SIDEBAR_COLLAPSED : SIDEBAR_EXPANDED);
+    preferenceStorage().write(SIDEBAR_STORAGE_KEY, collapsed ? SIDEBAR_COLLAPSED : SIDEBAR_EXPANDED);
     set({ sidebarCollapsed: collapsed });
   },
   linkSettings: DEFAULT_LINK_SETTINGS,
   setLinkSettings: (settings) => {
-    storage.write(LINKS_STORAGE_KEY, JSON.stringify(settings));
+    preferenceStorage().write(LINKS_STORAGE_KEY, JSON.stringify(settings));
     set({ linkSettings: settings });
   },
   lastTasksProject: null,
   setLastTasksProject: (board) => {
-    storage.write(TASKS_PROJECT_STORAGE_KEY, board);
+    preferenceStorage().write(TASKS_PROJECT_STORAGE_KEY, board);
     set({ lastTasksProject: board });
   },
   lastCreateProject: null,
   setLastCreateProject: (tag) => {
-    storage.write(CREATE_PROJECT_STORAGE_KEY, tag);
+    preferenceStorage().write(CREATE_PROJECT_STORAGE_KEY, tag);
     set({ lastCreateProject: tag });
   },
   lastChatProject: null,
   setLastChatProject: (tag) => {
-    storage.write(CHAT_PROJECT_STORAGE_KEY, tag);
+    preferenceStorage().write(CHAT_PROJECT_STORAGE_KEY, tag);
     set({ lastChatProject: tag });
   },
   startedChat: null,
@@ -349,7 +321,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   },
   skillCheckStopped: false,
   setSkillCheckStopped: (stopped) => {
-    storage.write(SKILL_CHECK_STORAGE_KEY, stopped ? SKILL_CHECK_STOPPED : "");
+    preferenceStorage().write(SKILL_CHECK_STORAGE_KEY, stopped ? SKILL_CHECK_STOPPED : "");
     set({ skillCheckStopped: stopped });
   },
   arrivalWords: null,
@@ -443,14 +415,14 @@ function readStoredTag(stored: string | null): string | null {
 }
 
 export function hydrateUiStore(): HydratedUi {
-  const stored = storage.read(THEME_STORAGE_KEY);
+  const stored = preferenceStorage().read(THEME_STORAGE_KEY);
   const themePreference = isThemePreference(stored) ? stored : "system";
-  const sidebarCollapsed = readSidebarState(storage.read(SIDEBAR_STORAGE_KEY)) ?? false;
-  const lastTasksProject = readStoredBoard(storage.read(TASKS_PROJECT_STORAGE_KEY));
-  const lastCreateProject = readStoredTag(storage.read(CREATE_PROJECT_STORAGE_KEY));
-  const lastChatProject = readStoredTag(storage.read(CHAT_PROJECT_STORAGE_KEY));
-  const skillCheckStopped = storage.read(SKILL_CHECK_STORAGE_KEY) === SKILL_CHECK_STOPPED;
-  const linkSettings = readStoredLinks(storage.read(LINKS_STORAGE_KEY));
+  const sidebarCollapsed = readSidebarState(preferenceStorage().read(SIDEBAR_STORAGE_KEY)) ?? false;
+  const lastTasksProject = readStoredBoard(preferenceStorage().read(TASKS_PROJECT_STORAGE_KEY));
+  const lastCreateProject = readStoredTag(preferenceStorage().read(CREATE_PROJECT_STORAGE_KEY));
+  const lastChatProject = readStoredTag(preferenceStorage().read(CHAT_PROJECT_STORAGE_KEY));
+  const skillCheckStopped = preferenceStorage().read(SKILL_CHECK_STORAGE_KEY) === SKILL_CHECK_STOPPED;
+  const linkSettings = readStoredLinks(preferenceStorage().read(LINKS_STORAGE_KEY));
   const hydrated = {
     themePreference,
     sidebarCollapsed,

@@ -111,6 +111,18 @@ it("starts on the stored sidebar state", async () => {
   expect(screen.getByRole("button", { name: "Expand sidebar" }).getAttribute("aria-expanded")).toBe("false");
 });
 
+it("starts with the saved drafts", async () => {
+  window.localStorage.setItem("tasma.chats.drafts", JSON.stringify([["new-chat", "Plan the release."]]));
+  document.body.innerHTML = '<div id="root"></div>';
+
+  await act(async () => {
+    await import("../src/main");
+  });
+  const { chatDraft, NEW_CHAT_DRAFT } = await import("../src/store/chat-drafts");
+
+  expect(chatDraft(NEW_CHAT_DRAFT)).toBe("Plan the release.");
+});
+
 /** Starts the entry with the Dock available or not. jsdom cannot take the scheme of the app. */
 async function startWithDock(available: boolean) {
   vi.doMock("../src/api/dock", async (importOriginal) => ({

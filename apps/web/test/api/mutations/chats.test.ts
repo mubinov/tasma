@@ -912,6 +912,27 @@ describe("projectChatStartOptions", () => {
     expect(chatDraft(NEW_CHAT_DRAFT)).toBe("");
   });
 
+  it("keeps the other drafts when the drafts are at their limit", async () => {
+    const { reply, answer } = heldBack();
+    const { observer } = await view("/?new=1", { [START_POST]: reply });
+    const OLDEST = { tag: "SAGA", task: undefined, chat: 100 };
+    for (let chat = 100; chat < 149; chat += 1) {
+      useChatDraftStore.getState().setDraft({ tag: "SAGA", task: undefined, chat }, `Draft ${chat}`);
+    }
+
+    act(() => {
+      void observer.mutate(variables());
+    });
+    useChatDraftStore.getState().setDraft(NEW_CHAT_DRAFT, "One more thing");
+    answer(START_ANSWER);
+
+    await waitFor(() => {
+      expect(chatDraft(NEW_PLACE)).toBe("One more thing");
+    });
+    expect(chatDraft(OLDEST)).toBe("Draft 100");
+    expect(useChatDraftStore.getState().drafts.size).toBe(50);
+  });
+
   it("opens nothing when the address no longer shows the view, and says the words", async () => {
     const { reply, answer } = heldBack();
     const { router, stub, observer } = await view("/?new=1", { [START_POST]: reply });

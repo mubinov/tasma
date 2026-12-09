@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { FolderDialogError } from "../../src/api/folder-dialog";
 import { TITLE_COVER_ID } from "../../src/lib/use-top-bar-lengths";
 import { useNoticeStore } from "../../src/store/notices";
-import { browserPreferenceStorage, setPreferenceStorage, useUiStore } from "../../src/store/ui";
+import { browserPreferenceStorage, setPreferenceStorage } from "../../src/store/storage";
+import { useUiStore } from "../../src/store/ui";
 import {
   advance,
   agentEntry,

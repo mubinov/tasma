@@ -19,6 +19,7 @@ import { UpdateEvents } from "./components/update-events";
 import { WindowThemeSync } from "./components/window-theme-sync";
 import { applyTheme, resolveTheme } from "./lib/theme";
 import { router } from "./router";
+import { hydrateChatDrafts } from "./store/chat-drafts";
 import { hydrateUiStore } from "./store/ui";
 import "./styles/global.css";
 
@@ -32,6 +33,8 @@ if (container === null) {
 // a preference that disagrees with the system paints wrong and then flips.
 const { themePreference } = hydrateUiStore();
 applyTheme(resolveTheme(themePreference));
+
+hydrateChatDrafts();
 
 // The provider sits inside the boundary: ErrorScreen touches no query client, so
 // the panel renders whether or not the provider is still standing. The cache is

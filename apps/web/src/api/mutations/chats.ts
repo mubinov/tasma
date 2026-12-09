@@ -434,8 +434,9 @@ async function openNewChat(router: RegisteredRouter, { tag, chat, title, words, 
     replace: true,
     resetScroll: false,
   });
-  useChatDraftStore.getState().setDraft(place, chatDraft(NEW_CHAT_DRAFT));
+  const typed = chatDraft(NEW_CHAT_DRAFT);
   useChatDraftStore.getState().setDraft(NEW_CHAT_DRAFT, "");
+  useChatDraftStore.getState().setDraft(place, typed);
 
   if (focus) {
     // The chat may have taken the focus already, when its composer shows before the navigation ends.

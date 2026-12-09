@@ -1,11 +1,10 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_LINK_SETTINGS } from "../../src/lib/link-settings";
+import { browserPreferenceStorage, setPreferenceStorage } from "../../src/store/storage";
 import {
-  browserPreferenceStorage,
   hydrateUiStore,
   revealedColumnKey,
-  setPreferenceStorage,
   THEME_PREFERENCE_LABELS,
   THEME_PREFERENCES,
   useFindRequest,
