@@ -11,7 +11,16 @@ import {
   type TriggerMatcher,
 } from "@assistant-ui/react";
 import type { ComposerPopoverProps } from "@kit/components/assistant-ui/elements/thread.aui";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { isCompositionKey } from "../lib/composition-key";
 import { KIT_INPUT } from "../lib/focus-in-view";
 
@@ -21,6 +30,11 @@ export type ComposerTrigger<T> = {
   char: string;
   /** Where the trigger matches. The popover adds the rules of all triggers: the focus, Escape and `enabled`. */
   match: (text: string, caret: number) => TriggerMatch | null;
+  /**
+   * The popover opens only for a word that an edit of the user armed. An `input` event arms the word that holds the
+   * caret, and the word stays armed while the caret stays in it and the text changes only by edits of the user.
+   */
+  opensOnEdit?: boolean;
   /** False closes the popover and keeps it closed. */
   enabled: boolean;
   /** What the live region says when `enabled` closes the open popover. */
@@ -37,12 +51,21 @@ export type ComposerTrigger<T> = {
   words: (item: T) => string;
   /** The text that a pick puts in the field, before one space. */
   insert: (item: T) => string;
-  /** The text in place of the list with no row, and what the live region says for it. */
-  empty: (query: string) => { content: ReactNode; words: string };
-  /** The number of rows in words, for example `7 commands`. */
-  count: (rows: number) => string;
+  /** The text in place of the list when the list has no item, and what the live region says for it. */
+  noItems: string;
+  /**
+   * The name of one item in the text `No <noun> matches <char><search>.`, which shows when no item matches the search,
+   * for example `command`.
+   */
+  noun: string;
+  /** The items of the rows in words, for example `7 commands`. `more`: the search finds more items than the rows. */
+  count: (rows: readonly T[], more: boolean) => string;
+  /** The most rows of the list, and the line under them when the search finds more items. Absent, there is no limit. */
+  limit?: { rows: number; more: string };
   /** The name of the listbox. */
   listName: string;
+  /** The title of the group of an item. `search` gives the items of a group together. Absent, the list has no group. */
+  group?: (item: T) => string;
 };
 
 type Props<T> = ComposerPopoverProps & ComposerTrigger<T>;
@@ -83,6 +106,12 @@ type Speech = {
 /** The last pointer position, and whether the move to it changed the position. */
 type Pointer = { x: number; y: number; moved: boolean };
 
+/** An `input` event of the field: the text after it, and the offset of the trigger of the word at its caret. */
+type Edit = { text: string; offset: number | null; composing: boolean };
+
+/** The rows of one group, and the index of its first row in the list. */
+type RowGroup = { title: string; start: number; rows: TriggerItem[] };
+
 const SHOWN_START: Shown = {
   open: false,
   query: "",
@@ -101,6 +130,9 @@ const TYPING_PAUSE = 300;
 
 /** A row, the padding of the list and the border of the popover. */
 const MIN_HEIGHT = "calc(2.75rem + 2px)";
+
+/** A group title row, a row, the padding of the list and the border of the popover. */
+const GROUPED_MIN_HEIGHT = "calc(4.375rem + 2px)";
 
 const GAP = "0.375rem";
 
@@ -134,7 +166,7 @@ function useFieldFocus(card: RefObject<HTMLDivElement | null>): boolean {
 }
 
 /** Puts the popover above the card, as wide as the card, while the card moves and changes its size. */
-function placeAbove(popover: HTMLElement, card: HTMLElement, viewport: HTMLElement): () => void {
+function placeAbove(popover: HTMLElement, card: HTMLElement, viewport: HTMLElement, minHeight: string): () => void {
   const footer = popover.parentElement!;
   const place = (): void => {
     const box = card.getBoundingClientRect();
@@ -143,7 +175,7 @@ function placeAbove(popover: HTMLElement, card: HTMLElement, viewport: HTMLEleme
     popover.style.left = `${String(box.left - frame.left - footer.clientLeft)}px`;
     popover.style.width = `${String(box.width)}px`;
     popover.style.bottom = `calc(${String(frame.top + footer.clientTop + footer.clientHeight - box.top)}px + ${GAP})`;
-    popover.style.maxHeight = `max(${MIN_HEIGHT}, min(17rem, calc(${String(space)}px - ${GAP})))`;
+    popover.style.maxHeight = `max(${minHeight}, min(17rem, calc(${String(space)}px - ${GAP})))`;
   };
   const observer = new ResizeObserver(place);
 
@@ -158,15 +190,20 @@ function placeAbove(popover: HTMLElement, card: HTMLElement, viewport: HTMLEleme
   };
 }
 
-/** Scrolls the list so that the row shows in full. The first and the last row take the padding of the list along. */
-function scrollToRow(list: HTMLElement | null, index: number): void {
+/**
+ * Scrolls the list so that the row shows in full. The first row of a group takes the title row of the group along,
+ * and the first and the last row of the list take the padding of the list along.
+ */
+function scrollToRow(list: HTMLElement | null, id: string, first: boolean, last: boolean): void {
   if (list === null) {
     return;
   }
 
-  const row = list.children[index] as HTMLElement;
-  const top = index === 0 ? 0 : row.offsetTop;
-  const bottom = index === list.children.length - 1 ? list.scrollHeight : row.offsetTop + row.offsetHeight;
+  const row = list.ownerDocument.getElementById(id)!;
+  const above = row.previousElementSibling as HTMLElement | null;
+  const head = above?.getAttribute("role") === "presentation" ? above : row;
+  const top = first ? 0 : head.offsetTop;
+  const bottom = last ? list.scrollHeight : row.offsetTop + row.offsetHeight;
   if (top < list.scrollTop) {
     list.scrollTop = top;
   } else if (bottom > list.scrollTop + list.clientHeight) {
@@ -243,6 +280,22 @@ function usePointer(): RefObject<Pointer | null> {
   return pointerRef;
 }
 
+/** The rows in their groups. A group is a run of rows with one title. */
+function groupsOf(rows: readonly TriggerItem[], titleOf: (row: TriggerItem) => string): RowGroup[] {
+  const groups: RowGroup[] = [];
+
+  rows.forEach((row, index) => {
+    const title = titleOf(row);
+    const last = groups.at(-1);
+    if (last?.title === title) {
+      last.rows.push(row);
+    } else {
+      groups.push({ title, start: index, rows: [row] });
+    }
+  });
+  return groups;
+}
+
 /**
  * Puts the caret of the field after the space that a pick of `label` inserts. The kit moves only the caret that it
  * tracks, and a change of the text puts the caret of the field at its end.
@@ -289,31 +342,49 @@ function usePickCaret(
  * polite live region says the list, the highlight and a pick.
  */
 export function ComposerPopover<T>(props: Props<T>): ReactNode {
-  const { card, onState, char, match, enabled, items, search, keyOf, insert } = props;
+  const { card, onState, char, match, opensOnEdit = false, enabled, items, search, keyOf, insert, limit, group }
+    = props;
   const text = useAuiState((s) => s.composer.text);
   const viewport = useThreadViewport((s) => s.element.viewport);
   const focused = useFieldFocus(card);
-  const [escaped, setEscaped] = useState(false);
+  // The offset of the trigger that Escape closed.
+  const [escaped, setEscaped] = useState<number | null>(null);
   const [released, setReleased] = useState(false);
+  // The offset of the trigger of the armed word.
+  const [armed, setArmed] = useState<number | null>(null);
+  const editRef = useRef<Edit | null>(null);
   const shownRef = useRef<Shown>(SHOWN_START);
   const pointerRef = usePointer();
   const pickCaret = usePickCaret(card, text, match);
   const { live, speech } = useLiveRegion(() => shownRef.current.listWords);
+  const escape = useEffectEvent((field: HTMLTextAreaElement) => {
+    setEscaped(match(field.value, field.selectionStart)?.offset ?? null);
+  });
 
-  // Escape closes the popover for this trigger until the field no longer starts with it.
-  if (escaped && !text.startsWith(char)) {
-    setEscaped(false);
+  // Escape closes the popover for the trigger at its offset until the field no longer has the trigger there.
+  if (escaped !== null && !text.startsWith(char, escaped)) {
+    setEscaped(null);
   }
-  if (released && !focused) {
+  if (!focused && (released || armed !== null)) {
     setReleased(false);
+    setArmed(null);
   }
 
-  const matcher: TriggerMatcher = (value, _char, caret) =>
-    enabled && focused && !escaped && !released ? match(value, caret) : null;
+  const matcher: TriggerMatcher = (value, _char, caret) => {
+    if (!enabled || !focused || released) {
+      return null;
+    }
+
+    const word = match(value, caret);
+    return word === null || word.offset === escaped || (opensOnEdit && word.offset !== armed) ? null : word;
+  };
   const adapter: TriggerAdapter = {
     categories: noCategories,
     categoryItems: noCategories,
-    search: (query) => search(items, query).map((item) => ({ id: keyOf(item), type: char, label: insert(item) })),
+    search: (query) =>
+      search(items, query)
+        .slice(0, limit?.rows)
+        .map((item) => ({ id: keyOf(item), type: char, label: insert(item) })),
   };
 
   useEffect(() => {
@@ -337,7 +408,7 @@ export function ComposerPopover<T>(props: Props<T>): ReactNode {
         return;
       }
       if (event.key === "Escape") {
-        setEscaped(true);
+        escape(field);
       } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
         shownRef.current.mover = "key";
       }
@@ -352,13 +423,58 @@ export function ComposerPopover<T>(props: Props<T>): ReactNode {
     };
   }, [card, onState, char]);
 
+  // A change of the text that the last `input` event made arms the word at its caret, and any other change disarms it.
+  // A composition arms no word, and keeps armed the word that holds the caret. The release ends here, not in the
+  // render, or one commit holds the new text with the old armed word.
+  useLayoutEffect(() => {
+    const edit = editRef.current;
+    editRef.current = null;
+    setArmed((last) => (edit?.text === text && (!edit.composing || edit.offset === last) ? edit.offset : null));
+    setReleased(false);
+  }, [text]);
+
+  useEffect(() => {
+    if (!opensOnEdit) {
+      return undefined;
+    }
+
+    const field = fieldOf(card)!;
+    const offsetAtCaret = (): number | null => match(field.value, field.selectionStart)?.offset ?? null;
+    // The own listeners of the field run before React takes the edit, and a render there writes the old text back.
+    const input = (event: Event): void => {
+      editRef.current = { text: field.value, offset: offsetAtCaret(), composing: (event as InputEvent).isComposing };
+    };
+    // Browsers do not agree on an `input` event after the end of a composition. The document hears it after React.
+    const compositionEnd = (event: Event): void => {
+      if (event.target === field) {
+        setArmed(offsetAtCaret());
+      }
+    };
+    const selectionChange = (): void => {
+      if (document.activeElement === field) {
+        const offset = offsetAtCaret();
+        setArmed((last) => (offset === last ? last : null));
+      }
+    };
+
+    field.addEventListener("input", input);
+    document.addEventListener("compositionend", compositionEnd);
+    document.addEventListener("selectionchange", selectionChange);
+    return () => {
+      field.removeEventListener("input", input);
+      document.removeEventListener("compositionend", compositionEnd);
+      document.removeEventListener("selectionchange", selectionChange);
+    };
+  }, [card, opensOnEdit, match]);
+
   return (
     <>
       <ComposerPrimitive.TriggerPopover
         char={char}
         matcher={matcher}
         adapter={adapter}
-        ref={(popover: HTMLDivElement) => placeAbove(popover, card.current!, viewport!)}
+        ref={(popover: HTMLDivElement) =>
+          placeAbove(popover, card.current!, viewport!, group === undefined ? MIN_HEIGHT : GROUPED_MIN_HEIGHT)}
         // The popover is a box with no role. The listbox inside it holds the rows, and with no row it is not there.
         render={<div role={undefined} aria-label={undefined} aria-activedescendant={undefined} />}
         className="absolute z-20 flex flex-col overflow-hidden rounded-card border border-line bg-surface shadow-float"
@@ -406,13 +522,17 @@ function PopoverContent<T>(
     enabled,
     closedWords,
     items,
+    search,
     keyOf,
     rowContent,
     label,
     words,
-    empty,
+    noItems,
+    noun,
     count,
+    limit,
     listName,
+    group,
     text,
     speech,
     shownRef,
@@ -426,16 +546,38 @@ function PopoverContent<T>(
   const listRef = useRef<HTMLDivElement>(null);
   const listId = `${popoverId}-list`;
   const optionId = (index: number): string => `${popoverId}-option-${String(index)}`;
+  const titleId = (index: number): string => `${popoverId}-group-${String(index)}`;
   const byKey = new Map(items.map((item) => [keyOf(item), item]));
   const itemOf = (row: TriggerItem): T => byKey.get(row.id)!;
+  const more = limit !== undefined && search(items, query).length > limit.rows;
+  const scrollTo = (index: number): void => {
+    scrollToRow(listRef.current, optionId(index), index === 0, index === rows.length - 1);
+  };
+  const empty = (): { content: ReactNode; words: string } => {
+    if (items.length === 0) {
+      return { content: noItems, words: noItems };
+    }
+
+    const search = `${char}${query}`;
+    return {
+      content: (
+        <>
+          {`No ${noun} matches `}
+          <code className="font-mono text-xs-plus text-text wrap-anywhere">{search}</code>
+          .
+        </>
+      ),
+      words: `No ${noun} matches ${search}.`,
+    };
+  };
 
   useLayoutEffect(() => {
     const last = shownRef.current;
     const highlighted = rows[highlightedIndex];
     const key = open ? highlighted?.id : undefined;
     const listWords = highlighted === undefined
-      ? empty(query).words
-      : `${count(rows.length)}. ${words(itemOf(highlighted))}`;
+      ? empty().words
+      : `${count(rows.map(itemOf), more)}. ${words(itemOf(highlighted))}`;
     const shown: Shown = {
       open,
       query,
@@ -466,7 +608,7 @@ function PopoverContent<T>(
       if (rows.length !== before.count || key !== before.key) {
         speech.say(listWords);
       }
-      scrollToRow(listRef.current, highlightedIndex);
+      scrollTo(highlightedIndex);
     };
 
     if (!open) {
@@ -478,10 +620,10 @@ function PopoverContent<T>(
       }
     } else if (!last.open) {
       speech.say(listWords);
-      scrollToRow(listRef.current, highlightedIndex);
+      scrollTo(highlightedIndex);
     } else if (query !== last.query) {
       speech.sayLater();
-      scrollToRow(listRef.current, highlightedIndex);
+      scrollTo(highlightedIndex);
     } else if (rows !== last.rows) {
       const kept = rows.findIndex((row) => row.id === last.key);
       // The kit puts the highlight of a new list on the first row.
@@ -499,7 +641,7 @@ function PopoverContent<T>(
         sayNewList(last.kept);
       } else if (last.mover === "key") {
         speech.say(words(itemOf(rows[highlightedIndex]!)));
-        scrollToRow(listRef.current, highlightedIndex);
+        scrollTo(highlightedIndex);
       }
     }
   });
@@ -508,8 +650,35 @@ function PopoverContent<T>(
     return null;
   }
   if (rows.length === 0) {
-    return <p className="p-3.5 text-sm text-subtle">{empty(query).content}</p>;
+    return <p className="p-3.5 text-sm text-subtle">{empty().content}</p>;
   }
+
+  const option = (row: TriggerItem, index: number): ReactNode => {
+    const item = itemOf(row);
+    return (
+      <div
+        key={row.id}
+        id={optionId(index)}
+        role="option"
+        aria-selected={index === highlightedIndex}
+        aria-label={label(item)}
+        data-highlighted={index === highlightedIndex ? "" : undefined}
+        className="flex min-h-8 cursor-default items-center gap-2.5 overflow-hidden rounded-control px-2 py-1 text-sm hover:bg-surface-2 data-[highlighted]:bg-surface-2 data-[highlighted]:outline-2 data-[highlighted]:-outline-offset-2 data-[highlighted]:outline-focus"
+        onMouseMove={() => {
+          if (pointerRef.current?.moved === true) {
+            shownRef.current.mover = "pointer";
+            scope.highlightIndex(index);
+          }
+        }}
+        onClick={() => {
+          scope.selectItem(row);
+        }}
+      >
+        {rowContent(item)}
+      </div>
+    );
+  };
+
   return (
     <div
       ref={listRef}
@@ -518,31 +687,21 @@ function PopoverContent<T>(
       aria-label={listName}
       className="relative min-h-0 overflow-y-auto overscroll-contain p-1.5"
     >
-      {rows.map((row, index) => {
-        const item = itemOf(row);
-        return (
-          <div
-            key={row.id}
-            id={optionId(index)}
-            role="option"
-            aria-selected={index === highlightedIndex}
-            aria-label={label(item)}
-            data-highlighted={index === highlightedIndex ? "" : undefined}
-            className="flex min-h-8 cursor-default items-center gap-2.5 overflow-hidden rounded-control px-2 py-1 text-sm hover:bg-surface-2 data-[highlighted]:bg-surface-2 data-[highlighted]:outline-2 data-[highlighted]:-outline-offset-2 data-[highlighted]:outline-focus"
-            onMouseMove={() => {
-              if (pointerRef.current?.moved === true) {
-                shownRef.current.mover = "pointer";
-                scope.highlightIndex(index);
-              }
-            }}
-            onClick={() => {
-              scope.selectItem(row);
-            }}
-          >
-            {rowContent(item)}
-          </div>
-        );
-      })}
+      {group === undefined
+        ? rows.map(option)
+        : groupsOf(rows, (row) => group(itemOf(row))).map(({ title, start, rows: groupRows }, groupIndex) => (
+            <div key={title} role="group" aria-labelledby={titleId(groupIndex)}>
+              <div
+                id={titleId(groupIndex)}
+                role="presentation"
+                className={`px-2 pb-0.5 font-chrome text-xs-plus font-medium text-dim ${groupIndex === 0 ? "pt-1.5" : "mt-1 border-t border-line pt-2"}`}
+              >
+                {title}
+              </div>
+              {groupRows.map((row, offset) => option(row, start + offset))}
+            </div>
+          ))}
+      {more && <div role="presentation" className="px-2 py-1 text-xs-plus text-dim">{limit.more}</div>}
     </div>
   );
 }

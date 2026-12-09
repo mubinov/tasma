@@ -162,7 +162,8 @@ describe("the open chat of a project", () => {
       expect(stub.paths).toContain(projectChatPath());
     });
     expect(stub.paths).toContain(projectEventsPath(0));
-    expect(stub.paths.some((path) => path.startsWith("/projects/SAGA/tasks"))).toBe(false);
+    expect(stub.paths.some((path) => path.startsWith("/projects/SAGA/tasks/"))).toBe(false);
+    expect(stub.paths).toContain("/projects/SAGA/tasks");
   });
 
   it("shows the chat of the address when the screen opens, and selects its row", async () => {

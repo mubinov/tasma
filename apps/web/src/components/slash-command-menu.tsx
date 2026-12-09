@@ -34,8 +34,8 @@ function commandInsert({ name }: ChatCommand): string {
   return commandText(name);
 }
 
-function commandCount(rows: number): string {
-  return rows === 1 ? "1 command" : `${String(rows)} commands`;
+function commandCount(rows: readonly ChatCommand[]): string {
+  return rows.length === 1 ? "1 command" : `${String(rows.length)} commands`;
 }
 
 /** The description is cut first, then the hint, then the command text. */
@@ -73,22 +73,8 @@ export function SlashCommandMenu(
       label={commandLabel}
       words={commandWords}
       insert={commandInsert}
-      empty={(query) => {
-        if (menu.length === 0) {
-          const words = noCommands ?? `${name} has not sent its commands yet.`;
-          return { content: words, words };
-        }
-        return {
-          content: (
-            <>
-              {"No command matches "}
-              <code className="font-mono text-xs-plus text-text wrap-anywhere">{`/${query}`}</code>
-              .
-            </>
-          ),
-          words: `No command matches /${query}.`,
-        };
-      }}
+      noItems={noCommands ?? `${name} has not sent its commands yet.`}
+      noun="command"
       count={commandCount}
       listName="Commands"
     />

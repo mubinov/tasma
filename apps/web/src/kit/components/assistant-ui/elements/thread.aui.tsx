@@ -667,16 +667,16 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
                       autoFocus={autoFocus}
                       enterKeyHint="send"
                       aria-label="Message input"
-                      // tasma-edit: Enter and Tab in an open popover with no row, the steer key during a recording waits for its last words, Escape stops a recording, and the slot under the card
+                      // tasma-edit: Enter, Tab, Up and Down in an open popover with no row, the steer key during a recording waits for its last words, Escape stops a recording, and the slot under the card
                       onKeyDown={(event) => {
                         const { key, shiftKey, metaKey, ctrlKey, defaultPrevented, nativeEvent } = event;
                         if (defaultPrevented || nativeEvent.isComposing) return;
-                        // The kit takes Enter and Tab in an open popover also when it has no row.
-                        const emptyPopoverKey = emptyPopover !== null && !shiftKey && !isCompositionKey(nativeEvent);
-                        if (emptyPopoverKey && key === "Enter") {
+                        // The kit takes Enter, Tab, Up and Down in an open popover also when it has no row, and Up and Down with any modifier.
+                        const emptyPopoverKey = emptyPopover !== null && !isCompositionKey(nativeEvent);
+                        if (emptyPopoverKey && !shiftKey && key === "Enter") {
                           event.preventDefault();
                           event.currentTarget.form?.requestSubmit();
-                        } else if (emptyPopoverKey && key === "Tab") {
+                        } else if (emptyPopoverKey && ((!shiftKey && key === "Tab") || key === "ArrowUp" || key === "ArrowDown")) {
                           flushSync(emptyPopover.release);
                         } else if (key === "Enter" && shiftKey && (metaKey || ctrlKey) && hasQueue && voice?.onSend(true) === true) {
                           event.preventDefault();

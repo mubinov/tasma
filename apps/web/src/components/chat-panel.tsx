@@ -36,6 +36,7 @@ import { useChatThreadFocus } from "../lib/use-chat-thread-focus";
 import { useChatWrites } from "../lib/use-chat-writes";
 import { useComposerVoice, type ComposerVoice } from "../lib/use-composer-voice";
 import { focusDropped, useFocusLost } from "../lib/use-focus-lost";
+import { useMentionInput, type MentionInput } from "../lib/use-mention-input";
 import { useMinute } from "../lib/use-minute";
 import { chatDraft, subscribeChatDraft, useChatDraftStore, type ChatDraftPlace } from "../store/chat-drafts";
 import { useUiStore } from "../store/ui";
@@ -44,6 +45,7 @@ import { ChatRequestPanel } from "./chat-request-panel";
 import { ChatDataViews, ChatEmpty, ChatToolGroup, ChatToolView } from "./chat-tool";
 import { ChatWorkingLine } from "./chat-working-line";
 import { BUTTON_CLASS, ICON_BUTTON_CLASS } from "./control-classes";
+import { MentionMenu } from "./mention-menu";
 import { SlashCommandMenu, type SlashCommandInput } from "./slash-command-menu";
 import { Tooltip } from "./tooltip";
 import { VoiceActions, VoiceBelow } from "./voice-input";
@@ -87,6 +89,7 @@ type ComposerExtras = ChatOptionPicks & {
   requests: RequestPanelInput;
   voice: ComposerVoice;
   commands: SlashCommandInput;
+  mentions: MentionInput;
 };
 
 function isComposerExtras(extras: unknown): extras is ComposerExtras {
@@ -149,11 +152,16 @@ function ChatComposerStart(): ReactNode {
   );
 }
 
-/** The `/` menu of the composer. */
+/** The `/` menu and the `@` menu of the composer. */
 function ChatComposerPopover(props: ComposerPopoverProps): ReactNode {
   const extras = useAuiState((s) => s.thread.extras);
 
-  return isComposerExtras(extras) && <SlashCommandMenu {...props} {...extras.commands} />;
+  return isComposerExtras(extras) && (
+    <>
+      <SlashCommandMenu {...props} {...extras.commands} />
+      <MentionMenu {...props} {...extras.mentions} />
+    </>
+  );
 }
 
 const THREAD_COMPONENTS: ThreadComponents = {
@@ -413,6 +421,7 @@ function ChatTranscript(
     });
   }
 
+  const mentions = useMentionInput(tag);
   const place = { tag, task, chat };
   const writes = useChatWrites(place);
   // The message shows from its `user` event; a failed send puts its text back in the draft.
@@ -442,6 +451,7 @@ function ChatTranscript(
         },
         voice,
         commands: { agent, commands: view.commands, running },
+        mentions,
       };
   const runtime = useExternalStoreRuntime({
     // One view for the whole log: a message that the kit first sees as running shows its text only

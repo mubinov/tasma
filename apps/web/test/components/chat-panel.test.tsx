@@ -13,6 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { useRef, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { appAvailable } from "../../src/api/app";
+import { FEED_MAPPINGS, filtersOf } from "../../src/api/feed-events";
 import { CHAT_CLIENT } from "../../src/api/mutations";
 import { daemonKeys } from "../../src/api/queries";
 import { ChatBody, ChatPanel } from "../../src/components/chat-panel";
@@ -20,6 +21,7 @@ import type { RouterContext } from "../../src/routes";
 import { useChatDraftStore } from "../../src/store/chat-drafts";
 import { useNoticeStore } from "../../src/store/notices";
 import { useUiStore } from "../../src/store/ui";
+import { entry, listing } from "../board-fixtures";
 import {
   chatPath,
   chatRecord,
@@ -76,7 +78,17 @@ import {
   QUESTION_REQUEST,
   WRITE_COMMAND,
 } from "../codex-fixtures";
-import { heldBack, refusalReply, stubFocusVisible, stubHitTest, stubResizeObservers, stubThreadDom, successReply, testContext } from "../helpers";
+import {
+  heldBack,
+  refusalReply,
+  stubFocusVisible,
+  stubHitTest,
+  stubResizeObservers,
+  stubThreadDom,
+  successReply,
+  taskEvent,
+  testContext,
+} from "../helpers";
 import { bareBorders, KIT_BORDER_SELECTOR } from "../kit/borders";
 import { colouredTokens, SHIKI_LOAD } from "../kit/shiki";
 import { frame } from "../setup/notice-store";
@@ -4219,5 +4231,45 @@ describe("the / menu", () => {
       "$release-notes",
       "$seed-data",
     ]);
+  });
+});
+
+describe("the @ menu", () => {
+  async function menuRows(): Promise<string[]> {
+    const list = await screen.findByRole("listbox", { name: "Mentions" });
+    return within(list).getAllByRole("option").map((row) => row.getAttribute("aria-label")!);
+  }
+
+  it("shows the tasks of the project of the chat, and the new list after a task event", async () => {
+    const log = logOf(TEXT_LOG);
+    log.replies["/projects/SAGA/tasks"] = listing([
+      entry(3, { title: "Build the totals", status: "In Progress" }),
+      entry(5, { title: "Check the gap of the totals", status: "To Do" }),
+    ]);
+    const { queryClient } = await renderPanel(log);
+    const user = userEvent.setup();
+
+    await user.type(await findComposer(), "@");
+    expect(await menuRows()).toEqual([
+      "SAGA-5, Check the gap of the totals, To Do",
+      "SAGA-3, Build the totals, In Progress",
+    ]);
+
+    log.replies["/projects/SAGA/tasks"] = listing([
+      entry(3, { title: "Build the totals", status: "Done" }),
+      entry(5, { title: "Check the gap of the totals", status: "To Do" }),
+      entry(6, { title: "Move the totals up", status: "Backlog" }),
+    ]);
+    await act(async () => {
+      await Promise.all(filtersOf([taskEvent("SAGA-6", "created")], FEED_MAPPINGS).map((filter) => queryClient.invalidateQueries(filter)));
+    });
+
+    await waitFor(async () => {
+      expect(await menuRows()).toEqual([
+        "SAGA-6, Move the totals up, Backlog",
+        "SAGA-5, Check the gap of the totals, To Do",
+        "SAGA-3, Build the totals, Done",
+      ]);
+    });
   });
 });

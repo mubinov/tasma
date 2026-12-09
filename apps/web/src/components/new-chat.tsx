@@ -20,6 +20,7 @@ import { CaretDownIcon } from "../lib/icons";
 import { useChatThreadFocus } from "../lib/use-chat-thread-focus";
 import { useComposerVoice, type ComposerVoice } from "../lib/use-composer-voice";
 import { useFocusLost } from "../lib/use-focus-lost";
+import { useMentionInput, type MentionInput } from "../lib/use-mention-input";
 import { useNewChatAgent } from "../lib/use-new-chat-agent";
 import { useNewChatOptionPicks, type DroppedPicks, type NewChatOption } from "../lib/use-new-chat-option-picks";
 import { usePendingFocus } from "../lib/use-pending-focus";
@@ -30,6 +31,7 @@ import { useUiStore } from "../store/ui";
 import { ChatOptionMenu, ChatPickerRow } from "./chat-option-menu";
 import { ChatDraft } from "./chat-panel";
 import { ChatsLink } from "./chats-link";
+import { MentionMenu } from "./mention-menu";
 import {
   CHAT_COLUMN_CLASS,
   GROUP_CLASS,
@@ -87,6 +89,8 @@ type NewChatExtras = {
   dropped: DroppedPicks | null;
   /** The `/` menu of the agent of the lists in the selected project. `available` is false while there is no list. */
   commands: SlashCommandInput & { available: boolean };
+  /** The `@` menu of the tasks of the selected project. */
+  mentions: MentionInput;
   voice: ComposerVoice;
 };
 
@@ -263,12 +267,13 @@ function NewChatComposerStart(): ReactNode {
 }
 
 /**
- * The `/` menu of the composer, in the page in each state of the view, so that its live region and its Escape state
- * stay. Its trigger turns on one frame after the mount at the earliest: WebKit can merge a live region and its first
- * words that enter the page in one task, and then says nothing.
+ * The `/` menu and the `@` menu of the composer, in the page in each state of the view, so that their live regions and
+ * their Escape state stay. The `/` trigger turns on one frame after the mount at the earliest: WebKit can merge a live
+ * region and its first words that enter the page in one task, and then says nothing. The `@` menu opens only after an
+ * edit, which comes later.
  */
 function NewChatComposerPopover(props: ComposerPopoverProps): ReactNode {
-  const { commands } = useAuiState((s) => s.thread.extras) as NewChatExtras;
+  const { commands, mentions } = useAuiState((s) => s.thread.extras) as NewChatExtras;
   const [frameAfterMount, setFrameAfterMount] = useState(false);
 
   useEffect(() => {
@@ -280,7 +285,12 @@ function NewChatComposerPopover(props: ComposerPopoverProps): ReactNode {
     };
   }, []);
 
-  return <SlashCommandMenu {...props} {...commands} available={frameAfterMount && commands.available} />;
+  return (
+    <>
+      <SlashCommandMenu {...props} {...commands} available={frameAfterMount && commands.available} />
+      <MentionMenu {...props} {...mentions} />
+    </>
+  );
 }
 
 function NoWelcome(): null {
@@ -369,6 +379,7 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
     queryClient,
   );
   const commandList = listsKnown ? agentCommands?.data.commands : undefined;
+  const mentions = useMentionInput(selected);
   const headingId = useId();
   const pendingFocus = usePendingFocus();
   const voice = useComposerVoice(NEW_CHAT_DRAFT);
@@ -404,6 +415,7 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
       available: commandList !== undefined,
       noCommands: `No commands yet. ${chatAgentName(commandsAgent)} sends its commands after the first chat in this project.`,
     },
+    mentions,
     voice,
   };
   const runtime = useExternalStoreRuntime({

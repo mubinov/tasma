@@ -467,6 +467,19 @@ describe("with no row", () => {
     expect(controlled()?.textContent).toBe("No command matches /deploy.");
   });
 
+  it("Up and Down close the popover until the next change of the text, and the kit does not take them", async () => {
+    const user = await typed("/zzz");
+
+    expect(fireEvent.keyDown(field(), { key: "ArrowDown" })).toBe(true);
+    expect(controlled()).toBeNull();
+    expect(fireEvent.keyDown(field(), { key: "ArrowDown" })).toBe(true);
+
+    await user.keyboard("z");
+    expect(controlled()?.textContent).toBe("No command matches /zzzz.");
+    expect(fireEvent.keyDown(field(), { key: "ArrowUp", metaKey: true })).toBe(true);
+    expect(controlled()).toBeNull();
+  });
+
   it("Enter and Tab that end a composition go to the composition", async () => {
     await typed("/deploy");
 
@@ -790,8 +803,9 @@ describe("a second trigger in the slot", () => {
         label={({ name }) => `@${name}`}
         words={({ name }) => `@${name}`}
         insert={({ name }) => `@${name}`}
-        empty={() => ({ content: "No one", words: "No one" })}
-        count={(count) => `${String(count)} people`}
+        noItems="No one"
+        noun="one"
+        count={(rows) => `${String(rows.length)} people`}
         listName="People"
       />
     );

@@ -6,6 +6,7 @@ import { CHAT_CLIENT } from "../../src/api/mutations";
 import { chatDraft, NEW_CHAT_DRAFT, useChatDraftStore } from "../../src/store/chat-drafts";
 import { useNoticeStore } from "../../src/store/notices";
 import { useUiStore } from "../../src/store/ui";
+import { entry, listing, taggedEntry } from "../board-fixtures";
 import { projectChatPath, projectChatRecord } from "../chat-daemon";
 import {
   itemLink,
@@ -1609,5 +1610,156 @@ describe("a narrow window", () => {
       expect(document.activeElement).toBe(field());
     });
     expect(screen.queryByRole("list", { name: "Chats" })).toBeNull();
+  });
+});
+
+describe("the @ menu", () => {
+  const SAGA_TASKS = "/projects/SAGA/tasks";
+
+  const LIST = listing([
+    entry(3, { title: "Build the totals", status: "In Progress" }),
+    entry(5, { title: "Plan the release", status: "To Do" }),
+  ]);
+
+  function mentions(): HTMLElement | null {
+    return screen.queryByRole("listbox", { name: "Mentions" });
+  }
+
+  function mentionRows(): string[] {
+    return within(mentions()!).getAllByRole("option").map((row) => row.getAttribute("aria-label")!);
+  }
+
+  /** The live region of the `@` menu, after the one of the `/` menu. */
+  function mentionRegion(): HTMLElement {
+    return document.querySelectorAll<HTMLElement>('.aui-thread-viewport-footer > p[role="status"]')[1]!;
+  }
+
+  /** jsdom fires no `selectionchange` for a move of the caret in a field. */
+  function caretMoved(): void {
+    fireEvent(document, new Event("selectionchange"));
+  }
+
+  async function withTasks(
+    reply: TransportReply | Promise<TransportReply>,
+    replies: Record<string, TransportReply | Promise<TransportReply>> = {},
+  ) {
+    const opened = await open(WITH_PROJECT, startDaemon({ [SAGA_TASKS]: reply, ...replies }));
+    await waitFor(() => {
+      expect(opened.stub.paths).toContain(SAGA_TASKS);
+    });
+    return opened;
+  }
+
+  it("lists the tasks of the selected project, and a pick puts the id in the field", async () => {
+    const { user, stub } = await withTasks(LIST);
+
+    await user.type(field(), "@");
+    await waitFor(() => {
+      expect(mentions()).not.toBeNull();
+    });
+
+    expect(mentionRows()).toEqual(["SAGA-5, Plan the release, To Do", "SAGA-3, Build the totals, In Progress"]);
+    await user.keyboard("{Enter}");
+    expect(field().value).toBe("SAGA-5 ");
+    expect(posts(stub)).toEqual([]);
+  });
+
+  it("opens nothing with no project selected: @ is plain text, and the field has no popover attributes", async () => {
+    const { user, stub } = await open("/?new=1");
+
+    await user.type(field(), "@sa");
+    await frame();
+
+    expect(mentions()).toBeNull();
+    expect(field().hasAttribute("aria-controls")).toBe(false);
+    expect(field().hasAttribute("aria-autocomplete")).toBe(false);
+    await user.keyboard("{Enter}");
+    await frame();
+    expect(words("Select a project to send the message.")).toHaveLength(1);
+    expect(posts(stub)).toEqual([]);
+  });
+
+  it("opens nothing while the list loads, and opens when it comes while the word holds the caret", async () => {
+    const held = heldBack();
+    const { user } = await withTasks(held.reply);
+
+    await user.type(field(), "@");
+    expect(controlled()).toBeNull();
+
+    await act(async () => {
+      held.answer(LIST);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(mentions()).not.toBeNull();
+    });
+    expect(mentionRegion().textContent).toBe("2 tasks. SAGA-5, Plan the release, To Do");
+  });
+
+  it("opens nothing for a draft with an @ word when the view opens", async () => {
+    useChatDraftStore.getState().setDraft(NEW_CHAT_DRAFT, "see @plan");
+    const { user } = await withTasks(LIST);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(field());
+    });
+    caretMoved();
+    await frame();
+
+    expect(field().value).toBe("see @plan");
+    expect(controlled()).toBeNull();
+
+    await user.type(field(), " @");
+    expect(mentions()).not.toBeNull();
+  });
+
+  it("stays on while a start waits", async () => {
+    const { user } = await withTasks(LIST, { [START_POST]: heldBack().reply });
+    await waiting(user);
+
+    await user.type(field(), "@");
+
+    await waitFor(() => {
+      expect(mentions()).not.toBeNull();
+    });
+  });
+
+  it("closes and says that the mentions closed when the selected project leaves the list", async () => {
+    const { user, stub } = await withTasks(LIST);
+    await user.type(field(), "@");
+    await waitFor(() => {
+      expect(mentions()).not.toBeNull();
+    });
+
+    stub.replies["/projects"] = successReply(PROJECTS.filter(({ tag }) => tag !== "SAGA"));
+    await stub.send([{ kind: "project", tag: "SAGA", change: "deleted" }]);
+    await waitFor(() => {
+      expect(mentions()).toBeNull();
+    });
+
+    expect(mentionRegion().textContent).toBe("Mentions closed.");
+    expect(field().value).toBe("@");
+  });
+
+  it("does not open again for the word after a pick of a project, only after an edit", async () => {
+    const { user } = await withTasks(LIST, {
+      "/projects/ACME/tasks": listing([taggedEntry("ACME", 8, { title: "Ship the release", status: "To Do" })]),
+    });
+    await user.type(field(), "@");
+    await waitFor(() => {
+      expect(mentions()).not.toBeNull();
+    });
+
+    await pickValue(user, /^Project/, "Acme ACME");
+    await user.click(field());
+    await user.keyboard("{End}");
+    caretMoved();
+    await frame();
+    expect(mentions()).toBeNull();
+
+    await user.keyboard("s");
+    await waitFor(() => {
+      expect(mentions()).not.toBeNull();
+    });
+    expect(mentionRows()).toEqual(["ACME-8, Ship the release, To Do"]);
   });
 });
