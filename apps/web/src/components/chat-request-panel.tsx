@@ -136,6 +136,8 @@ function RequestSection(
   const Icon = request.kind === "permission" ? ShieldIcon : QuestionIcon;
   // A screen reader does not read the description of a group, so the rule line is in its name.
   const formLabel = request.kind === "permission" ? `${titleId} ${toolId}` : ruled ? `${messageId} ${ruleId}` : messageId;
+  // A permission body can be of any length, so its limit keeps the log above the panel in view.
+  const limit = request.kind === "permission" ? "max-h-[50cqh]" : "";
 
   useFocusLost(sectionRef, () => {
     onFocusLost(id);
@@ -145,7 +147,7 @@ function RequestSection(
     <section
       ref={sectionRef}
       aria-labelledby={count > 1 ? `${titleId} ${countId}` : titleId}
-      className="flex max-h-[50cqh] min-h-[min(8rem,50cqh)] w-full max-w-(--thread-max-width) animate-enter flex-col overflow-hidden rounded-panel border border-l-3 border-line border-l-signal bg-surface"
+      className={`flex ${limit} min-h-[min(8rem,50cqh)] w-full max-w-(--thread-max-width) animate-enter flex-col overflow-hidden rounded-panel border border-l-3 border-line border-l-signal bg-surface`}
     >
       <div className="flex items-center gap-2 px-4 pt-3 pb-2">
         <Icon size={16} aria-hidden="true" className="shrink-0 text-signal" />

@@ -3013,6 +3013,28 @@ describe("the request panel", () => {
     expect(document.activeElement).toBe(within(permissionGroup()).getByRole("button", { name: "No" }));
   });
 
+  it("gives a question no height limit of its own, and keeps the minimum height", async () => {
+    await renderPanel(logOf(QUESTION_LOG.slice(0, 4)));
+    const panel = await screen.findByRole("region", { name: "Claude asks a question" });
+
+    expect([...panel.classList].filter((name) => name.startsWith("max-h-"))).toEqual([]);
+    expect(panel.classList.contains("min-h-[min(8rem,50cqh)]")).toBe(true);
+  });
+
+  it("stops a permission request at half of the chat area", async () => {
+    await renderPanel(logOf(PERMISSION_LOG.slice(0, 5)));
+    const panel = await screen.findByRole("region", { name: "Claude asks for permission" });
+
+    expect(panel.classList.contains("max-h-[50cqh]")).toBe(true);
+  });
+
+  it("leaves a strip of the chat area above the panel and the composer", async () => {
+    await renderPanel(logOf(QUESTION_LOG.slice(0, 4)));
+    const panel = await findRequestPanel();
+
+    expect(panel.parentElement!.classList.contains("max-h-[calc(100cqh-clamp(3rem,25cqh,6rem))]")).toBe(true);
+  });
+
   it("makes its body a tab stop while the body overflows", async () => {
     const resize = stubResizeObservers();
     await renderPanel(logOf(PERMISSION_LOG.slice(0, 5)));

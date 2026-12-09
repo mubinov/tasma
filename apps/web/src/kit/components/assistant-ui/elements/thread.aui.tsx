@@ -575,7 +575,7 @@ const ThreadComposer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
       <ComposerPopoverAnchor Popover={ComposerPopover}>
         {ComposerAbove
           ? (
-              <div className="flex max-h-[calc(100cqh-3rem)] flex-col gap-4 overflow-y-auto [&_.aui-composer-input]:max-h-[min(12rem,25cqh)]">
+              <div className="flex max-h-[calc(100cqh-clamp(3rem,25cqh,6rem))] flex-col gap-4 overflow-y-auto [&_.aui-composer-input]:max-h-[min(12rem,25cqh)]">
                 <ComposerAbove />
                 {composer}
               </div>
