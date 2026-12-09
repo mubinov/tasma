@@ -1,6 +1,13 @@
 import { Button } from "@base-ui/react/button";
 import { Menu as BaseMenu } from "@base-ui/react/menu";
-import { useImperativeHandle, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
+import {
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { CaretDownIcon, CircleNotchIcon } from "../lib/icons";
 import { useFocusLost } from "../lib/use-focus-lost";
 import { POPUP_CLASS, POSITIONER_CLASS } from "./control-classes";
@@ -123,8 +130,12 @@ type MenuProps = {
    * `onFocusLost`, or one loss of focus calls back twice.
    */
   ref?: Ref<HTMLButtonElement | null>;
-  /** Called when the menu part leaves the page while it, or its open menu, holds focus. */
+  /** Called when the menu part leaves the page while it, or its menu before the close ends, holds focus. */
   onFocusLost?: () => void;
+  /** Called when the menu opens, and when its close ends, also a close by `busy` or `disabled`. */
+  onOpenChange?: (open: boolean) => void;
+  /** Data attributes of the menu, which renders outside `Root` through a portal. */
+  popupData?: Record<`data-${string}`, string>;
   /** `BaseMenu.Item`, `BaseMenu.Separator`, `BaseMenu.Group` and `BaseMenu.RadioGroup` elements. */
   children: ReactNode;
 };
@@ -135,9 +146,13 @@ type MenuProps = {
  * Base UI's menu trigger has no `focusableWhenDisabled`, so a busy trigger
  * stays enabled, which lets focus come back to it, and refuses to open.
  */
-export function Menu({ label, busy = false, disabled = false, ref, onFocusLost, children }: MenuProps): ReactNode {
+export function Menu(
+  { label, busy = false, disabled = false, ref, onFocusLost, onOpenChange, popupData, children }: MenuProps,
+): ReactNode {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  // From the open until the close ends: focus returns to the menu part only after the popup has gone.
+  const [shown, setShown] = useState(false);
 
   useImperativeHandle<HTMLButtonElement | null, HTMLButtonElement | null>(ref, () => triggerRef.current, []);
   useFocusLost(
@@ -145,7 +160,7 @@ export function Menu({ label, busy = false, disabled = false, ref, onFocusLost, 
     () => {
       onFocusLost?.();
     },
-    open,
+    shown,
   );
 
   // Base UI calls onOpenChange only for a user action, so a menu that `busy`
@@ -159,7 +174,18 @@ export function Menu({ label, busy = false, disabled = false, ref, onFocusLost, 
       highlightItemOnHover={false}
       open={open}
       onOpenChange={(next) => {
-        setOpen(next && !busy && !disabled);
+        const opens = next && !busy && !disabled;
+        setOpen(opens);
+        if (opens && !shown) {
+          setShown(true);
+          onOpenChange?.(true);
+        }
+      }}
+      onOpenChangeComplete={(next) => {
+        if (!next && shown) {
+          setShown(false);
+          onOpenChange?.(false);
+        }
       }}
     >
       <BaseMenu.Trigger
@@ -178,7 +204,7 @@ export function Menu({ label, busy = false, disabled = false, ref, onFocusLost, 
           sideOffset={4}
           className={POSITIONER_CLASS}
         >
-          <BaseMenu.Popup className={`min-w-52 ${POPUP_CLASS}`}>{children}</BaseMenu.Popup>
+          <BaseMenu.Popup {...popupData} className={`min-w-52 ${POPUP_CLASS}`}>{children}</BaseMenu.Popup>
         </BaseMenu.Positioner>
       </BaseMenu.Portal>
     </BaseMenu.Root>

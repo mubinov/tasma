@@ -213,20 +213,32 @@ export function workflowsQuery(client: Client) {
   });
 }
 
-/** An entry stays for the whole session: the gate reads the start status again when the cache holds no entry. */
+/**
+ * An entry stays for the whole session: the gate reads the start status again
+ * when the cache holds no entry. Each answer of a full read also goes into the
+ * entry of `agentSetupQuery`.
+ */
 export function setupQuery(client: Client, query: SetupQuery) {
   return queryOptions({
     queryKey: [...daemonKeys.setup(), query.mode, query.skipSkill],
-    queryFn: () => client.readSetup(query),
+    queryFn: async ({ client: queryClient }) => {
+      const answer = await client.readSetup(query);
+
+      if (query.mode === "full") {
+        queryClient.setQueryData(agentSetupQuery(client).queryKey, answer);
+      }
+      return answer;
+    },
     gcTime: Infinity,
   });
 }
 
 /**
- * The agents of New chat, with their readiness, which only the full read checks.
- * Each mount reads again and shows the last answer of the session meanwhile. A
- * focus of the window does not read again, so the pickers do not change while
- * the user types.
+ * The agents of New chat and of the step controls, with their readiness, which
+ * only the full read checks. New chat reads again at each mount and shows the
+ * last answer of the session meanwhile; the step controls read at the moments
+ * of `use-start-agents.ts`. The library does not read again on a focus of the
+ * window, so the New chat pickers do not change while the user types.
  */
 export function agentSetupQuery(client: Client) {
   return queryOptions({

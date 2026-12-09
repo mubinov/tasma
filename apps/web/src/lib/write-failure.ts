@@ -197,10 +197,13 @@ export function chatRestartingLine({ chat }: ChatPlace): string {
   return `Chat ${String(chat)} stops for a restart. Write to the new chat when it opens.`;
 }
 
-export function chatStartFailure(step: string, id: string): WriteFailure {
+/** `agent` is the agent that the user picked. */
+export function chatStartFailure(step: string, id: string, agent?: ChatAgent): WriteFailure {
   return {
     title: chatStartFailureTitle(step, id),
-    line: (error) => CHAT_START_FAILURE_LINES[failureKind(error.cause)],
+    line: (error) => agent !== undefined && chatRefusalCode(error) === "chat-agent-differs"
+      ? `The ${step} chat of ${id} already runs in another agent, so no ${chatAgentName(agent)} chat started.`
+      : CHAT_START_FAILURE_LINES[failureKind(error.cause)],
   };
 }
 

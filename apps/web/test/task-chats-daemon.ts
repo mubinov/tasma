@@ -36,19 +36,24 @@ export function stubTaskChats(
 
   records(chats);
 
+  /** The bodies of the starts that the daemon was sent, restarts included. */
+  function startBodies(): unknown[] {
+    return log.requests.filter(({ method, path }) => method === "POST" && path === CHATS_PATH).map(({ body }) => body);
+  }
+
   return {
     ...log,
     records,
     mount: feed.mount,
     send: feed.send,
+    startBodies,
     /** The number of starts that the daemon was sent, restarts included. */
     starts(): number {
-      return log.requests.filter(({ method, path }) => method === "POST" && path === CHATS_PATH).length;
+      return startBodies().length;
     },
     /** The number of starts with `restart: true` in the body. */
     restarts(): number {
-      return log.requests.filter(({ method, path, body }) =>
-        method === "POST" && path === CHATS_PATH && (body as { restart?: boolean } | undefined)?.restart === true).length;
+      return startBodies().filter((body) => (body as { restart?: boolean } | undefined)?.restart === true).length;
     },
     /** The daemon now has these chats, and the feed sends the event of the last one. */
     async change(next: Chat[]): Promise<void> {

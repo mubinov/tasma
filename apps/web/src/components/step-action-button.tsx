@@ -1,16 +1,19 @@
 import { Button } from "@base-ui/react/button";
 import { Menu } from "@base-ui/react/menu";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import type { ChatAgent, WorkflowStep } from "@tasma/protocol";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { usePendingChatStart, usePendingTaskWrites } from "../api/mutations";
 import { focusChatHeading, focusInView } from "../lib/focus-in-view";
 import { ArrowClockwiseIcon, ChatCircleIcon, CircleNotchIcon, PlayIcon } from "../lib/icons";
 import { STEP_ACTION_MARK, stepActionVerb, type StepAction } from "../lib/step-action";
 import { useChatStart } from "../lib/use-chat-start";
 import { focusDropped, useFocusLost } from "../lib/use-focus-lost";
+import { useStartAgents, type StartAgents } from "../lib/use-start-agents";
 import { useNoticeStore } from "../store/notices";
 import { BUTTON_FILLED_CLASS, MENU_ITEM_CLASS } from "./control-classes";
 import * as SplitButton from "./split-button";
+import { StartAgentItems } from "./start-agent-items";
 import { Tooltip } from "./tooltip";
 
 /** A narrow bar hides the step text, then the verb, and leaves a 32 px icon. */
@@ -27,6 +30,8 @@ type StepActionButtonProps = {
   id: string;
   /** While a start or a restart of the task is pending, the action that was pressed. */
   action: StepAction;
+  /** The step of the action, as the workflow of the task states it. */
+  workflowStep: WorkflowStep | undefined;
   /** The panel shows the chat that the action opens. */
   chatShown: boolean;
   /** The menu part of "Open <step>", where focus returns from the restart dialog. */
@@ -80,6 +85,64 @@ function StartControl(
         <span ref={stepRef} className={STEP_CLASS}>{step}</span>
       </Button>
     </Tooltip>
+  );
+}
+
+type SplitStartControlProps = Omit<StartControlProps, "starting"> & {
+  /** The wait in the names of both parts, or "". */
+  wait: string;
+  agents: StartAgents;
+  onPick: (agent: ChatAgent) => void;
+  onMenuOpenChange: (open: boolean) => void;
+};
+
+function SplitStartControl({
+  name,
+  verb,
+  step,
+  busy,
+  wait,
+  agents,
+  actionRef,
+  stepRef,
+  onPress,
+  onPick,
+  onMenuOpenChange,
+  onLost,
+}: SplitStartControlProps): ReactNode {
+  useFocusLost(actionRef, onLost);
+
+  return (
+    <SplitButton.Root variant="filled" {...STEP_ACTION_MARK}>
+      {/* A wrapper is the trigger, so the tooltip opens on hover also while the action part is busy. */}
+      <Tooltip content={name} canOpen={() => stepTextClipped(stepRef.current!)}>
+        <span className="inline-flex">
+          <SplitButton.Action
+            ref={actionRef}
+            icon={<PlayIcon size={14} aria-hidden="true" className="shrink-0" />}
+            busy={busy}
+            aria-label={`${name}${wait}`}
+            onClick={onPress}
+            className={NARROW_CLASS}
+          >
+            <span className={VERB_CLASS}>{verb}</span>
+            <span ref={stepRef} className={STEP_CLASS}>{step}</span>
+          </SplitButton.Action>
+        </span>
+      </Tooltip>
+      <SplitButton.Menu
+        label={`More ${step} actions${wait}`}
+        busy={busy}
+        onFocusLost={onLost}
+        onOpenChange={onMenuOpenChange}
+        popupData={STEP_ACTION_MARK}
+      >
+        <Menu.Group>
+          <Menu.GroupLabel className="px-2 pt-1 pb-0.5 text-xs text-dim">{`Start ${step} in`}</Menu.GroupLabel>
+          <StartAgentItems step={step} agents={agents} onPick={onPick} />
+        </Menu.Group>
+      </SplitButton.Menu>
+    </SplitButton.Root>
   );
 }
 
@@ -156,13 +219,14 @@ function OpenControl({
 }
 
 /**
- * The step action in the task view top bar: a filled "Start <step>", or an
- * outline "Open <step>" with "Restart <step>" in its menu. It moves focus
- * itself when one control replaces the other, or when the action part becomes
- * disabled, while it holds focus.
+ * The step action in the task view top bar: a filled "Start <step>", with a
+ * menu of agents when two or more are ready, or an outline "Open <step>" with
+ * "Restart <step>" in its menu. It moves focus itself when one control
+ * replaces the other, or when the action part becomes disabled, while it holds
+ * focus.
  */
 export function StepActionButton(
-  { tag, id, action, chatShown, menuRef, onRestart, onFocusLost }: StepActionButtonProps,
+  { tag, id, action, workflowStep, chatShown, menuRef, onRestart, onFocusLost }: StepActionButtonProps,
 ): ReactNode {
   const navigate = useNavigate();
   const start = useChatStart(tag, id);
@@ -184,13 +248,24 @@ export function StepActionButton(
   const actionName = writing && !restarting ? `${name}, waiting` : name;
   const menuName = `More ${step} actions${restarting ? ", restarting" : writing ? ", waiting" : ""}`;
   const lastRef = useRef({ kind, step, startPending });
+  const startAgents = useStartAgents({ workflowStep, enabled: kind === "start" });
+  // While the agent menu is open, it keeps the agents it opened with.
+  const [heldAgents, setHeldAgents] = useState<StartAgents | null>(null);
+  const agents = heldAgents ?? startAgents;
+  const split = kind === "start" && agents.choices.length > 0;
+
+  // A menu that leaves the page with the Start control reports no close.
+  if (heldAgents !== null && kind !== "start") {
+    setHeldAgents(null);
+  }
 
   function lost(): void {
     swappedRef.current = true;
     onFocusLost();
   }
 
-  // The new control takes the focus that the old one held. Speaking its name is the reader's part.
+  // The new control takes the focus that the old one held, also when the agent menu part comes or goes. Speaking its
+  // name is the reader's part.
   useLayoutEffect(() => {
     actionFocusedRef.current = false;
     if (!swappedRef.current) {
@@ -206,7 +281,7 @@ export function StepActionButton(
     } else {
       focusInView(part);
     }
-  }, [kind]);
+  }, [kind, split]);
 
   // An engine can fire `blur` when `disabled` is set, so the ref and the active element are both read.
   useLayoutEffect(() => {
@@ -232,6 +307,31 @@ export function StepActionButton(
   useEffect(() => {
     announceChange();
   }, [kind, step, startPending]);
+
+  if (split) {
+    return (
+      <SplitStartControl
+        name={name}
+        verb={verb}
+        step={step}
+        busy={busy}
+        wait={starting ? ", starting" : writing ? ", waiting" : ""}
+        agents={agents}
+        actionRef={actionRef}
+        stepRef={stepRef}
+        onPress={() => {
+          start(step, "task");
+        }}
+        onPick={(agent) => {
+          start(step, "task", undefined, agent);
+        }}
+        onMenuOpenChange={(open) => {
+          setHeldAgents(open ? startAgents : null);
+        }}
+        onLost={lost}
+      />
+    );
+  }
 
   if (kind === "start") {
     return (

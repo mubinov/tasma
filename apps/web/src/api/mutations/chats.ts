@@ -12,13 +12,14 @@ import {
   type QuestionValue,
   type Success,
 } from "@tasma/protocol";
-import { chatChangeKey, type ChatInState } from "../../lib/chat-messages";
+import { chatAgentName, chatChangeKey, type ChatInState } from "../../lib/chat-messages";
 import { CHAT_HEADING_SELECTOR, focusChatHeading, NEW_CHAT_SELECTOR } from "../../lib/focus-in-view";
 import { searchWords } from "../../lib/match-ranges";
 import { sayStartedWords } from "../../lib/started-chat";
 import { latestOnTask, STEP_ACTION_SELECTOR } from "../../lib/step-action";
 import { chatFilterOf } from "../../lib/use-chat-filter";
 import { focusDropped } from "../../lib/use-focus-lost";
+import { readStartAgentsAgain } from "../../lib/use-start-agents";
 import { NEW_CHAT_DRAFT, chatDraft, useChatDraftStore } from "../../store/chat-drafts";
 import { reopenNotice, useNoticeStore } from "../../store/notices";
 import { useUiStore, type StartedChat } from "../../store/ui";
@@ -225,6 +226,8 @@ export type StartChat = {
   from: "task" | "card" | "dashboard";
   /** The chat that a restart replaces. Without it, the start gives back the chat that the step has. */
   restart?: number;
+  /** The agent that the user picked. Without it, the daemon chooses the agent. */
+  agent?: ChatAgent;
   failure: WriteFailure;
 };
 
@@ -255,9 +258,9 @@ export function openRestartSkipped(id: string, notice: SkippedNotice): void {
 }
 
 /**
- * Focus is where a start leaves it: on a part of the step action, on `<main>`
- * itself or on `<body>`. A restart also leaves it on the heading that shows the
- * chat it replaces.
+ * Focus is where a start leaves it: on a part of the step action or in its
+ * menu, on `<main>` itself or on `<body>`. A restart also leaves it on the
+ * heading that shows the chat it replaces.
  */
 function focusWaits(router: RegisteredRouter, { restart }: StartChat): boolean {
   const active = document.activeElement;
@@ -330,8 +333,12 @@ function startWords(name: string, { chat, started }: ChatStart, panel: Panel, re
 export function chatStartOptions(queryClient: QueryClient, client: Client, router: RegisteredRouter) {
   return mutationOptions<ChatStart, WriteError, StartChat>({
     mutationKey: chatStartKey(),
-    mutationFn: async ({ tag, id, restart }) => {
-      const input = restart === undefined ? { client: CHAT_CLIENT } : { client: CHAT_CLIENT, restart: true };
+    mutationFn: async ({ tag, id, restart, agent }) => {
+      const input = {
+        client: CHAT_CLIENT,
+        ...(restart === undefined ? {} : { restart: true }),
+        ...(agent === undefined ? {} : { agent }),
+      };
 
       try {
         return (await client.startChat(tag, id, input)).data;
@@ -341,12 +348,17 @@ export function chatStartOptions(queryClient: QueryClient, client: Client, route
     },
     // A start whose answer is lost may have started a chat, and a restart sent again stops it.
     retry: 0,
-    onMutate: ({ id, step, restart }) => {
+    onMutate: ({ id, step, restart, agent }) => {
+      const verb = restart === undefined ? "Starting" : "Restarting";
+      const where = agent === undefined ? "" : ` in ${chatAgentName(agent)}`;
+
       useNoticeStore.getState().closeNotice(chatRestartSkippedKey(id));
-      useNoticeStore.getState().announce(`${restart === undefined ? "Starting" : "Restarting"} the ${step} chat of ${id}`);
+      useNoticeStore.getState().announce(`${verb} the ${step} chat of ${id}${where}`);
     },
     onSuccess: async (answer, start) => {
       const { tag, id } = start;
+      // The daemon answers before the agent runs, so only a new read finds an agent that could not start.
+      readStartAgentsAgain(queryClient, client);
       useNoticeStore.getState().closeNotice(chatStartFailureKey(id));
       // Awaited, so the list holds the chat before it opens.
       await queryClient.invalidateQueries({ queryKey: daemonKeys.taskChats(tag, id), exact: true });

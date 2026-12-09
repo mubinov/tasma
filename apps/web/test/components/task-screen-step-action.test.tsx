@@ -9,9 +9,21 @@ import { STEP_ACTION_SELECTOR } from "../../src/lib/step-action";
 import { useNoticeStore } from "../../src/store/notices";
 import { useUiStore } from "../../src/store/ui";
 import { chatRecord } from "../chat-daemon";
-import { countReads, heldBack, refusalReply, renderWithRouter, stubThreadDom, successReply } from "../helpers";
+import {
+  countReads,
+  FULL_SKIPPED,
+  heldBack,
+  holdClosingPopup,
+  readsOf,
+  refusalReply,
+  renderWithRouter,
+  startOf,
+  stubThreadDom,
+  successReply,
+} from "../helpers";
+import { agentListSettled, CODEX_LOGGED_OUT, itemNames, newAnswer, READY } from "../start-agents-fixtures";
 import { CHATS_PATH, stubTaskChats, type TaskChatsStub } from "../task-chats-daemon";
-import { backLink, field, TASK_PATH, task } from "../task-screen-fixtures";
+import { backLink, field, TASK_PATH, task, WORKFLOW } from "../task-screen-fixtures";
 import { frame } from "../setup/notice-store";
 
 const PAGE = "/tasks/SAGA/SAGA-3";
@@ -1243,5 +1255,323 @@ describe("the tooltip", () => {
 
     expect(await screen.findByText("Open research", { selector: "[data-side], [data-side] *" }, { timeout: 1500 }))
       .toBeTruthy();
+  });
+});
+
+describe("the agent choice", () => {
+  /** SAGA-3 with Claude and Codex offered, a full read that answers `answer`, and a step that prefers Codex. */
+  function agents(chats: Chat[], answer = READY): TaskChatsStub {
+    const [research, approve] = WORKFLOW.steps;
+
+    return stub(chats, {
+      "/setup?mode=start": successReply(startOf(READY)),
+      [FULL_SKIPPED]: successReply(answer),
+      "/workflows/dev": successReply({ ...WORKFLOW, steps: [{ ...research!, agent: "codex" }, approve!] }),
+    });
+  }
+
+  async function openWithAgents(daemon: TaskChatsStub): Promise<Router> {
+    const router = await openPage(daemon);
+    await agentListSettled(router, daemon);
+    await frame();
+    return router;
+  }
+
+  function noMenuPart(): boolean {
+    return screen.queryByRole("button", { name: /^More research actions/ }) === null;
+  }
+
+  async function openMenu(user: User): Promise<HTMLElement> {
+    await user.click(menuPart());
+    return screen.findByRole("menu");
+  }
+
+  it("is not there with one ready agent: Start has no menu part", async () => {
+    await openWithAgents(agents([], CODEX_LOGGED_OUT));
+
+    expect(shownAction()).toBe(screen.getByRole("button", { name: "Start research" }));
+    expect(shownAction().className).toContain(BUTTON_FILLED_CLASS);
+    expect(noMenuPart()).toBe(true);
+  });
+
+  it("offers the ready agents under Start research in, and marks the step agent", async () => {
+    const user = userEvent.setup();
+    await openWithAgents(agents([]));
+
+    expect(shownAction().getAttribute("aria-label")).toBe("Start research");
+    const menu = await openMenu(user);
+
+    const group = within(menu).getByRole("group", { name: "Start research in" });
+    expect(itemNames(group)).toEqual(["Start research in Claude", "Start research in Codex, step agent"]);
+    expect(within(group).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Claude", "Codexstep agent"]);
+  });
+
+  it("starts the chat in the picked agent, says the agent, and moves focus to the heading of the chat", async () => {
+    const user = userEvent.setup();
+    const daemon = agents([]);
+    const router = await openWithAgents(daemon);
+    daemon.replies[START] = answerWith(daemon, chat(1));
+    const menu = await openMenu(user);
+
+    await user.click(within(menu).getByRole("menuitem", { name: "Start research in Claude" }));
+
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ chat: "1" });
+    });
+    const heading = await screen.findByRole("heading", { level: 2, name: "Claude · research" });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+    expect(daemon.startBodies()).toEqual([{ client: CHAT_CLIENT, agent: "claude" }]);
+    expect(spoken()).toContain("Starting the research chat of SAGA-3 in Claude");
+  });
+
+  it("opens the chat of a pick whose answer arrives while the agent menu still closes", async () => {
+    const user = userEvent.setup();
+    const daemon = agents([]);
+    const router = await openWithAgents(daemon);
+    daemon.replies[START] = answerWith(daemon, chat(1));
+    const menu = await openMenu(user);
+    holdClosingPopup(menu);
+
+    await user.click(within(menu).getByRole("menuitem", { name: "Start research in Claude" }));
+
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ chat: "1" });
+    });
+    const heading = await screen.findByRole("heading", { level: 2, name: "Claude · research" });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+  });
+
+  it("sends no agent from the main action", async () => {
+    const user = userEvent.setup();
+    const daemon = agents([]);
+    await openWithAgents(daemon);
+    daemon.replies[START] = answerWith(daemon, chat(1));
+
+    await user.click(shownAction());
+
+    await waitFor(() => {
+      expect(daemon.startBodies()).toEqual([{ client: CHAT_CLIENT }]);
+    });
+  });
+
+  it("shows the line of a chat that runs in another agent when the daemon refuses the pick", async () => {
+    const user = userEvent.setup();
+    const daemon = agents([]);
+    await openWithAgents(daemon);
+    daemon.replies[START] = refusalReply(409, {
+      kind: "daemon",
+      code: "chat-agent-differs",
+      message: "the chat of the step runs in claude",
+    });
+    const menu = await openMenu(user);
+
+    await user.click(within(menu).getByRole("menuitem", { name: "Start research in Codex, step agent" }));
+
+    await waitFor(() => {
+      expect(useNoticeStore.getState().notices).toEqual([
+        expect.objectContaining({
+          title: "The research chat of SAGA-3 did not start",
+          line: "The research chat of SAGA-3 already runs in another agent, so no Codex chat started.",
+        }),
+      ]);
+    });
+  });
+
+  it("has no agent items on Open, and Open reads no agent list", async () => {
+    const user = userEvent.setup();
+    const daemon = agents([chat(2)]);
+    await openPage(daemon);
+    await frame();
+
+    const menu = await openMenu(user);
+
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Restart research"]);
+    expect(within(menu).queryByRole("group")).toBeNull();
+    expect(readsOf(daemon, FULL_SKIPPED)).toBe(0);
+  });
+
+  it("reads the agent list again when the answer of a restart arrives while the action is Open", async () => {
+    const user = userEvent.setup();
+    const daemon = agents([chat(1), chat(2)]);
+    await openPage(daemon);
+    const send = holdStart(daemon);
+    const menu = await openMenu(user);
+    await user.click(within(menu).getByRole("menuitem", { name: "Restart research" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Stop and restart" }));
+    await waitFor(() => {
+      expect(daemon.restarts()).toBe(1);
+    });
+
+    expect(readsOf(daemon, FULL_SKIPPED)).toBe(0);
+
+    await answer(send, answerWith(daemon, chat(3), true, [chat(1), chat(2), chat(3)]));
+
+    await waitFor(() => {
+      expect(readsOf(daemon, FULL_SKIPPED)).toBe(1);
+    });
+  });
+
+  it("keeps the items of an open menu when a new answer comes, and applies it after the menu closes", async () => {
+    const user = userEvent.setup();
+    const router = await openWithAgents(agents([]));
+    const menu = await openMenu(user);
+
+    await newAnswer(router, CODEX_LOGGED_OUT);
+
+    expect(itemNames(menu)).toEqual(["Start research in Claude", "Start research in Codex, step agent"]);
+
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => {
+      expect(noMenuPart()).toBe(true);
+    });
+    expect(document.activeElement).toBe(shownAction());
+  });
+
+  it("drops the agents that an open menu kept when Start leaves, so a later Start shows the new answer", async () => {
+    const user = userEvent.setup();
+    const daemon = agents([]);
+    const router = await openWithAgents(daemon);
+    await openMenu(user);
+    await newAnswer(router, CODEX_LOGGED_OUT);
+
+    await daemon.change([chat(1)]);
+    await waitFor(() => {
+      expect(shownAction().getAttribute("aria-label")).toBe("Open research");
+    });
+    await daemon.change([chat(1, "failed")]);
+
+    await waitFor(() => {
+      expect(shownAction().getAttribute("aria-label")).toBe("Start research");
+    });
+    expect(noMenuPart()).toBe(true);
+  });
+
+  describe("focus when the menu part comes or goes", () => {
+    it("stays on the action part when the menu part comes", async () => {
+      const router = await openWithAgents(agents([], CODEX_LOGGED_OUT));
+      act(() => {
+        shownAction().focus();
+      });
+
+      await newAnswer(router, READY);
+
+      expect(noMenuPart()).toBe(false);
+      expect(document.activeElement).toBe(shownAction());
+      expect(shownAction().getAttribute("aria-label")).toBe("Start research");
+    });
+
+    it("does not move when the menu part comes while focus is elsewhere", async () => {
+      const router = await openWithAgents(agents([], CODEX_LOGGED_OUT));
+      const edit = within(screen.getByRole("main")).getByRole("button", { name: "Edit" });
+      act(() => {
+        edit.focus();
+      });
+
+      await newAnswer(router, READY);
+
+      expect(noMenuPart()).toBe(false);
+      expect(document.activeElement).toBe(edit);
+    });
+
+    it.each([
+      ["the menu part", () => menuPart()],
+      ["the action part", () => shownAction()],
+    ])("moves to the action part when the menu part goes while %s holds focus", async (_case, holder) => {
+      const router = await openWithAgents(agents([]));
+      act(() => {
+        holder().focus();
+      });
+
+      await newAnswer(router, CODEX_LOGGED_OUT);
+
+      expect(noMenuPart()).toBe(true);
+      expect(document.activeElement).toBe(shownAction());
+    });
+
+    it("leaves focus on <body> when the task loses its workflow after the menu part came while the action part held focus", async () => {
+      const daemon = agents([], CODEX_LOGGED_OUT);
+      const router = await openWithAgents(daemon);
+      act(() => {
+        shownAction().focus();
+      });
+      await newAnswer(router, READY);
+      expect(noMenuPart()).toBe(false);
+      act(() => {
+        shownAction().blur();
+      });
+      const h1Focused = headingFocusWatch();
+
+      await taskChanged(daemon, task());
+
+      await waitFor(() => {
+        expect(action()).toBeNull();
+      });
+      expect(document.activeElement).toBe(document.body);
+      expect(h1Focused).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the busy names", () => {
+    it("say starting on both parts while a start is pending", async () => {
+      const user = userEvent.setup();
+      const daemon = agents([]);
+      await openWithAgents(daemon);
+      holdStart(daemon);
+
+      await user.click(shownAction());
+
+      await waitFor(() => {
+        expect(shownAction().getAttribute("aria-label")).toBe("Start research, starting");
+      });
+      expect(menuPart().getAttribute("aria-label")).toBe("More research actions, starting");
+      expect(menuPart().getAttribute("aria-disabled")).toBe("true");
+      expect(shownAction().getAttribute("aria-disabled")).toBe("true");
+    });
+
+    async function changePriority(user: User): Promise<void> {
+      await user.click(within(field("Priority")).getByRole("button"));
+      const menu = await screen.findByRole("menu", { name: "Priority" });
+      await user.click(within(menu).getByRole("menuitemradio", { name: "high" }));
+    }
+
+    it("say waiting on both parts while a write of the task is pending", async () => {
+      const user = userEvent.setup();
+      const daemon = agents([]);
+      daemon.replies[`PATCH ${TASK_PATH}`] = heldBack().reply;
+      await openWithAgents(daemon);
+
+      await changePriority(user);
+
+      await waitFor(() => {
+        expect(shownAction().getAttribute("aria-label")).toBe("Start research, waiting");
+      });
+      expect(menuPart().getAttribute("aria-label")).toBe("More research actions, waiting");
+      expect(menuPart().getAttribute("aria-disabled")).toBe("true");
+    });
+
+    it("say starting on both parts while a start and a write are pending", async () => {
+      const user = userEvent.setup();
+      const daemon = agents([]);
+      daemon.replies[`PATCH ${TASK_PATH}`] = heldBack().reply;
+      await openWithAgents(daemon);
+      holdStart(daemon);
+      await user.click(shownAction());
+      await waitFor(() => {
+        expect(daemon.starts()).toBe(1);
+      });
+
+      await changePriority(user);
+
+      await waitFor(() => {
+        expect(daemon.requests.some(({ method }) => method === "PATCH")).toBe(true);
+      });
+      expect(shownAction().getAttribute("aria-label")).toBe("Start research, starting");
+      expect(menuPart().getAttribute("aria-label")).toBe("More research actions, starting");
+    });
   });
 });

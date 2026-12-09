@@ -56,7 +56,7 @@ import { NAVIGATION_BY_PATH } from "../navigation";
 import { useNoticeStore } from "../store/notices";
 import { useUiStore } from "../store/ui";
 import { BoardColumn } from "./board-column";
-import { BoardRefusalNotice, ProjectListReload, RefusedProjectsReload } from "./board-reads";
+import { BoardRefusalNotice, ProjectListReload, RefusedProjectsReload, StartAgentReads } from "./board-reads";
 import { ConfirmDialog } from "./confirm-dialog";
 import { BUTTON_CLASS } from "./control-classes";
 import { CreateTaskDialog } from "./create-task-dialog";
@@ -726,6 +726,7 @@ function Board({ tags, refused, missing, all, several, board, labels, q }: Board
         />
       )}
       {!several && <BoardRefusalNotice tag={tag} searchText={searchText} />}
+      <StartAgentReads />
       {(all || missing.length > 0) && (
         <ProjectListReload all={all} tags={boardOrder(tags, refused)} missing={missing} />
       )}

@@ -4,6 +4,7 @@ import { useEffect, type ReactNode } from "react";
 import { projectQuery, projectsQuery, taskSearchQuery, tasksQuery } from "../api/queries";
 import { useRefusalNotice, type RefusalRead } from "../api/refusal-notice";
 import { formatClock } from "../lib/clock";
+import { useStartAgentReads } from "../lib/use-start-agents";
 
 // Reached by id rather than imported: routes.tsx imports this file through the tasks screen.
 const route = getRouteApi("/tasks");
@@ -100,6 +101,16 @@ export function RefusedProjectsReload({ tags }: { tags: readonly string[] }): Re
       void router.invalidate();
     }
   }, [recovered, readAt, router]);
+
+  return null;
+}
+
+/**
+ * Keeps the agent list of the card menus fresh, which read the cache only.
+ * Apart from the board, so an answer re-renders this alone.
+ */
+export function StartAgentReads(): ReactNode {
+  useStartAgentReads();
 
   return null;
 }

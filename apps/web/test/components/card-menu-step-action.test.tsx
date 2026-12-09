@@ -2,13 +2,24 @@ import type { Chat, TransportReply } from "@tasma/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chatStartKey } from "../../src/api/mutations";
+import { CHAT_CLIENT, chatStartKey } from "../../src/api/mutations";
 import { taskQuery } from "../../src/api/queries";
 import { useNoticeStore } from "../../src/store/notices";
 import { useUiStore } from "../../src/store/ui";
 import { daemon as boardDaemon, entry, listing } from "../board-fixtures";
 import { chatRecord } from "../chat-daemon";
-import { heldBack, refusalReply, renderWithRouter, stubScrollIntoView, stubThreadDom, successReply } from "../helpers";
+import {
+  FULL_SKIPPED,
+  heldBack,
+  readsOf,
+  refusalReply,
+  renderWithRouter,
+  startOf,
+  stubScrollIntoView,
+  stubThreadDom,
+  successReply,
+} from "../helpers";
+import { agentListSettled, CODEX_LOGGED_OUT, itemNames, newAnswer, READY } from "../start-agents-fixtures";
 import { CHATS_PATH, stubTaskChats, type TaskChatsStub } from "../task-chats-daemon";
 import { LISTING_PATH, TASK_PATH, task } from "../task-screen-fixtures";
 import { frame } from "../setup/notice-store";
@@ -121,9 +132,12 @@ describe("the item", () => {
     expect(item.getAttribute("role")).toBe("menuitem");
     expect(item.textContent).toBe("Start research");
     expect(item.getAttribute("aria-label")).toBe("Start research, SAGA-3");
-    expect(item.nextElementSibling?.hasAttribute("hidden")).toBe(true);
-    expect(item.nextElementSibling?.nextElementSibling?.getAttribute("role")).toBe("separator");
-    expect(item.nextElementSibling?.nextElementSibling?.nextElementSibling).toBe(openTask(menu));
+    // The submenu of the agents and Restart, both hidden.
+    const startIn = item.nextElementSibling!;
+    expect(startIn.hasAttribute("hidden")).toBe(true);
+    expect(startIn.nextElementSibling?.hasAttribute("hidden")).toBe(true);
+    expect(startIn.nextElementSibling?.nextElementSibling?.getAttribute("role")).toBe("separator");
+    expect(startIn.nextElementSibling?.nextElementSibling?.nextElementSibling).toBe(openTask(menu));
   });
 
   it("is the first item of the right-click menu too", async () => {
@@ -354,7 +368,8 @@ describe("Restart", () => {
     const menu = await openMenu(user);
     const item = await readyItem(menu);
 
-    expect(item.nextElementSibling).toBe(restartItem(menu));
+    expect(item.nextElementSibling?.hasAttribute("hidden")).toBe(true);
+    expect(item.nextElementSibling?.nextElementSibling).toBe(restartItem(menu));
     expect(restartItem(menu)!.textContent).toBe("Restart research");
     expect(restartItem(menu)!.nextElementSibling?.getAttribute("role")).toBe("separator");
     await closeMenu(user);
@@ -680,5 +695,235 @@ describe("the read at each open", () => {
     const menu = await openMenu(user);
 
     expect((await readyItem(menu)).textContent).toBe("Start research");
+  });
+});
+
+describe("Start research in", () => {
+  /** The board with Claude and Codex offered, whose full read answers `answer`. The step names no agent. */
+  function agents(chats: Chat[], answer: TransportReply = successReply(READY)): TaskChatsStub {
+    const daemon = stub(chats);
+    daemon.replies["/setup?mode=start"] = successReply(startOf(READY));
+    daemon.replies[FULL_SKIPPED] = answer;
+    return daemon;
+  }
+
+  async function openBoardWithAgents(daemon: TaskChatsStub): Promise<Router> {
+    const router = await openBoard(daemon);
+    await agentListSettled(router, daemon);
+    return router;
+  }
+
+  function startIn(menu: HTMLElement): HTMLElement | null {
+    return within(menu).queryByRole("menuitem", { name: "Start research in, SAGA-3" });
+  }
+
+  async function openSubmenu(user: User, menu: HTMLElement): Promise<HTMLElement> {
+    await user.click(startIn(menu)!);
+    await waitFor(() => {
+      expect(screen.getAllByRole("menu")).toHaveLength(2);
+    });
+    return screen.getAllByRole("menu")[1]!;
+  }
+
+  it("follows Start in the card menu and in the right-click menu", async () => {
+    const user = userEvent.setup();
+    await openBoardWithAgents(agents([]));
+
+    const menu = await openMenu(user);
+    const item = await readyItem(menu);
+
+    expect(item.nextElementSibling).toBe(startIn(menu));
+    expect(startIn(menu)!.textContent).toBe("Start research in");
+    expect(startIn(menu)!.getAttribute("aria-haspopup")).toBe("menu");
+    await closeMenu(user);
+
+    fireEvent.contextMenu(screen.getByText("Task 3"));
+    const contextMenu = await screen.findByRole("menu");
+    await readyItem(contextMenu);
+
+    expect(startIn(contextMenu)).not.toBeNull();
+  });
+
+  it("offers the ready agents and marks the default agent", async () => {
+    const user = userEvent.setup();
+    await openBoardWithAgents(agents([]));
+    const menu = await openMenu(user);
+    await readyItem(menu);
+
+    const submenu = await openSubmenu(user, menu);
+
+    expect(itemNames(submenu)).toEqual(["Start research in Claude, default, SAGA-3", "Start research in Codex, SAGA-3"]);
+    expect(within(submenu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Claudedefault", "Codex"]);
+  });
+
+  it("starts the chat in the picked agent on the task view, opened by a replace, as Start does", async () => {
+    const user = userEvent.setup();
+    const daemon = agents([]);
+    const router = await openBoardWithAgents(daemon);
+    const entries = router.history.length;
+    daemon.records([chat(1)]);
+    daemon.replies[`POST ${CHATS_PATH}`] = successReply({ chat: chat(1), started: true });
+    const menu = await openMenu(user);
+    await readyItem(menu);
+    const submenu = await openSubmenu(user, menu);
+    daemon.replies[CHATS_PATH] = successReply([chat(1)]);
+    const codex = within(submenu).getByRole("menuitem", { name: "Start research in Codex, SAGA-3" });
+    act(() => {
+      codex.focus();
+    });
+
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ chat: "1" });
+    });
+    expect(router.state.location.pathname).toBe(TASK_PAGE);
+    expect(router.history.length).toBe(entries + 1);
+    expect(daemon.startBodies()).toEqual([{ client: CHAT_CLIENT, agent: "codex" }]);
+  });
+
+  it("leaves the Start item with no agent", async () => {
+    const user = userEvent.setup();
+    const daemon = agents([]);
+    await openBoardWithAgents(daemon);
+    daemon.records([chat(1)]);
+    daemon.replies[`POST ${CHATS_PATH}`] = successReply({ chat: chat(1), started: true });
+    const item = await readyItem(await openMenu(user));
+
+    await user.click(item);
+
+    await waitFor(() => {
+      expect(daemon.startBodies()).toEqual([{ client: CHAT_CLIENT }]);
+    });
+  });
+
+  it.each([
+    ["Open", [chat(2)], READY],
+    ["one ready agent", [], CODEX_LOGGED_OUT],
+  ])("is hidden for %s, and the menu is as before", async (_case, chats, answer) => {
+    const user = userEvent.setup();
+    await openBoardWithAgents(agents(chats, successReply(answer)));
+
+    const menu = await openMenu(user);
+    const item = await readyItem(menu);
+
+    expect(startIn(menu)).toBeNull();
+    expect(item.nextElementSibling?.hasAttribute("hidden")).toBe(true);
+  });
+
+  it("is hidden while a start of the task is pending", async () => {
+    const user = userEvent.setup();
+    const daemon = agents([]);
+    const router = await openBoardWithAgents(daemon);
+    daemon.replies[`POST ${CHATS_PATH}`] = heldBack().reply;
+    await user.click(await readyItem(await openMenu(user)));
+    await waitFor(() => {
+      expect(daemon.starts()).toBe(1);
+    });
+    await backToBoard(router);
+
+    const menu = await openMenu(user);
+    await frame();
+
+    expect(stepItem(menu).getAttribute("aria-label")).toBe("Start research, SAGA-3, starting");
+    expect(startIn(menu)).toBeNull();
+  });
+
+  it("is hidden while a restart of the task is pending", async () => {
+    const user = userEvent.setup();
+    const daemon = agents([chat(2)]);
+    const router = await openBoardWithAgents(daemon);
+    daemon.replies[`POST ${CHATS_PATH}`] = heldBack().reply;
+    const first = await openMenu(user);
+    await readyItem(first);
+    await user.click(within(first).getByRole("menuitem", { name: "Restart research, SAGA-3" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Stop and restart" }));
+    await waitFor(() => {
+      expect(daemon.restarts()).toBe(1);
+    });
+    await backToBoard(router);
+    daemon.replies[CHATS_PATH] = successReply([]);
+
+    const menu = await openMenu(user);
+    await frame();
+
+    expect(stepItem(menu).textContent).toBe("Restarting research");
+    expect(startIn(menu)).toBeNull();
+  });
+
+  it("is read by the board when it opens, and an open of a menu reads nothing, also after a failed first read", async () => {
+    const user = userEvent.setup();
+    const daemon = agents([], refusalReply(500, { kind: "daemon", code: "internal", message: "The shell did not start." }));
+    await openBoardWithAgents(daemon);
+    const reads = readsOf(daemon, FULL_SKIPPED);
+
+    const menu = await openMenu(user);
+    await readyItem(menu);
+    await frame();
+
+    expect(startIn(menu)).toBeNull();
+    await closeMenu(user);
+    fireEvent.contextMenu(screen.getByText("Task 3"));
+    await readyItem(await screen.findByRole("menu"));
+    await frame();
+
+    expect(readsOf(daemon, FULL_SKIPPED)).toBe(reads);
+  });
+
+  it("opens with ArrowRight or Enter, and ArrowLeft returns to its trigger", async () => {
+    const user = userEvent.setup();
+    await openBoardWithAgents(agents([]));
+    const menu = await openMenuByKey(user);
+    await readyItem(menu);
+    await waitFor(() => {
+      expect(highlighted(openTask(menu))).toBe(true);
+    });
+
+    await user.keyboard("{ArrowUp}");
+
+    expect(document.activeElement).toBe(startIn(menu));
+
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() => {
+      expect(screen.getAllByRole("menu")).toHaveLength(2);
+    });
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Start research in Claude, default, SAGA-3");
+    });
+
+    await user.keyboard("{ArrowLeft}");
+    await waitFor(() => {
+      expect(screen.getAllByRole("menu")).toHaveLength(1);
+    });
+    expect(document.activeElement).toBe(startIn(menu));
+
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("menu")).toHaveLength(2);
+    });
+  });
+
+  it("keeps the highlighted trigger and the submenu when a new answer drops an agent while the menu is open", async () => {
+    const user = userEvent.setup();
+    const router = await openBoardWithAgents(agents([]));
+    const menu = await openMenu(user);
+    await readyItem(menu);
+    const submenu = await openSubmenu(user, menu);
+
+    await newAnswer(router, CODEX_LOGGED_OUT);
+
+    expect(startIn(menu)).not.toBeNull();
+    expect(itemNames(submenu)).toEqual(["Start research in Claude, default, SAGA-3", "Start research in Codex, SAGA-3"]);
+
+    await user.keyboard("{Escape}");
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+    const again = await openMenu(user);
+    await readyItem(again);
+
+    expect(startIn(again)).toBeNull();
   });
 });

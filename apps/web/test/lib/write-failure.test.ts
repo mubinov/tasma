@@ -232,6 +232,27 @@ describe("chatStartFailure", () => {
   it.each(CASES)("says whether a chat started for $label", ({ cause, line }) => {
     expect(chatStartFailure("research", "SAGA-3").line(new WriteError(cause))).toBe(line);
   });
+
+  it.each(CASES)("keeps the line for $label with a picked agent", ({ cause, line }) => {
+    expect(chatStartFailure("research", "SAGA-3", "codex").line(new WriteError(cause))).toBe(line);
+  });
+
+  describe("chat-agent-differs", () => {
+    const DIFFERS = new ProtocolError(
+      { kind: "daemon", code: "chat-agent-differs", message: "the chat of the step runs in claude" },
+      409,
+    );
+
+    it("says that the chat runs in another agent, with the picked agent", () => {
+      expect(chatStartFailure("research", "SAGA-3", "codex").line(new WriteError(DIFFERS))).toBe(
+        "The research chat of SAGA-3 already runs in another agent, so no Codex chat started.",
+      );
+    });
+
+    it("gives the line of a refusal with no picked agent", () => {
+      expect(chatStartFailure("research", "SAGA-3").line(new WriteError(DIFFERS))).toBe(LINES.refused);
+    });
+  });
 });
 
 describe("projectChatStartFailure", () => {

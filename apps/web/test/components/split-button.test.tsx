@@ -17,11 +17,12 @@ type ControlProps = {
   onAction?: () => void;
   onArchive?: () => void;
   onFocusLost?: () => void;
+  onOpenChange?: (open: boolean) => void;
 };
 
 /** The control between two buttons, which a test can take off the page. */
 function Control(props: ControlProps): ReactNode {
-  const { present = true, busy = false, disabled = false, onAction, onArchive, onFocusLost } = props;
+  const { present = true, busy = false, disabled = false, onAction, onArchive, onFocusLost, onOpenChange } = props;
 
   return (
     <>
@@ -36,7 +37,13 @@ function Control(props: ControlProps): ReactNode {
           >
             Open draft
           </SplitButton.Action>
-          <SplitButton.Menu label="More draft actions" busy={busy} disabled={disabled} onFocusLost={onFocusLost}>
+          <SplitButton.Menu
+            label="More draft actions"
+            busy={busy}
+            disabled={disabled}
+            onFocusLost={onFocusLost}
+            onOpenChange={onOpenChange}
+          >
             <Menu.Item onClick={onArchive} className={MENU_ITEM_CLASS}>Archive draft</Menu.Item>
             <Menu.Item className={MENU_ITEM_CLASS}>Copy link</Menu.Item>
             <Menu.Item className={MENU_ITEM_CLASS}>Delete draft</Menu.Item>
@@ -212,6 +219,24 @@ describe("the parts", () => {
     for (const name of POPUP_CLASS.split(" ")) {
       expect(menu.classList.contains(name)).toBe(true);
     }
+  });
+
+  it("passes popupData to the popup, not to the root", async () => {
+    const user = userEvent.setup();
+    render(
+      <SplitButton.Root>
+        <SplitButton.Action>Open draft</SplitButton.Action>
+        <SplitButton.Menu label="More draft actions" popupData={{ "data-place": "top-bar" }}>
+          <Menu.Item className={MENU_ITEM_CLASS}>Archive draft</Menu.Item>
+        </SplitButton.Menu>
+      </SplitButton.Root>,
+    );
+
+    await user.click(menuPart());
+    const menu = await screen.findByRole("menu");
+
+    expect(menu.dataset.place).toBe("top-bar");
+    expect(action().parentElement!.hasAttribute("data-place")).toBe(false);
   });
 });
 
@@ -389,6 +414,48 @@ describe("busy", () => {
   });
 });
 
+describe("onOpenChange", () => {
+  it("is called when the menu opens and when it closes", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    renderControl({ onOpenChange });
+
+    await user.click(menuPart());
+    await screen.findByRole("menu");
+
+    expect(onOpenChange.mock.calls).toEqual([[true]]);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+
+    expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it.each(["busy", "disabled"] as const)("is called with false when %s closes the menu", async (state) => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    const { rerender } = renderControl({ onOpenChange });
+    await user.click(menuPart());
+    await screen.findByRole("menu");
+
+    rerender({ onOpenChange, [state]: true });
+
+    await waitFor(() => {
+      expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
+    });
+  });
+
+  it("is not called at the first render", () => {
+    const onOpenChange = vi.fn();
+
+    renderControl({ onOpenChange });
+
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+});
+
 describe("disabled", () => {
   it("takes both parts out of the tab order, and does not open the menu", async () => {
     const user = userEvent.setup();
@@ -453,6 +520,38 @@ describe("focus recovery", () => {
 
     rerender({ present: false });
 
+    expect(onFocusLost).toHaveBeenCalledOnce();
+  });
+
+  it("calls onFocusLost when the control leaves the page at the end of a close, before focus is back on the menu part", async () => {
+    const user = userEvent.setup();
+    const onFocusLost = vi.fn();
+
+    function LeavesOnClose(): ReactNode {
+      const [present, setPresent] = useState(true);
+
+      return (
+        <Control
+          present={present}
+          onFocusLost={onFocusLost}
+          onOpenChange={(open) => {
+            if (!open) {
+              setPresent(false);
+            }
+          }}
+        />
+      );
+    }
+
+    render(<LeavesOnClose />);
+    await user.click(menuPart());
+    await screen.findByRole("menu");
+
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "More draft actions" })).toBeNull();
+    });
     expect(onFocusLost).toHaveBeenCalledOnce();
   });
 

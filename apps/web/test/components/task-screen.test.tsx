@@ -1,7 +1,7 @@
 import type { Diagnostic, FeedEvent, Frontmatter, TaskEntry, Transport, TransportReply } from "@tasma/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appAvailable } from "../../src/api/app";
 import { ICON_BUTTON_CLASS } from "../../src/components/control-classes";
 import { FIND_OPEN_WIDTHS } from "../../src/components/find-open-classes";
@@ -13,6 +13,7 @@ import { frame } from "../setup/notice-store";
 import {
   countReads,
   heldBack,
+  holdClosingPopup,
   openWithFeed,
   projectEvent,
   refusalReply,
@@ -1371,42 +1372,6 @@ describe("deleting the task", () => {
 
   function deletes(requests: readonly { method: string }[]): number {
     return requests.filter(({ method }) => method === "DELETE").length;
-  }
-
-  /**
-   * Holds the popup in the DOM after it closes until the returned function
-   * runs, as a browser does until its close motion ends. Every other popup
-   * reports no animation and closes one animation frame later.
-   */
-  function holdClosingPopup(popup: Element): () => Promise<void> {
-    let end = () => {};
-    Object.defineProperty(Element.prototype, "getAnimations", {
-      configurable: true,
-      value(this: Element) {
-        if (this !== popup || !this.hasAttribute("data-ending-style")) {
-          return [];
-        }
-
-        const finished = new Promise<void>((resolve) => {
-          end = resolve;
-        });
-        return [{ finished, pending: false, playState: "running" }];
-      },
-    });
-    onTestFinished(() => {
-      Reflect.deleteProperty(Element.prototype, "getAnimations");
-    });
-
-    return async () => {
-      // Base UI reads the animations an animation frame after the popup closes.
-      await frame();
-      await act(async () => {
-        end();
-        await new Promise((resolve) => {
-          setTimeout(resolve, 0);
-        });
-      });
-    };
   }
 
   it("offers a Task menu after Edit in the bar, holding Delete task alone", async () => {

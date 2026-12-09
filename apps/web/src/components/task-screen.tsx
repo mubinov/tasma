@@ -213,30 +213,23 @@ function useTaskChat(headingRef: RefObject<HTMLElement | null>): TaskChat {
  * the task has no step to act on, and returns the callback the step action
  * calls then. The find field and the editor take focus themselves, and the
  * step action moves it when one of its controls replaces the other.
- *
- * `shows` is a dependency only so that the effect clears the flag in the
- * render where the step action leaves, also when nothing else changes.
  */
-function useStepActionFocus(
-  action: StepAction | null,
-  shows: boolean,
-  headingRef: RefObject<HTMLElement | null>,
-): () => void {
+function useStepActionFocus(action: StepAction | null, headingRef: RefObject<HTMLElement | null>): () => void {
   const focusLostRef = useRef(false);
   const kind = action?.kind ?? null;
 
   useLayoutEffect(() => {
-    if (!focusLostRef.current) {
-      return;
-    }
-    focusLostRef.current = false;
-    if (kind === null && focusDropped()) {
+    if (focusLostRef.current && kind === null && focusDropped()) {
       focusInView(headingRef.current);
     }
-  }, [shows, kind, headingRef]);
+  }, [kind, headingRef]);
 
   return () => {
     focusLostRef.current = true;
+    // The flag lives for one commit: a swap inside the step action changes no dependency of the effect.
+    queueMicrotask(() => {
+      focusLostRef.current = false;
+    });
   };
 }
 
@@ -579,7 +572,7 @@ export function TaskScreen(): ReactNode {
       : { kind: "open", step: pendingStart.step, chat: pendingStart.restart }
     : step === null ? null : stepAction(step, chats);
   const actionShows = action !== null && draft === null && !find.open;
-  const actionFocusLost = useStepActionFocus(action, actionShows, headingRef);
+  const actionFocusLost = useStepActionFocus(action, headingRef);
   const startChat = useChatStart(tag, id);
   const [restartAsk, setRestartAsk] = useState<RestartAsk | null>(null);
   const restartOpenerRef = useRef<HTMLButtonElement>(null);
@@ -698,6 +691,7 @@ export function TaskScreen(): ReactNode {
                         tag={tag}
                         id={id}
                         action={action}
+                        workflowStep={workflow?.steps.find(({ name }) => name === action.step)}
                         chatShown={action.kind === "open" && action.chat === chat}
                         menuRef={restartOpenerRef}
                         onRestart={(restartStep, restartChat) => {

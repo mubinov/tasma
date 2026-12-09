@@ -29,6 +29,7 @@ import { createAppQueryClient } from "../src/api/client";
 import { FeedSubscriber } from "../src/components/feed-subscriber";
 import { tagOf } from "../src/lib/board";
 import { createAppRouter, type RouterContext } from "../src/routes";
+import { frame } from "./setup/notice-store";
 
 /**
  * Replaces matchMedia with one whose answer can be changed mid-test. jsdom's
@@ -96,6 +97,42 @@ export function stubAnimations() {
   onTestFinished(() => {
     Reflect.deleteProperty(Element.prototype, "getAnimations");
   });
+}
+
+/**
+ * Holds the popup in the DOM after it closes until the returned function
+ * runs, as a browser does until its close motion ends. Every other popup
+ * reports no animation and closes one animation frame later.
+ */
+export function holdClosingPopup(popup: Element): () => Promise<void> {
+  let end = () => {};
+  Object.defineProperty(Element.prototype, "getAnimations", {
+    configurable: true,
+    value(this: Element) {
+      if (this !== popup || !this.hasAttribute("data-ending-style")) {
+        return [];
+      }
+
+      const finished = new Promise<void>((resolve) => {
+        end = resolve;
+      });
+      return [{ finished, pending: false, playState: "running" }];
+    },
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(Element.prototype, "getAnimations");
+  });
+
+  return async () => {
+    // Base UI reads the animations an animation frame after the popup closes.
+    await frame();
+    await act(async () => {
+      end();
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+  };
 }
 
 /** What a stub observer reports for a target: its box, and whether it meets the root. */
