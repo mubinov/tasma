@@ -172,7 +172,7 @@ const DAEMON_STATUS = {
   "already-answered": 409,
   "chat-not-current": 409,
   "chat-agent-differs": 409,
-  // The task or the project cannot have a chat started until the user changes it.
+  // The task or the project cannot have a chat started, or its files listed, until the user changes it.
   "task-has-no-workflow": 409,
   "step-stale": 409,
   "project-has-no-folder": 409,

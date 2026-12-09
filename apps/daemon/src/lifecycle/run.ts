@@ -42,6 +42,8 @@ import { configRoutes } from "../config/routes.js";
 import { createFeed, type Publish } from "../events/feed.js";
 import { type Rescans, startRescans } from "../events/rescan.js";
 import { eventRoutes } from "../events/routes.js";
+import { createFileLister } from "../files/lister.js";
+import { fileRoutes } from "../files/routes.js";
 import { causeOf } from "../http/failure.js";
 import { createDaemonServer } from "../http/server.js";
 import { createProjectHost } from "../projects/host.js";
@@ -314,8 +316,10 @@ export async function startDaemon(options: {
   });
   const setup = createSetupChecks({ root, host, adapters, env });
   const installer = createSkillInstaller({ adapters, env });
+  const lister = createFileLister();
   const entries = [
     ...projectRoutes(host, writes, chats),
+    ...fileRoutes({ root, host, lister }),
     ...taskRoutes(host, { writes, chats }),
     ...chatRoutes(chats, runner, starts),
     ...attachmentRoutes({ root }),
@@ -342,11 +346,12 @@ export async function startDaemon(options: {
     connections.closeAfterEachReply();
     feed.close();
     chats.close();
-    // Before the drain, so that a start, a setup read that waits for the login shell
-    // or a skill install does not hold it.
+    // Before the drain, so that a start, a setup read that waits for the login shell,
+    // a skill install or the walk of a file list does not hold it.
     runner.stopStarts();
     setup.stop();
     installer.stop();
+    lister.stop();
     await drain(server, drainMs);
     // The daemon never calls process.exit, so an agent process or an index left
     // open would hold its pipes or its watch handle and the process would never

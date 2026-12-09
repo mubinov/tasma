@@ -74,6 +74,20 @@ export type ProjectChange = {
  */
 export type ProjectRename = { tag: string };
 
+/** The files of the folder of a project that the rules of `.gitignore` keep. */
+export type ProjectFiles = {
+  /** The `path` of the project that the daemon read; a chat stores the same path in `folder`. */
+  folder: string;
+  /** Relative to `folder`, with `/` between names: breadth first, by code unit in a folder. */
+  files: string[];
+  /**
+   * `files` stops before the last file: the folder holds more files than the
+   * cap, or their paths take more bytes than the limit, or the walk ended at
+   * its time limit or at a stop of the daemon and `files` is empty.
+   */
+  truncated: boolean;
+};
+
 export type Project = ProjectSummary & {
   config: Config;
   /**

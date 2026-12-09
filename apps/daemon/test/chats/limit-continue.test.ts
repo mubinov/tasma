@@ -60,6 +60,8 @@ type World = {
   clock: { set(time: number): void; reads(): number };
   /** How many times the module read the setting. */
   settingReads(): number;
+  /** How many scans of the chats ended, with a result or with a failure. */
+  scans(): number;
 };
 
 type WorldOptions = {
@@ -97,6 +99,7 @@ async function world(options: WorldOptions = {}): Promise<World> {
   let time = AT;
   let reads = 0;
   let settings = 0;
+  let scans = 0;
   const sent: Sent[] = [];
   const errors: string[] = [];
   const parts = {
@@ -106,8 +109,10 @@ async function world(options: WorldOptions = {}): Promise<World> {
     errors,
     clock: { set: (next: number) => (time = next), reads: () => reads },
     settingReads: () => settings,
+    scans: () => scans,
   };
   const real = chatScan({ root, host, chats }).scan;
+  const scan = options.scan?.(() => real(), parts) ?? (() => real());
   const enabled = options.enabled?.(root) ?? (async () => true);
   const continues = createLimitContinue({
     chats: options.chats?.(chats) ?? chats,
@@ -118,7 +123,10 @@ async function world(options: WorldOptions = {}): Promise<World> {
         await live.append({ kind: "user", text: input.text, client: input.client });
       },
     },
-    scan: options.scan?.(() => real(), parts) ?? (() => real()),
+    scan: () =>
+      scan().finally(() => {
+        scans += 1;
+      }),
     enabled: () => {
       settings += 1;
       return enabled();
@@ -140,8 +148,13 @@ async function world(options: WorldOptions = {}): Promise<World> {
   return { ...parts, continues };
 }
 
-/** Waits until the module has begun `count` more checks, so the check before the last one has ended. */
+/**
+ * Waits until the start scan has ended and the module has begun `count` more
+ * checks, so the check before the last one has ended. A check that begins
+ * during the start scan has no due time from that scan.
+ */
 async function checks(world: World, count = 2): Promise<void> {
+  await until(() => world.scans() > 0, "the start scan");
   const from = world.clock.reads();
   await until(() => world.clock.reads() >= from + count, `${count} checks`);
 }

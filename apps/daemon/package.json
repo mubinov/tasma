@@ -20,6 +20,7 @@
     "@agentclientprotocol/sdk": "catalog:",
     "@tasma/engine": "workspace:*",
     "@tasma/protocol": "workspace:*",
+    "ignore": "catalog:",
     "yaml": "catalog:",
     "zod": "catalog:"
   },

@@ -87,6 +87,18 @@ const invocations: Invocation[] = [
     body: { tag: "NEW" },
   },
   {
+    name: "listProjectFiles",
+    send: (client) => client.listProjectFiles("SAGA"),
+    method: "GET",
+    path: "/projects/SAGA/files",
+  },
+  {
+    name: "listProjectFiles with a tag that needs encoding",
+    send: (client) => client.listProjectFiles("a b?"),
+    method: "GET",
+    path: "/projects/a%20b%3F/files",
+  },
+  {
     // The one route that takes a path in its query rather than a tag in its
     // path, so the separators travel encoded.
     name: "resolveProject",

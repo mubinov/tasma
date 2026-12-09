@@ -85,7 +85,15 @@ export type {
 export { DAEMON_NAME, ofAnotherUser } from "./health.js";
 export type { Health } from "./health.js";
 export { printable } from "./printable.js";
-export type { Config, Project, ProjectChange, ProjectInput, ProjectRename, ProjectSummary } from "./project.js";
+export type {
+  Config,
+  Project,
+  ProjectChange,
+  ProjectFiles,
+  ProjectInput,
+  ProjectRename,
+  ProjectSummary,
+} from "./project.js";
 export { buildPath, OPEN_ROUTES, routes, UNSAFE_IN_SEGMENT } from "./routes.js";
 export type {
   ChatEventsQuery,

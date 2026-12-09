@@ -7,7 +7,9 @@
     // not whatever is installed at the workspace root. tsconfig.test.json takes
     // these options and adds the test files to them. The Vite entry declares
     // `import.meta.glob`.
-    "types": ["node", "vite/types/import-meta.d.ts"]
+    "types": ["node", "vite/types/import-meta.d.ts"],
+    // src/files/child.ts imports list.ts by its .ts path, the path Node runs in the tests.
+    "allowImportingTsExtensions": true
   },
   "include": ["src"]
 }

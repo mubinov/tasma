@@ -7,10 +7,9 @@
 // of the chat before its first prompt.
 
 import { randomUUID } from "node:crypto";
-import { stat } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RequestPermissionRequest, SessionConfigOption } from "@agentclientprotocol/sdk";
-import { readProjectDeclaration, TaskStoreError } from "@tasma/engine";
+import { TaskStoreError } from "@tasma/engine";
 import type {
   AgentCommandsStore,
   AgentDefaultsStore,
@@ -50,6 +49,7 @@ import { readShellEnv } from "../agents/shell-env.js";
 import type { ShellEnv } from "../agents/shell-env.js";
 import type { Publish } from "../events/feed.js";
 import { causeOf, DaemonError } from "../http/failure.js";
+import { isDirectory, projectFolder } from "../projects/folder.js";
 import type { AgentLimits } from "./agent-limits.js";
 import {
   AGENT_STEP_IDLE_MS,
@@ -382,14 +382,6 @@ type Run = RunningChat & {
    */
   turnEnded: (() => void) | undefined;
 };
-
-async function isDirectory(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
-}
 
 function cleanExit(end: AgentEnd): boolean {
   return !("error" in end) && end.code === 0;
@@ -1465,8 +1457,8 @@ export function createChatRunner(options: {
   async function startSetup(tag: string, agent: ChatAgent): Promise<{ adapter: AgentAdapter; path: string }> {
     const adapter = adapters.find((one) => one.agent === agent);
     if (adapter === undefined) throw new ChatStartRefusal("agent-not-supported", cannotRun(agent));
-    const { path } = await readProjectDeclaration({ project: tag, root });
-    if (path === undefined || !(await isDirectory(path))) {
+    const path = await projectFolder(tag, root);
+    if (path === undefined) {
       throw new ChatStartRefusal("project-has-no-folder", `project ${tag} has no folder for an agent to work in`);
     }
     return { adapter, path };

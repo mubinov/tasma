@@ -2,11 +2,14 @@
 import { argv, env, stderr, stdout } from "node:process";
 import { DAEMON_NAME } from "@tasma/protocol";
 import { AGENT_MODE } from "./agents/adapter.js";
+import { FILES_MODE, serveFileList } from "./files/child.js";
 import { AGENT_ADAPTERS, runDaemon } from "./lifecycle/run.js";
 
 const args = argv.slice(2);
 
-if (args[0] === AGENT_MODE) {
+if (args[0] === FILES_MODE) {
+  await serveFileList(process.stdin, stdout);
+} else if (args[0] === AGENT_MODE) {
   const served = AGENT_ADAPTERS.filter((adapter) => adapter.serve !== undefined);
   // One name and nothing after it: each adapter reads `--version` anywhere in argv,
   // and the Claude adapter also `-v` and `--cli`.
