@@ -1,4 +1,4 @@
-import { CHAT_START, foldChat, type ChatEntry, type ChatEvent } from "@tasma/protocol";
+import { CHAT_START, foldChat, type AcpObject, type ChatEntry, type ChatEvent } from "@tasma/protocol";
 import { describe, expect, it } from "vitest";
 import {
   CHAT_VIEW_START,
@@ -1413,6 +1413,82 @@ describe("foldChatEntries: commands", () => {
     const view = foldEvents([commandsUpdate(REVIEW)]);
 
     expect(view.messages).toEqual([]);
+  });
+});
+
+describe("foldChatEntries: usage", () => {
+  function usageUpdate(fields: AcpObject): ChatEvent {
+    return agentUpdate({ sessionUpdate: "usage_update", ...fields });
+  }
+
+  const CODEX_LAST_USED: Readonly<Record<string, number>> = {
+    "Codex command": 20_588,
+    "Codex read": 20_838,
+    "Codex edit": 20_996,
+    "Codex permission": 22_338,
+    "Codex question": 22_520,
+    "Codex async question": 23_104,
+  };
+
+  it("starts with no usage", () => {
+    expect(CHAT_VIEW_START.usage).toBeNull();
+  });
+
+  it("takes the used and the size of the usage_update of the Claude log, with no other field", () => {
+    expect(foldChatEntries(CHAT_VIEW_START, TEXT_LOG).usage).toStrictEqual({ used: 18342, size: 200000 });
+  });
+
+  it.each(Object.entries(CODEX_FIXTURES))("takes the last usage_update of the %s log", (name, entries) => {
+    const used = CODEX_LAST_USED[name];
+
+    expect(foldChatEntries(CHAT_VIEW_START, entries).usage).toStrictEqual({ used, size: 258_400 });
+  });
+
+  it("replaces the value with each later update, also with a smaller used after a compaction", () => {
+    const view = foldEvents([usageUpdate({ used: 150_000, size: 200_000 }), usageUpdate({ used: 0, size: 200_000 })]);
+    const later = foldEvents([usageUpdate({ used: 30_000, size: 1_000_000 })], view);
+
+    expect(view.usage).toStrictEqual({ used: 0, size: 200_000 });
+    expect(later.usage).toStrictEqual({ used: 30_000, size: 1_000_000 });
+  });
+
+  it("ignores the cost and the _meta of an update", () => {
+    const view = foldEvents([
+      usageUpdate({ used: 9000, size: 200_000, cost: { amount: 0.12, currency: "USD" }, _meta: { model: "model-a" } }),
+    ]);
+
+    expect(view.usage).toStrictEqual({ used: 9000, size: 200_000 });
+  });
+
+  it.each([
+    ["no size", { used: 10 }],
+    ["no used", { size: 100 }],
+    ["a size of 0", { used: 10, size: 0 }],
+    ["a negative size", { used: 10, size: -100 }],
+    ["a negative used", { used: -1, size: 100 }],
+    ["a used that is not a whole number", { used: 1.5, size: 100 }],
+    ["a size that is not a whole number", { used: 10, size: 100.5 }],
+    ["a used that is a string", { used: "10", size: 100 }],
+    ["a size that is a string", { used: 10, size: "100" }],
+    ["a used that is null", { used: null, size: 100 }],
+  ] satisfies [string, AcpObject][])("changes nothing for an update with %s", (_name, fields) => {
+    const before = foldEvents([usageUpdate({ used: 5, size: 50 })]);
+
+    expect(foldEvents([usageUpdate(fields)]).usage).toBeNull();
+    expect(foldEvents([usageUpdate(fields)], before).usage).toBe(before.usage);
+  });
+
+  it("keeps the value through the entries that are not a usage_update", () => {
+    const before = foldEvents([usageUpdate({ used: 5, size: 50 })]);
+    const view = foldEvents([
+      userMessage("Go on."),
+      textChunk("Done."),
+      agentUpdate({ sessionUpdate: "session_info_update", title: "Rename" }),
+      agentUpdate({ used: 7, size: 70 }),
+      turnEnd(),
+    ], before);
+
+    expect(view.usage).toBe(before.usage);
   });
 });
 

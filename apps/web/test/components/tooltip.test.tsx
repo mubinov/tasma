@@ -1,7 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it } from "vitest";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
+import { afterEach, describe, expect, it } from "vitest";
 import { Tooltip } from "../../src/components/tooltip";
+import { useNoticeStore } from "../../src/store/notices";
+import { frame } from "../setup/notice-store";
 
 // Above the 600 ms open delay of a hover.
 const PAST_HOVER_DELAY = { timeout: 1500 };
@@ -164,4 +166,196 @@ it.each([
   await new Promise((resolve) => setTimeout(resolve, PAST_HOVER_MS));
   expect(screen.queryByText("Full destination") !== null).toBe(allowed);
   expect(asked).toBe(2);
+});
+
+describe("pressable", () => {
+  const HINT = "84k of 200k tokens used";
+
+  function PressableExample() {
+    return (
+      <>
+        <Tooltip content={HINT} pressable={{ spoken: HINT }}>
+          <button type="button">42% context</button>
+        </Tooltip>
+        <button type="button">After</button>
+      </>
+    );
+  }
+
+  function trigger(): HTMLElement {
+    return screen.getByRole("button", { name: "42% context" });
+  }
+
+  function announced(): string[] {
+    return useNoticeStore.getState().announced.map(({ words }) => words);
+  }
+
+  async function hold(user: UserEvent): Promise<HTMLElement> {
+    await user.click(trigger());
+    return screen.findByText(HINT, undefined, AT_ONCE);
+  }
+
+  it("opens and holds the hint on a click, and closes it on a second click", async () => {
+    const user = userEvent.setup();
+    render(<PressableExample />);
+
+    const popup = await hold(user);
+    movePointer(trigger(), document.body);
+    await settle();
+    expect(popup.isConnected).toBe(true);
+
+    await user.click(trigger());
+    await waitFor(() => {
+      expect(screen.queryByText(HINT)).toBeNull();
+    });
+  });
+
+  it("keeps the hint closed past the hover delay after a second click and a pointer move", async () => {
+    const user = userEvent.setup();
+    render(<PressableExample />);
+
+    await user.hover(trigger());
+    await screen.findByText(HINT, undefined, PAST_HOVER_DELAY);
+    await user.click(trigger());
+    await user.click(trigger());
+    await user.pointer({ target: trigger(), coords: { clientX: 3, clientY: 3 } });
+
+    await new Promise((resolve) => setTimeout(resolve, PAST_HOVER_MS));
+    expect(screen.queryByText(HINT)).toBeNull();
+  });
+
+  it.each([["Enter", "{Enter}"], ["Space", " "]])("holds and releases the hint with %s on the focused trigger", async (_name, key) => {
+    const user = userEvent.setup();
+    render(<PressableExample />);
+
+    await user.tab();
+    await screen.findByText(HINT, undefined, AT_ONCE);
+    await user.keyboard(key);
+    await waitFor(() => {
+      expect(announced()).toEqual([HINT]);
+    });
+    expect(screen.getByText(HINT)).toBeDefined();
+
+    await user.keyboard(key);
+    await waitFor(() => {
+      expect(screen.queryByText(HINT)).toBeNull();
+    });
+    expect(document.activeElement).toBe(trigger());
+  });
+
+  it("closes a held hint on Escape", async () => {
+    const user = userEvent.setup();
+    render(<PressableExample />);
+
+    await hold(user);
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => {
+      expect(screen.queryByText(HINT)).toBeNull();
+    });
+  });
+
+  it("closes a held hint on a press outside the trigger and the hint", async () => {
+    const user = userEvent.setup();
+    render(<PressableExample />);
+
+    await hold(user);
+    await user.click(document.body);
+
+    await waitFor(() => {
+      expect(screen.queryByText(HINT)).toBeNull();
+    });
+  });
+
+  it("closes a held hint when the focus leaves the trigger", async () => {
+    const user = userEvent.setup();
+    render(<PressableExample />);
+
+    await hold(user);
+    await user.tab();
+
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "After" }));
+    await waitFor(() => {
+      expect(screen.queryByText(HINT)).toBeNull();
+    });
+  });
+
+  it("keeps a held hint and the focus of the trigger on a press on the hint", async () => {
+    const user = userEvent.setup();
+    render(<PressableExample />);
+
+    const popup = await hold(user);
+    await user.click(popup);
+
+    await settle();
+    expect(popup.isConnected).toBe(true);
+    expect(document.activeElement).toBe(trigger());
+  });
+
+  it("opens on hover a hint that closes when the pointer leaves", async () => {
+    const user = userEvent.setup();
+    render(<PressableExample />);
+
+    await user.hover(trigger());
+    await screen.findByText(HINT, undefined, PAST_HOVER_DELAY);
+    movePointer(trigger(), document.body);
+
+    await waitFor(() => {
+      expect(screen.queryByText(HINT)).toBeNull();
+    });
+  });
+
+  it("keeps a hover hint while the pointer moves from the trigger onto the hint", async () => {
+    const user = userEvent.setup();
+    render(<PressableExample />);
+
+    await user.hover(trigger());
+    const popup = await screen.findByText(HINT, undefined, PAST_HOVER_DELAY);
+    movePointer(trigger(), popup);
+
+    await settle();
+    expect(popup.isConnected).toBe(true);
+  });
+
+  it("announces the hint once on a click on a closed hint", async () => {
+    const user = userEvent.setup();
+    render(<PressableExample />);
+
+    await hold(user);
+
+    await waitFor(() => {
+      expect(announced()).toEqual([HINT]);
+    });
+    await frame();
+    expect(announced()).toEqual([HINT]);
+  });
+
+  it("announces nothing on focus, and the hint once on Enter after it", async () => {
+    const user = userEvent.setup();
+    render(<PressableExample />);
+
+    await user.tab();
+    await screen.findByText(HINT, undefined, AT_ONCE);
+    await frame();
+    expect(announced()).toEqual([]);
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(announced()).toEqual([HINT]);
+    });
+  });
+
+  it("announces nothing on a press that closes the hint", async () => {
+    const user = userEvent.setup();
+    render(<PressableExample />);
+
+    await hold(user);
+    await waitFor(() => {
+      expect(announced()).toEqual([HINT]);
+    });
+    await user.click(trigger());
+
+    await frame();
+    expect(announced()).toEqual([HINT]);
+  });
 });

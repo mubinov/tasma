@@ -7,7 +7,7 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import type { Chat, ChatEntry, ChatEvent, Diagnostic, TransportRequest } from "@tasma/protocol";
+import type { AcpObject, Chat, ChatEntry, ChatEvent, Diagnostic, TransportRequest } from "@tasma/protocol";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef, useState, type ReactNode } from "react";
@@ -364,6 +364,94 @@ it("shows the state of a chat that is not marked when only its busy time changes
   log.answer(3, { cursor: 4, entries: chatEntries([turnEnd()], 4) });
   await waitFor(() => {
     expect(within(header()).queryByText("Needs you")).toBeNull();
+  });
+});
+
+describe("the context indicator", () => {
+  function usage(used: number, fields: AcpObject = { size: 200_000 }): ChatEvent {
+    return agentUpdate({ sessionUpdate: "usage_update", used, ...fields });
+  }
+
+  const INDICATOR = { name: /context used$/u };
+
+  function indicator(): HTMLElement | null {
+    return within(header()).queryByRole("button", INDICATOR);
+  }
+
+  it("shows the indicator after the state mark when the log has a usage_update", async () => {
+    await renderPanel(logOf(TEXT_LOG));
+
+    const shown = await within(header()).findByRole("button", { name: "9% context used" });
+    expect(shown.textContent).toBe("9% context");
+    expect(shown.previousElementSibling?.textContent).toBe("Needs you");
+  });
+
+  it.each<[string, readonly ChatEvent[]]>([
+    ["before the first usage_update", [userMessage("Build."), turnEnd()]],
+    ["for a usage_update with no size", [userMessage("Build."), usage(10, {}), turnEnd()]],
+  ])("shows no indicator %s", async (_case, events) => {
+    await renderPanel(logOf(chatEntries(events)));
+    await waitFor(() => {
+      expect(statusLine().textContent).toBe("");
+    });
+
+    expect(within(header()).getByText("Needs you")).toBeTruthy();
+    expect(indicator()).toBeNull();
+  });
+
+  it("shows no indicator while the thread does not show", async () => {
+    const entries = chatEntries([userMessage("Build."), usage(18_342), textChunk("Built."), turnEnd()]);
+    const log = stubChatLog({ [chatPath()]: successReply(chatRecord({ seq: 4 })) });
+    await renderPanel(log);
+    await readStarted(log, eventsPath(0));
+
+    log.answer(0, { cursor: 2, entries: entries.slice(0, 2) });
+    await readStarted(log, eventsPath(2));
+    expect(statusLine().textContent).toBe("Loading the chat");
+    expect(indicator()).toBeNull();
+
+    log.answer(2, { cursor: 4, entries: entries.slice(2) });
+    expect(await within(header()).findByRole("button", { name: "9% context used" })).toBeTruthy();
+  });
+
+  it("changes the number when a new usage_update comes", async () => {
+    const log = stubChatLog({ [chatPath()]: successReply(chatRecord({ seq: 2 })) });
+    await renderPanel(log);
+    await readStarted(log, eventsPath(0));
+    log.answer(0, { cursor: 2, entries: chatEntries([userMessage("Build."), usage(18_342)]) });
+    expect(await within(header()).findByRole("button", { name: "9% context used" })).toBeTruthy();
+
+    log.answer(2, { cursor: 3, entries: chatEntries([usage(84_000)], 3) });
+
+    expect(await within(header()).findByRole("button", { name: "42% context used" })).toBeTruthy();
+    expect(within(header()).getAllByRole("button", INDICATOR)).toHaveLength(1);
+  });
+
+  it("shows the indicator also when the header shows no state mark", async () => {
+    await renderPanel(logOf(chatEntries([userMessage("Build."), usage(18_342), turnEnd()])), { marked: false });
+
+    expect(await within(header()).findByRole("button", { name: "9% context used" })).toBeTruthy();
+    expect(within(header()).queryByText("Needs you")).toBeNull();
+  });
+
+  it("moves the focus to the heading when a focused indicator goes away on a reset", async () => {
+    const log = stubChatLog({ [chatPath()]: successReply(chatRecord({ seq: 3 })) });
+    await renderPanel(log);
+    await readStarted(log, eventsPath(0));
+    log.answer(0, { cursor: 3, entries: chatEntries([userMessage("Build."), usage(18_342), turnEnd()]) });
+    const shown = await within(header()).findByRole("button", { name: "9% context used" });
+    act(() => {
+      shown.focus();
+    });
+    await readStarted(log, eventsPath(3));
+    log.replies[chatPath()] = successReply(chatRecord({ seq: 1 }));
+
+    log.answer(3, { reset: true, cursor: 0 });
+
+    await waitFor(() => {
+      expect(indicator()).toBeNull();
+    });
+    expect(document.activeElement).toBe(heading());
   });
 });
 

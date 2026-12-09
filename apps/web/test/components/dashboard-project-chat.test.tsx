@@ -19,6 +19,7 @@ import {
   stubDashboard,
   stubLayout,
 } from "../dashboard-fixtures";
+import { chatEntries, TEXT_LOG, turnEnd, userMessage } from "../chat-fixtures";
 import { heldBack, pathsBeforeFeed, refusalReply, stubAnimations, stubThreadDom, successReply } from "../helpers";
 import { stubWindowWidth } from "../setup/match-media";
 import { frame } from "../setup/notice-store";
@@ -255,6 +256,56 @@ describe("the open chat of a project", () => {
 
     expect(router.state.location.search).toEqual({ task: undefined, tag: undefined, chat: undefined });
     expect(screen.getByText("Select a chat in the list.")).toBeTruthy();
+  });
+});
+
+describe("the context indicator of a chat of a project", () => {
+  const INDICATOR = { name: /context used$/u };
+
+  function stateLine(): HTMLElement {
+    return projectHeading().nextElementSibling as HTMLElement;
+  }
+
+  it("shows the indicator after the state when the log has a usage_update", async () => {
+    const stub = projectDaemon();
+    await renderDashboard(stub, PROJECT_OPEN_PATH);
+
+    stub.answer(0, { cursor: TEXT_LOG.length, entries: [...TEXT_LOG] });
+
+    const indicator = await within(stateLine()).findByRole("button", { name: "9% context used" });
+    expect(indicator.previousElementSibling?.textContent).toBe("Needs you");
+  });
+
+  it("shows no indicator before the first usage_update", async () => {
+    const stub = projectDaemon();
+    await renderDashboard(stub, PROJECT_OPEN_PATH);
+
+    stub.answer(0, { cursor: 2, entries: chatEntries([userMessage("Clean up."), turnEnd()]) });
+
+    expect(await screen.findByRole("log")).toBeTruthy();
+    expect(screen.queryByRole("button", INDICATOR)).toBeNull();
+    expect(stateLine().textContent).toBe("Claude · Chat 2Needs you");
+  });
+
+  it("moves the focus to the heading when a focused indicator goes away on a reset", async () => {
+    const stub = projectDaemon();
+    await renderDashboard(stub, PROJECT_OPEN_PATH);
+    stub.answer(0, { cursor: TEXT_LOG.length, entries: [...TEXT_LOG] });
+    const indicator = await screen.findByRole("button", { name: "9% context used" });
+    act(() => {
+      indicator.focus();
+    });
+    await waitFor(() => {
+      expect(stub.readsOf(projectEventsPath(TEXT_LOG.length))).toBe(1);
+    });
+    stub.replies[projectChatPath()] = successReply(projectChatRecord({ title: "Remove all drafts", seq: 1 }));
+
+    stub.answer(TEXT_LOG.length, { reset: true, cursor: 0 });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", INDICATOR)).toBeNull();
+    });
+    expect(document.activeElement).toBe(projectHeading());
   });
 });
 

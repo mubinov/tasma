@@ -22,6 +22,7 @@ import {
   type ChatPlace,
 } from "../api/queries";
 import { applyPending, tagOf, type TaskWrite } from "../lib/board";
+import type { ChatUsage } from "../lib/chat-fold";
 import { chatKey, chatListItems, markableChat, sameChat, type OpenChat } from "../lib/chat-list-announcements";
 import { chatAgentName, isChatMissing } from "../lib/chat-messages";
 import type { FinalFocus } from "../lib/final-focus";
@@ -38,6 +39,7 @@ import { useNoticeStore } from "../store/notices";
 import { MarkInactiveItem } from "./chat-list-item";
 import { ChatBody, HeaderStateMark } from "./chat-panel";
 import { ChatsLink } from "./chats-link";
+import { ContextIndicator } from "./context-indicator";
 import { BUTTON_CLASS, CHAT_COLUMN_CLASS, ICON_BUTTON_CLASS, MENU_ITEM_CLASS, POPUP_CLASS, POSITIONER_CLASS } from "./control-classes";
 import { NewChat } from "./new-chat";
 import { RestartDialog } from "./restart-dialog";
@@ -170,7 +172,7 @@ function useStepItems(tag: string, task: string, chat: number): StepItems {
 type RestartAsk = { tag: string; id: string; step: string; chat: number; open: boolean };
 
 /** The log state of the transcript of the chat of `key`. */
-type ChatLog = { key: string; busy: boolean; threadShown: boolean };
+type ChatLog = { key: string; busy: boolean; threadShown: boolean; usage: ChatUsage | null };
 
 type ChatSideProps = Pick<DashboardChatProps, "wide" | "headingRef" | "onBack"> & {
   open: OpenChat;
@@ -207,7 +209,9 @@ function ChatSide({ open, listed, wide, headingRef, onBack }: ChatSideProps): Re
   }
 
   // A log that has not caught up says nothing of the chat.
-  const busy = log !== null && log.key === openKey && log.threadShown ? log.busy : null;
+  const shownLog = log !== null && log.key === openKey && log.threadShown ? log : null;
+  const busy = shownLog?.busy ?? null;
+  const usage = shownLog?.usage ?? null;
 
   if (found !== undefined && found !== lastFound) {
     setLastFound(found);
@@ -249,6 +253,7 @@ function ChatSide({ open, listed, wide, headingRef, onBack }: ChatSideProps): Re
               <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                 <span className="text-subtle">{chatLine(item)}</span>
                 {item.status !== undefined && <HeaderStateMark status={item.status} />}
+                {usage !== null && <ContextIndicator usage={usage} onFocusLost={focusHeading} />}
               </p>
             )}
           </div>
@@ -290,7 +295,9 @@ function ChatSide({ open, listed, wide, headingRef, onBack }: ChatSideProps): Re
         chat={chat}
         headingRef={headingRef}
         onLog={(next) => {
-          setLog(next === null ? null : { key: openKey, busy: next.busy, threadShown: next.threadShown });
+          setLog(next === null
+            ? null
+            : { key: openKey, busy: next.busy, threadShown: next.threadShown, usage: next.usage });
         }}
         lineClassName={CHAT_COLUMN_CLASS}
       />

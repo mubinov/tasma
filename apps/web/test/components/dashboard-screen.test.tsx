@@ -20,7 +20,7 @@ import { STEP_ACTION_SELECTOR } from "../../src/lib/step-action";
 import { useChatDraftStore } from "../../src/store/chat-drafts";
 import { useNoticeStore } from "../../src/store/notices";
 import { useUiStore } from "../../src/store/ui";
-import { chatPath, chatRecord, projectChatPath, projectChatRecord, projectEventsPath } from "../chat-daemon";
+import { chatPath, chatRecord, eventsPath, projectChatPath, projectChatRecord, projectEventsPath } from "../chat-daemon";
 import { chatEntries, modeOption, optionsUpdate, TEXT_LOG, turnEnd, userMessage } from "../chat-fixtures";
 import {
   chatHeading,
@@ -744,6 +744,67 @@ describe("the header", () => {
     await renderDashboard(stubDashboard(), OPEN_PATH);
 
     expect(chatStatusLine().className).toContain("max-w-[44rem]");
+  });
+
+  describe("the context indicator", () => {
+    const INDICATOR = { name: /context used$/u };
+
+    it("shows the indicator after the state of a chat whose log has a usage_update", async () => {
+      const stub = stubDashboard();
+      await renderDashboard(stub, OPEN_PATH);
+
+      stub.answer(0, { cursor: TEXT_LOG.length, entries: [...TEXT_LOG] });
+
+      const line = chatHeading().nextElementSibling as HTMLElement;
+      const indicator = await within(line).findByRole("button", { name: "9% context used" });
+      expect(indicator.previousElementSibling?.textContent).toBe("Needs you");
+    });
+
+    it("shows the indicator of a chat whose item has no state", async () => {
+      const stub = stubDashboard({ [chatPath(1)]: successReply(chatRecord({ chat: 1, step: "dev:research" })) });
+      stub.serve(0, { cursor: TEXT_LOG.length, entries: [...TEXT_LOG] }, 1);
+
+      await renderDashboard(stub, "/?task=SAGA-3&chat=1");
+
+      const line = chatHeading().nextElementSibling as HTMLElement;
+      expect(await within(line).findByRole("button", { name: "9% context used" })).toBeTruthy();
+      expect(line.firstElementChild?.textContent).toBe("Claude · dev:research · Chat 1");
+    });
+
+    it("shows no indicator before the first usage_update", async () => {
+      const stub = stubDashboard();
+      await renderDashboard(stub, OPEN_PATH);
+
+      stub.answer(0, { cursor: 2, entries: chatEntries([userMessage("Build."), turnEnd()]) });
+
+      await waitFor(() => {
+        expect(screen.getByRole("log")).toBeTruthy();
+        expect(chatStatusLine().textContent).toBe("");
+      });
+      expect(screen.queryByRole("button", INDICATOR)).toBeNull();
+      expect(chatHeading().nextElementSibling?.textContent).toBe("Claude · dev:review · Chat 2Needs you");
+    });
+
+    it("moves the focus to the heading when a focused indicator goes away on a reset", async () => {
+      const stub = stubDashboard();
+      await renderDashboard(stub, OPEN_PATH);
+      stub.answer(0, { cursor: TEXT_LOG.length, entries: [...TEXT_LOG] });
+      const indicator = await screen.findByRole("button", { name: "9% context used" });
+      act(() => {
+        indicator.focus();
+      });
+      await waitFor(() => {
+        expect(stub.readsOf(eventsPath(TEXT_LOG.length))).toBe(1);
+      });
+      stub.replies[chatPath()] = successReply(chatRecord({ step: "dev:review", seq: 1 }));
+
+      stub.answer(TEXT_LOG.length, { reset: true, cursor: 0 });
+
+      await waitFor(() => {
+        expect(screen.queryByRole("button", INDICATOR)).toBeNull();
+      });
+      expect(document.activeElement).toBe(chatHeading());
+    });
   });
 });
 

@@ -10,7 +10,12 @@ export type ChatView = {
   options: readonly ChatOption[];
   /** The commands and the skills of the agent, from the last `available_commands_update`. */
   commands: readonly ChatCommand[];
+  /** The context window, from the last valid `usage_update`. Null before the first one. */
+  usage: ChatUsage | null;
 };
+
+/** Token counts: `used` of the context window of `size`. */
+export type ChatUsage = { used: number; size: number };
 
 /** A Claude name has no `/`, and a Codex skill has the name `$<skill>`. */
 export type ChatCommand = { name: string; description: string; hint?: string };
@@ -167,7 +172,14 @@ export type ChatNotice
     | { kind: "resumed" }
     | { kind: "continued-outside"; where: ChatOutside };
 
-export const CHAT_VIEW_START: ChatView = { seq: 0, fold: CHAT_START, messages: [], options: [], commands: [] };
+export const CHAT_VIEW_START: ChatView = {
+  seq: 0,
+  fold: CHAT_START,
+  messages: [],
+  options: [],
+  commands: [],
+  usage: null,
+};
 
 /**
  * One entry as the fold applies it: the list it changes, whether a turn ran
@@ -207,7 +219,7 @@ const CODEX_OTHER_CHOICE = "None of the above";
  * skipped.
  */
 export function foldChatEntries(view: ChatView, entries: readonly ChatEntry[]): ChatView {
-  let { seq, fold, options, commands } = view;
+  let { seq, fold, options, commands, usage } = view;
   let messages: ChatMessage[] | undefined;
 
   for (const entry of entries) {
@@ -218,11 +230,25 @@ export function foldChatEntries(view: ChatView, entries: readonly ChatEntry[]): 
     applyEvent({ messages, entry, running: turnRuns(fold), ownTurn: fold.ownTurn, job: fold.job, open: fold.open });
     options = foldOptions(options, entry.event);
     commands = foldCommands(commands, entry.event);
+    usage = foldUsage(usage, entry.event);
     fold = foldChat(fold, entry.event);
     seq = entry.seq;
   }
 
-  return messages === undefined ? view : { seq, fold, messages, options, commands };
+  return messages === undefined ? view : { seq, fold, messages, options, commands, usage };
+}
+
+function foldUsage(usage: ChatUsage | null, event: ChatEntry["event"]): ChatUsage | null {
+  if (event.kind !== "update" || !isRecord(event.update)) {
+    return usage;
+  }
+
+  const { sessionUpdate, used, size } = event.update;
+  if (sessionUpdate !== "usage_update" || !isCount(used) || !isCount(size) || size === 0) {
+    return usage;
+  }
+
+  return { used, size };
 }
 
 function foldCommands(commands: readonly ChatCommand[], event: ChatEntry["event"]): readonly ChatCommand[] {
@@ -871,6 +897,10 @@ function stringOf(value: unknown): string | undefined {
 
 function isFilledString(value: unknown): value is string {
   return typeof value === "string" && value !== "";
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 
 function isOneOf<T extends string>(values: readonly T[], value: unknown): value is T {

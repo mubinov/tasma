@@ -16,7 +16,7 @@ import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, ty
 import { useChatLog } from "../api/chat-log";
 import { chatQuery, type ChatPlace } from "../api/queries";
 import { chatOpenRequests, chatRequestOf, type RequestPanelInput } from "../lib/chat-approval";
-import type { ChatMessage } from "../lib/chat-fold";
+import type { ChatMessage, ChatUsage } from "../lib/chat-fold";
 import {
   chatAgentName,
   chatLimit,
@@ -44,6 +44,7 @@ import { ChatOptionMenu, ChatPickerRow } from "./chat-option-menu";
 import { ChatRequestPanel } from "./chat-request-panel";
 import { ChatDataViews, ChatEmpty, ChatToolGroup, ChatToolView } from "./chat-tool";
 import { ChatWorkingLine } from "./chat-working-line";
+import { ContextIndicator } from "./context-indicator";
 import { BUTTON_CLASS, ICON_BUTTON_CLASS } from "./control-classes";
 import { MentionMenu } from "./mention-menu";
 import { SlashCommandMenu, type SlashCommandInput } from "./slash-command-menu";
@@ -62,7 +63,7 @@ type ChatPanelProps = {
 };
 
 /** What the panel shows of its transcript and of the log that it reads. `busy` is from `chatBusy`. */
-type LogState = { status: ChatStatus; busy: boolean; threadShown: boolean; failures: number };
+type LogState = { status: ChatStatus; busy: boolean; threadShown: boolean; failures: number; usage: ChatUsage | null };
 
 type RoundProps = ChatPlace & {
   headingRef: RefObject<HTMLHeadingElement | null>;
@@ -276,6 +277,14 @@ function ChatPanelBody({ tag, task, chat, marked, onClose, focusOnMount = false 
           <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             {record !== undefined && <span className="text-subtle">{`Chat ${String(chat)}`}</span>}
             {log?.threadShown === true && (marked || log.busy) && <HeaderStateMark status={log.status} />}
+            {log?.threadShown === true && log.usage !== null && (
+              <ContextIndicator
+                usage={log.usage}
+                onFocusLost={() => {
+                  focusInView(headingRef.current);
+                }}
+              />
+            )}
           </p>
         </div>
         <Tooltip content="Close the chat">
@@ -406,6 +415,7 @@ function ChatTranscript(
   const running = turnRuns(view.fold);
   const statusKey = JSON.stringify(status);
   const busy = chatBusy(view.fold);
+  const { usage } = view;
   const { agent, folder } = record;
   const [opening, setOpening] = useState<ChatOpening | null>(null);
   const [autoScroll, setAutoScroll] = useState(false);
@@ -478,7 +488,7 @@ function ChatTranscript(
     extras,
   });
   const report = useEffectEvent(() => {
-    onLog({ status, busy, threadShown, failures });
+    onLog({ status, busy, threadShown, failures, usage });
   });
   const endRound = useEffectEvent(onReset);
 
@@ -496,7 +506,7 @@ function ChatTranscript(
   // A layout effect: the status line of the host goes away in the frame where the thread shows.
   useLayoutEffect(() => {
     report();
-  }, [statusKey, busy, threadShown, failures]);
+  }, [statusKey, busy, threadShown, failures, usage?.used, usage?.size]);
 
   useEffect(() => {
     if (resets > 0) {
