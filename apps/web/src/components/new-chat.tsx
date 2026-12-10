@@ -13,8 +13,9 @@ import type { ChatAgent, ProjectSummary } from "@tasma/protocol";
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { projectChatStartOptions, usePendingProjectChatStart } from "../api/mutations";
 import { agentCommandsQuery, agentOptionsQuery } from "../api/queries";
+import { useAdapterComposer, useAttachmentAdapter } from "../lib/attachment-adapter";
 import { chatCommands } from "../lib/chat-fold";
-import { chatAgentName, messageText } from "../lib/chat-messages";
+import { chatAgentName, messageFiles, messageText } from "../lib/chat-messages";
 import { CHAT_HEADING_MARK, focusInView, KIT_INPUT, NEW_CHAT_MARK } from "../lib/focus-in-view";
 import { CaretDownIcon } from "../lib/icons";
 import { useChatThreadFocus } from "../lib/use-chat-thread-focus";
@@ -29,7 +30,7 @@ import { NEW_CHAT_DRAFT } from "../store/chat-drafts";
 import { useNoticeStore } from "../store/notices";
 import { useUiStore } from "../store/ui";
 import { ChatOptionMenu, ChatPickerRow } from "./chat-option-menu";
-import { ChatDraft } from "./chat-panel";
+import { ChatDraft, ChatFiles } from "./chat-panel";
 import { ChatsLink } from "./chats-link";
 import { MentionMenu } from "./mention-menu";
 import {
@@ -383,6 +384,8 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
   const headingId = useId();
   const pendingFocus = usePendingFocus();
   const voice = useComposerVoice(NEW_CHAT_DRAFT);
+  const attachments = useAttachmentAdapter(NEW_CHAT_DRAFT);
+  const [filesWaiting, setFilesWaiting] = useState(false);
 
   function focusHeading(): void {
     pendingFocus(() => {
@@ -424,8 +427,10 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
       : [{ id: "new-chat-first", role: "user", content: [{ type: "text", text: pending.start.text }] }],
     convertMessage: (message: ThreadMessageLike) => message,
     isRunning: waiting,
-    isSendDisabled: selected === null || waiting,
-    // The factory puts the text back, so the failure is not a `MessageNotSentError`, which the kit would put back too.
+    // `filesWaiting` follows the composer after a render, as in an open chat.
+    isSendDisabled: selected === null || waiting || filesWaiting,
+    // The factory puts the text and the files back, so the failure is not a `MessageNotSentError`, which the kit
+    // would put back too.
     onNew: async (message) => {
       const tag = selected!;
 
@@ -434,14 +439,17 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
         start: {
           tag,
           text: messageText(message),
+          files: messageFiles(message),
           ...(sentAgent === undefined ? {} : { agent: sentAgent }),
           ...(changed === undefined ? {} : { options: changed }),
         },
         failure: projectChatStartFailure(tag),
       });
     },
+    adapters: { attachments },
     extras,
   });
+  useAdapterComposer(attachments, runtime);
   const noProjectWords = selected !== null
     ? null
     : (projects.length === 0 ? NO_PROJECTS : "Select a project to send the message.");
@@ -469,6 +477,7 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
       </div>
       <AssistantRuntimeProvider runtime={runtime}>
         <ChatDraft place={NEW_CHAT_DRAFT} />
+        <ChatFiles place={NEW_CHAT_DRAFT} adapter={attachments} onWaiting={setFilesWaiting} />
         <NewChatThread headingRef={headingRef} noProjectWords={noProjectWords} />
       </AssistantRuntimeProvider>
     </section>

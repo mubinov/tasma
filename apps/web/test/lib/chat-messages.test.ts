@@ -1,3 +1,4 @@
+import type { AppendMessage } from "@assistant-ui/react";
 import { ProtocolError, type ChatAgent, type ChatEntry, type ChatEvent } from "@tasma/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatRequest } from "../../src/lib/chat-approval";
@@ -32,6 +33,7 @@ import {
   chatToolName,
   chatToolStatus,
   isChatMissing,
+  messageFiles,
   stepAgentName,
 } from "../../src/lib/chat-messages";
 import {
@@ -1294,5 +1296,39 @@ describe("chatAnswerText", () => {
     expect(chatAnswerText(answered({ host: "None of the above", host_note: "my host", size: "None of the above" }, fields)))
       .toBe("my host, None of the above");
     expect(chatAnswerText(answered({ host: "staging", host_note: "after noon" }, fields))).toBe("staging, after noon");
+  });
+});
+
+describe("messageFiles", () => {
+  function message(attachments?: AppendMessage["attachments"]): AppendMessage {
+    return {
+      role: "user",
+      content: [{ type: "text", text: "Read these." }],
+      parentId: null,
+      sourceId: null,
+      runConfig: undefined,
+      metadata: { custom: {} },
+      createdAt: new Date(0),
+      ...(attachments === undefined ? {} : { attachments }),
+    };
+  }
+
+  it("gives the file of each attachment, in order", () => {
+    const notes = new File(["Build."], "notes.txt");
+    const shot = new File([new Uint8Array([0x89])], "image.png");
+    const attachments = [notes, shot].map((file, index) => ({
+      id: `a${String(index)}`,
+      type: "document",
+      name: file.name,
+      file,
+      content: [],
+      status: { type: "complete" } as const,
+    }));
+
+    expect(messageFiles(message(attachments))).toEqual([notes, shot]);
+  });
+
+  it("gives no files for a message with no attachments", () => {
+    expect(messageFiles(message())).toEqual([]);
   });
 });

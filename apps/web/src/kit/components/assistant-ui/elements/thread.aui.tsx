@@ -1,7 +1,8 @@
 "use client";
 
 import {
-  // tasma-edit: no attachments adapter, so no attachment button
+  // tasma-edit: the attachment button stands first in the start of the action row
+  ComposerAddAttachment,
   // tasma-edit end
   ComposerAttachments,
   UserMessageAttachments,
@@ -711,8 +712,8 @@ const ComposerAction: FC = () => {
 
   return (
     <div className="aui-composer-action-wrapper relative flex items-center justify-between">
-      {/* tasma-edit: no attachments adapter, so no attachment button; the start slot takes its place, and the div stays when the slot is empty, so Send and Stop stay at the right end */}
-      <div>{ComposerStart && <ComposerStart />}</div>
+      {/* tasma-edit: the attachment button, then the start slot, in one row at the start, so Send and Stop stay at the right end */}
+      <div className="flex min-w-0 items-center"><ComposerAddAttachment />{ComposerStart && <ComposerStart />}</div>
       {/* tasma-edit end */}
       <div className="flex items-center gap-1.5">
         <AuiIf condition={(s) => s.thread.capabilities.dictation}>

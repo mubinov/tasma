@@ -265,6 +265,11 @@ describe("the content security policy", () => {
     expect(directives.get("connect-src")).toEqual(["'self'"]);
   });
 
+  // The thumbnail of a file in the composer is an object URL of the file.
+  it("admits images from the bundle, data URLs and object URLs", () => {
+    expect(directives.get("img-src")).toEqual(["'self'", "data:", "blob:"]);
+  });
+
   it("keeps every directive free of a wildcard", () => {
     expect([...directives.values()].flat().filter((value) => value === "*" || value.includes("*"))).toEqual([]);
   });

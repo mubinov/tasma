@@ -1,6 +1,7 @@
 export {
   CHAT_CLIENT,
   chatFailureKey,
+  chatMessageWriteOptions,
   chatOptionFailureKey,
   chatRefusalCode,
   chatRestartFailureTitle,
@@ -20,6 +21,8 @@ export {
   useStoppedChatStart,
 } from "./chats";
 export type {
+  ChatCommandWrite,
+  ChatMessageWrite,
   ChatOptionWrite,
   ChatQuestionReply,
   ChatWrite,

@@ -1,9 +1,10 @@
 import type { RespondToToolApprovalOptions } from "@assistant-ui/react";
 import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
-import { chatRefusalCode, chatWriteOptions, type ChatWrite } from "../api/mutations";
+import { chatMessageWriteOptions, chatRefusalCode, chatWriteOptions, type ChatCommandWrite } from "../api/mutations";
 import type { ChatPlace } from "../api/queries";
 import { useChatDraftStore } from "../store/chat-drafts";
+import { useChatFilesStore } from "../store/chat-files";
 import { permissionAnswer, questionAnswer, type ChatRequest } from "./chat-approval";
 import {
   chatClosedNotice,
@@ -17,10 +18,11 @@ import {
 
 export type ChatWrites = {
   /**
-   * On a failure, puts the text back in the draft of the chat, which also
-   * reaches a composer that mounted after the send, and rejects.
+   * On a failure, puts the text back in the draft of the chat and the files
+   * back in its composer, which also reach a composer that mounted after the
+   * send, and rejects.
    */
-  send: (text: string) => Promise<void>;
+  send: (text: string, files: readonly File[]) => Promise<void>;
   /** Never rejects: the kit logs a rejected cancel, and the notice tells the failure. */
   cancel: () => Promise<void>;
   /**
@@ -43,12 +45,20 @@ const NOT_SENT = "Not sent. The notice gives the reason.";
 export function useChatWrites(place: ChatPlace): ChatWrites {
   const { client, queryClient } = useRouter().options.context;
   const { mutateAsync: write } = useMutation(chatWriteOptions(queryClient, client, place), queryClient);
+  const { mutateAsync: writeMessage } = useMutation(chatMessageWriteOptions(queryClient, client, place), queryClient);
 
-  async function send(text: string): Promise<void> {
+  async function send(text: string, files: readonly File[]): Promise<void> {
     try {
-      await write({ kind: "message", text, failure: chatFailure(place, "message"), restartingLine: chatRestartingLine(place) });
+      await writeMessage({
+        kind: "message",
+        text,
+        files,
+        failure: chatFailure(place, "message"),
+        restartingLine: chatRestartingLine(place),
+      });
     } catch (error) {
       useChatDraftStore.getState().returnToDraft(place, text);
+      useChatFilesStore.getState().returnFiles(place, files);
       // Not a `MessageNotSentError`, with which the kit would put the text back a second time.
       throw new Error(NOT_SENT, { cause: error });
     }
@@ -68,7 +78,7 @@ export function useChatWrites(place: ChatPlace): ChatWrites {
     }
 
     const closed = chatClosedNotice(place);
-    const variables: ChatWrite = request.kind === "permission"
+    const variables: ChatCommandWrite = request.kind === "permission"
       ? {
           kind: "permission",
           request: request.permission.request,

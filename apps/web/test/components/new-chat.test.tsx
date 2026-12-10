@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CHAT_CLIENT } from "../../src/api/mutations";
 import { chatDraft, NEW_CHAT_DRAFT, useChatDraftStore } from "../../src/store/chat-drafts";
+import { heldFiles, useChatFilesStore } from "../../src/store/chat-files";
 import { useNoticeStore } from "../../src/store/notices";
 import { useUiStore } from "../../src/store/ui";
 import { entry, listing, taggedEntry } from "../board-fixtures";
@@ -25,6 +26,7 @@ import {
   type DashboardStub,
 } from "../dashboard-fixtures";
 import { modelOption, modeOption } from "../chat-fixtures";
+import { attach, BUILD_BASE64, pasteFiles, textFile, tiles, waitingRead } from "../composer-files";
 import { heldBack, refusalReply, setupStatus, startOf, stubThreadDom, successReply } from "../helpers";
 import { stubWindowWidth } from "../setup/match-media";
 import { frame } from "../setup/notice-store";
@@ -1067,10 +1069,11 @@ describe("the Mode and Model pickers", () => {
       await settled(stub);
 
       await refuse(answer);
-      await frame();
 
+      await waitFor(() => {
+        expect(words("Large is not offered anymore. Model: Small.")).toHaveLength(1);
+      });
       expect(trigger("Model Small")).toBeTruthy();
-      expect(words("Large is not offered anymore. Model: Small.")).toHaveLength(1);
     });
 
     it("drops and says that pick also when the view mounts again after the change of the list", async () => {
@@ -1085,12 +1088,13 @@ describe("the Mode and Model pickers", () => {
       await findTrigger("Model large");
 
       await refuse(answer);
-      await frame();
 
+      // The view that mounts again names the value by the list of that time, which has no name for it.
+      await waitFor(() => {
+        expect(words("large is not offered anymore. Model: Small.")).toHaveLength(1);
+      });
       expect(trigger("Model Small")).toBeTruthy();
       expect(trigger("Mode Accept edits")).toBeTruthy();
-      // The view that mounts again names the value by the list of that time, which has no name for it.
-      expect(words("large is not offered anymore. Model: Small.")).toHaveLength(1);
 
       await changeList(stub, listReply());
       await settled(stub);
@@ -1794,5 +1798,125 @@ describe("the @ menu", () => {
       expect(mentions()).not.toBeNull();
     });
     expect(mentionRows()).toEqual(["ACME-8, Ship the release, To Do"]);
+  });
+});
+
+describe("files", () => {
+  const NEW_PLACE = { tag: "SAGA", task: undefined, chat: 5 };
+
+  beforeEach(() => {
+    useChatFilesStore.setState({ held: new Map(), returned: new Map(), restored: new Map(), refusals: new Map() });
+  });
+
+  it("posts the files of a start with no text", async () => {
+    const stub = startDaemon();
+    const { user } = await open(WITH_PROJECT, stub);
+
+    await attach(field(), textFile("notes.txt"));
+    await user.click(sendButton());
+
+    await waitFor(() => {
+      expect(startBody(stub)).toEqual({ text: "", client: CHAT_CLIENT, files: [{ name: "notes.txt", data: BUILD_BASE64 }] });
+    });
+  });
+
+  it("sends nothing while a file is preparing", async () => {
+    const stub = startDaemon();
+    const { user } = await open(WITH_PROJECT, stub);
+    const slow = waitingRead(textFile("notes.txt"), "whole");
+
+    await user.type(field(), "Plan the release");
+    pasteFiles(field(), [slow.file]);
+    await waitFor(() => {
+      expect(sendButton().disabled).toBe(true);
+    });
+    await user.type(field(), "{Enter}");
+
+    expect(posts(stub)).toEqual([]);
+    slow.release();
+    await waitFor(() => {
+      expect(sendButton().disabled).toBe(false);
+    });
+  });
+
+  it("puts the text and the files of a refused start back in the view", async () => {
+    const refused = refusalReply(409, { kind: "daemon", code: "attachment-refused", message: "notes.txt is too large" });
+    const stub = startDaemon({ [START_POST]: refused });
+    const { user } = await open(WITH_PROJECT, stub);
+
+    await user.type(field(), "Plan the release");
+    await attach(field(), textFile("notes.txt"));
+    await user.type(field(), "{Enter}");
+
+    await waitFor(() => {
+      expect(field().value).toBe("Plan the release");
+    });
+    await waitFor(() => {
+      expect(tiles()).toEqual(["Document attachment notes.txt"]);
+    });
+  });
+
+  it("moves the files added during the wait to the composer of the new chat", async () => {
+    const { reply, answer } = heldBack();
+    const stub = startDaemon({ [START_POST]: reply });
+    const { user } = await open(WITH_PROJECT, stub);
+    const notes = textFile("notes.txt");
+
+    await user.type(field(), "Plan the release{Enter}");
+    await attach(field(), notes);
+    await act(async () => {
+      answer(START_ANSWER);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 2, name: /^SAGA/ })).toBeTruthy();
+    });
+    await answerLog(stub);
+
+    await waitFor(() => {
+      expect(tiles()).toEqual(["Document attachment notes.txt"]);
+    });
+    expect(heldFiles(NEW_PLACE)).toEqual([notes]);
+    expect(heldFiles(NEW_CHAT_DRAFT)).toEqual([]);
+  });
+
+  it("clears its files when they move to the new chat while the view shows", async () => {
+    await open(WITH_PROJECT);
+    const notes = textFile("notes.txt");
+    await attach(field(), notes);
+
+    act(() => {
+      useChatFilesStore.getState().moveHeld(NEW_CHAT_DRAFT, NEW_PLACE);
+    });
+
+    await waitFor(() => {
+      expect(tiles()).toEqual([]);
+    });
+    expect(heldFiles(NEW_CHAT_DRAFT)).toEqual([]);
+    expect(useChatFilesStore.getState().takeReturned(NEW_PLACE)).toEqual([notes]);
+  });
+
+  it("clears a file that it adds back when the files move before the file shows", async () => {
+    await open(WITH_PROJECT);
+    const { file: slow, release } = waitingRead(textFile("notes.txt"), "head");
+
+    act(() => {
+      useChatFilesStore.getState().returnFiles(NEW_CHAT_DRAFT, [slow]);
+    });
+    expect(heldFiles(NEW_CHAT_DRAFT)).toEqual([slow]);
+    act(() => {
+      useChatFilesStore.getState().moveHeld(NEW_CHAT_DRAFT, NEW_PLACE);
+    });
+    release();
+
+    await waitFor(() => {
+      expect(heldFiles(NEW_CHAT_DRAFT)).toEqual([]);
+    });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    expect(tiles()).toEqual([]);
+    expect(heldFiles(NEW_CHAT_DRAFT)).toEqual([]);
+    expect(useChatFilesStore.getState().takeReturned(NEW_PLACE)).toEqual([slow]);
   });
 });

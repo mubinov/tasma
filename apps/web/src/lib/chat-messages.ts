@@ -178,6 +178,11 @@ export function messageText(message: AppendMessage): string {
   return message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
 }
 
+/** Each attachment of a message from the composer carries its file. */
+export function messageFiles(message: AppendMessage): File[] {
+  return (message.attachments ?? []).map(({ file }) => file!);
+}
+
 export function chatThreadMessage(message: ChatMessage, folder: string, agent: ChatAgent): ThreadMessageLike {
   const createdAt = new Date(message.at);
 

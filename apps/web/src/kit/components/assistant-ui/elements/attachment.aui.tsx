@@ -264,12 +264,16 @@ export const ComposerAddAttachment: FC = () => {
     <ComposerPrimitive.AddAttachment
       render={
         <TooltipIconButton
-          tooltip="Add Attachment"
+          // tasma-edit: the name of the button
+          tooltip="Attach files"
+          // tasma-edit end
           side="bottom"
           variant="ghost"
           size="icon"
           className="aui-composer-add-attachment text-muted-foreground hover:text-foreground hover:bg-muted-foreground/15 dark:border-muted-foreground/15 dark:hover:bg-muted-foreground/30 size-7 rounded-full active:scale-[0.96] motion-reduce:transition-none"
-          aria-label="Add Attachment"
+          // tasma-edit: the name of the button
+          aria-label="Attach files"
+          // tasma-edit end
         />
       }
     >

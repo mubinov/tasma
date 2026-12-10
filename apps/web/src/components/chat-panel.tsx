@@ -15,6 +15,7 @@ import { chatBusy, turnRuns, type Chat, type ChatStatus, type Client, type Proje
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useChatLog } from "../api/chat-log";
 import { chatQuery, type ChatPlace } from "../api/queries";
+import { useAdapterComposer, useAttachmentAdapter, type ChatAttachmentAdapter } from "../lib/attachment-adapter";
 import { chatOpenRequests, chatRequestOf, type RequestPanelInput } from "../lib/chat-approval";
 import type { ChatMessage, ChatUsage } from "../lib/chat-fold";
 import {
@@ -24,6 +25,7 @@ import {
   chatStateText,
   chatThreadMessage,
   isChatMissing,
+  messageFiles,
   messageText,
 } from "../lib/chat-messages";
 import { ClockCountdownIcon, WarningIcon, XIcon } from "../lib/icons";
@@ -38,7 +40,8 @@ import { useComposerVoice, type ComposerVoice } from "../lib/use-composer-voice"
 import { focusDropped, useFocusLost } from "../lib/use-focus-lost";
 import { useMentionInput, type MentionInput } from "../lib/use-mention-input";
 import { useMinute } from "../lib/use-minute";
-import { chatDraft, subscribeChatDraft, useChatDraftStore, type ChatDraftPlace } from "../store/chat-drafts";
+import { chatDraft, chatDraftKey, subscribeChatDraft, useChatDraftStore, type ChatDraftPlace } from "../store/chat-drafts";
+import { heldFiles, useChatFilesStore } from "../store/chat-files";
 import { useUiStore } from "../store/ui";
 import { ChatOptionMenu, ChatPickerRow } from "./chat-option-menu";
 import { ChatRequestPanel } from "./chat-request-panel";
@@ -434,9 +437,11 @@ function ChatTranscript(
   const mentions = useMentionInput(tag, folder);
   const place = { tag, task, chat };
   const writes = useChatWrites(place);
-  // The message shows from its `user` event; a failed send puts its text back in the draft.
+  const attachments = useAttachmentAdapter(place);
+  const [filesWaiting, setFilesWaiting] = useState(false);
+  // The message shows from its `user` event; a failed send puts its text and its files back.
   const sendQueued = (message: AppendMessage) => {
-    writes.send(messageText(message)).catch(() => undefined);
+    writes.send(messageText(message), messageFiles(message)).catch(() => undefined);
   };
   const voice = useComposerVoice(place);
   const optionPicks = useChatOptionPicks({ tag, task, chat, view, agent, ready, write: writes.pick });
@@ -481,12 +486,17 @@ function ChatTranscript(
       edit: () => undefined,
       remove: () => undefined,
     },
-    onNew: (message) => writes.send(messageText(message)),
+    onNew: (message) => writes.send(messageText(message), messageFiles(message)),
     onCancel: () => writes.cancel(),
     // The kit form of the request panel shows its controls only while the runtime has this handler.
     onRespondToToolApproval: (options) => writes.answer(chatRequestOf(view, options.approvalId), options),
+    // It follows the composer after a render, so a Send in the moment between the first preparing file and that
+    // render becomes a kit submission.
+    isSendDisabled: filesWaiting,
+    adapters: { attachments },
     extras,
   });
+  useAdapterComposer(attachments, runtime);
   const report = useEffectEvent(() => {
     onLog({ status, busy, threadShown, failures, usage });
   });
@@ -518,6 +528,7 @@ function ChatTranscript(
     <AssistantRuntimeProvider runtime={runtime}>
       <ChatDataViews />
       <ChatDraft place={place} />
+      <ChatFiles place={place} adapter={attachments} onWaiting={setFilesWaiting} />
       {ready && opening !== null && runtimeReady && (
         <ChatThreadGate
           lastId={opening.lastId}
@@ -550,6 +561,98 @@ function ChatThreadGate({ lastId, onShow, children }: ThreadGateProps): ReactNod
   }, [holds]);
 
   return holds ? children : null;
+}
+
+type ChatFilesProps = {
+  place: ChatDraftPlace;
+  /** The adapter of the composer, which marks the files that this component adds. */
+  adapter: ChatAttachmentAdapter;
+  /** Gets whether a file of the composer is not ready, after each render that changes it. */
+  onWaiting: (waiting: boolean) => void;
+};
+
+/**
+ * Keeps the files of the composer and the held files of the place the same,
+ * both ways, from the mount on, and adds the files that go back to the place.
+ * A file that failed while it was prepared leaves the composer.
+ */
+export function ChatFiles({ place, adapter, onWaiting }: ChatFilesProps): null {
+  const aui = useAui();
+  // The files that this component adds, until each add ends, and whether each showed.
+  // StrictMode runs the mount effect twice.
+  const addingRef = useRef(new Map<File, boolean>());
+  // The `writeHeld` of the effect that runs now: an add that ends after the unmount writes nothing.
+  const writeHeldRef = useRef<(() => void) | undefined>(undefined);
+  const waiting = useAuiState((s) => s.composer.attachments.some(({ status }) => status.type !== "complete"));
+  const reportWaiting = useEffectEvent(onWaiting);
+
+  useEffect(() => {
+    reportWaiting(waiting);
+  }, [waiting]);
+
+  useEffect(() => {
+    const adding = addingRef.current;
+    const key = chatDraftKey(place);
+    const removing = new Set<string>();
+    const shown = () => aui.composer.getState().attachments;
+    // A file that this component adds is held from the start of its add until it shows. After that only the
+    // composer holds it: the user can remove it before its add ends.
+    const writeHeld = (): void => {
+      const attachments = shown();
+      const ids = new Set(attachments.map(({ id }) => id));
+      for (const file of adding.keys()) {
+        if (ids.has(adapter.restoredId(file) ?? "")) {
+          adding.set(file, true);
+        }
+      }
+      const unshown = [...adding].filter(([, showed]) => !showed).map(([file]) => file);
+      useChatFilesStore.getState().setHeld(place, [...attachments.map(({ file }) => file!), ...unshown]);
+    };
+    writeHeldRef.current = writeHeld;
+    const add = (files: readonly File[]): void => {
+      const shownFiles = new Set(shown().map(({ file }) => file));
+      for (const file of files.filter((one) => !shownFiles.has(one) && !adding.has(one))) {
+        adding.set(file, false);
+        adapter.markRestored(file);
+        void aui.composer.addAttachment(file).catch(() => undefined).finally(() => {
+          adding.delete(file);
+          writeHeldRef.current?.();
+        });
+      }
+      writeHeld();
+    };
+
+    add(heldFiles(place));
+    add(useChatFilesStore.getState().takeReturned(place));
+    const stopStore = useChatFilesStore.subscribe((state, before) => {
+      if (state.returned.has(key)) {
+        add(useChatFilesStore.getState().takeReturned(place));
+      }
+      // Only another place empties the held files while the composer holds files: they moved with a start of New chat.
+      // An add that showed and left is not held, so it does not count.
+      const composerHasFiles = shown().length > 0 || [...adding.values()].includes(false);
+      if (!state.held.has(key) && before.held.has(key) && composerHasFiles) {
+        adding.clear();
+        void aui.composer.clearAttachments();
+      }
+    });
+    const stopComposer = aui.subscribe(() => {
+      for (const { id, status } of shown()) {
+        if (status.type === "incomplete" && !removing.has(id)) {
+          removing.add(id);
+          void aui.composer.attachment({ id }).remove();
+        }
+      }
+      writeHeld();
+    });
+    return () => {
+      writeHeldRef.current = undefined;
+      stopStore();
+      stopComposer();
+    };
+  }, [aui, place, adapter]);
+
+  return null;
 }
 
 /** Keeps the composer text and the draft of the place the same, both ways, from the mount on. */

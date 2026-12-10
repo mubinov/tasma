@@ -4,6 +4,7 @@ import {
   ProtocolError,
   type Chat,
   type ChatAgent,
+  type ChatFileInput,
   type ChatStart,
   type Client,
   type Diagnostic,
@@ -21,6 +22,7 @@ import { chatFilterOf } from "../../lib/use-chat-filter";
 import { focusDropped } from "../../lib/use-focus-lost";
 import { readStartAgentsAgain } from "../../lib/use-start-agents";
 import { NEW_CHAT_DRAFT, chatDraft, useChatDraftStore } from "../../store/chat-drafts";
+import { useChatFilesStore } from "../../store/chat-files";
 import { reopenNotice, useNoticeStore } from "../../store/notices";
 import { useUiStore, type StartedChat } from "../../store/ui";
 import {
@@ -55,7 +57,7 @@ export type ChatQuestionReply
 /** One write into a chat. The variables carry the texts of the notices. */
 export type ChatWrite = { failure: WriteFailure } & (
   /** `restartingLine`: the line of a refusal with `turn-running` while this window restarts the task from the chat. */
-  | { kind: "message"; text: string; restartingLine: string }
+  | { kind: "message"; text: string; files: readonly File[]; restartingLine: string }
   | { kind: "cancel" }
   | { kind: "permission"; request: string; optionId: string; closed: ClosedNotice }
   | { kind: "question"; request: string; answer: ChatQuestionReply; closed: ClosedNotice }
@@ -65,6 +67,11 @@ export type ChatWrite = { failure: WriteFailure } & (
 );
 
 export type ChatOptionWrite = Extract<ChatWrite, { kind: "option" }>;
+
+export type ChatMessageWrite = Extract<ChatWrite, { kind: "message" }>;
+
+/** The writes of a chat other than a message. */
+export type ChatCommandWrite = Exclude<ChatWrite, { kind: "message" }>;
 
 const CHAT_FAILURE_KEY_PREFIX = "chat-write-failure:";
 
@@ -100,16 +107,33 @@ export function chatRefusalCode(error: unknown): string | undefined {
   return cause instanceof ProtocolError ? cause.failure.code : undefined;
 }
 
-async function send(
-  client: Client,
-  { tag, task, chat }: ChatPlace,
-  write: ChatWrite,
-): Promise<Success<Chat | ProjectChat> | undefined> {
+const BASE64_CHUNK = 0x8000;
+
+async function base64(file: Blob): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += BASE64_CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + BASE64_CHUNK));
+  }
+  return btoa(binary);
+}
+
+/** The `files` of a request body, read when the write starts, and no key for no files. */
+async function filesField(files: readonly File[]): Promise<{ files?: ChatFileInput[] }> {
+  if (files.length === 0) {
+    return {};
+  }
+  return { files: await Promise.all(files.map(async (file) => ({ name: file.name, data: await base64(file) }))) };
+}
+
+type WriteAnswer = Success<Chat | ProjectChat> | undefined;
+
+async function send(client: Client, { tag, task, chat }: ChatPlace, write: ChatWrite): Promise<WriteAnswer> {
   const body = { client: CHAT_CLIENT };
 
   switch (write.kind) {
     case "message":
-      await client.sendChatMessage(tag, task, chat, { ...body, text: write.text });
+      await client.sendChatMessage(tag, task, chat, { ...body, text: write.text, ...(await filesField(write.files)) });
       return undefined;
     case "cancel":
       await client.cancelChatTurn(tag, task, chat, body);
@@ -143,22 +167,43 @@ function restartPending(queryClient: QueryClient, { tag, task, chat }: ChatPlace
     });
 }
 
+async function sendWrite(client: Client, place: ChatPlace, write: ChatWrite): Promise<WriteAnswer> {
+  try {
+    return await send(client, place, write);
+  } catch (cause) {
+    throw new WriteError(cause);
+  }
+}
+
+/** The last message write of each chat, by the query client and the place of the chat. */
+const lastMessages = new WeakMap<QueryClient, Map<string, Promise<unknown>>>();
+
+/** Runs `write` after each earlier message write of the chat settles. */
+function afterEarlierMessages<T>(queryClient: QueryClient, place: ChatPlace, write: () => Promise<T>): Promise<T> {
+  const chats = lastMessages.get(queryClient) ?? new Map<string, Promise<unknown>>();
+  const key = chatPlaceText(place);
+  const result = (chats.get(key) ?? Promise.resolve()).then(write);
+  const settled = result.catch(() => undefined);
+
+  lastMessages.set(queryClient, chats);
+  chats.set(key, settled);
+  void settled.then(() => {
+    if (chats.get(key) === settled) {
+      chats.delete(key);
+    }
+  });
+  return result;
+}
+
 /**
- * The writes into one chat. The log shows the result of each write except a
- * mark as not active, which waits for the list and the item to be read again;
- * no write edits a cache entry by hand. No scope: a Stop does not wait for a
- * write in flight, and the daemon puts the commands of one chat in order.
+ * The options of each write into one chat. The log shows the result of each
+ * write except a mark as not active, which waits for the list and the item to
+ * be read again; no write edits a cache entry by hand.
  */
-export function chatWriteOptions(queryClient: QueryClient, client: Client, place: ChatPlace) {
-  return mutationOptions<Success<Chat | ProjectChat> | undefined, WriteError, ChatWrite>({
+function chatWriteBase(queryClient: QueryClient, client: Client, place: ChatPlace) {
+  return mutationOptions<WriteAnswer, WriteError, ChatWrite>({
     mutationKey: chatWriteKey(place),
-    mutationFn: async (write) => {
-      try {
-        return await send(client, place, write);
-      } catch (cause) {
-        throw new WriteError(cause);
-      }
-    },
+    mutationFn: (write) => sendWrite(client, place, write),
     // A write whose answer is lost can be done already.
     retry: 0,
     onMutate: (write) => {
@@ -198,6 +243,28 @@ export function chatWriteOptions(queryClient: QueryClient, client: Client, place
         : write.failure.line(error);
       reopenNotice({ key, form: "failure", title: write.failure.title, line, words });
     },
+  });
+}
+
+/**
+ * The writes into one chat other than a message. They do not wait for a write
+ * in flight: a Stop goes at once, and the daemon puts the commands of one chat
+ * in order.
+ */
+export function chatWriteOptions(queryClient: QueryClient, client: Client, place: ChatPlace) {
+  return mutationOptions<WriteAnswer, WriteError, ChatCommandWrite>(chatWriteBase(queryClient, client, place));
+}
+
+/**
+ * The message writes into one chat, one after the other: a message with files
+ * takes longer to upload and to store, and a later message must not reach the
+ * log first. The key is that of the other writes. Not a mutation scope: a
+ * paused mutation goes on only while the document is visible.
+ */
+export function chatMessageWriteOptions(queryClient: QueryClient, client: Client, place: ChatPlace) {
+  return mutationOptions<WriteAnswer, WriteError, ChatMessageWrite>({
+    ...chatWriteBase(queryClient, client, place),
+    mutationFn: (write) => afterEarlierMessages(queryClient, place, () => sendWrite(client, place, write)),
   });
 }
 
@@ -383,7 +450,13 @@ export function chatStartOptions(queryClient: QueryClient, client: Client, route
 }
 
 /** `options` holds the picks that differ from the start values, by option id. */
-export type NewChatStart = { tag: string; text: string; options?: Readonly<Record<string, string>>; agent?: ChatAgent };
+export type NewChatStart = {
+  tag: string;
+  text: string;
+  files: readonly File[];
+  options?: Readonly<Record<string, string>>;
+  agent?: ChatAgent;
+};
 
 export type ProjectChatStartWrite = { start: NewChatStart; failure: WriteFailure };
 
@@ -427,7 +500,7 @@ function focusIsInNewChat(): boolean {
 
 type OpenedChat = { tag: string; chat: number; title: string; words: string; cleared: string | null };
 
-/** The view gives its address to the new chat, and the text typed during the wait moves to it. */
+/** The view gives its address to the new chat, and the text and the files added during the wait move to it. */
 async function openNewChat(router: RegisteredRouter, { tag, chat, title, words, cleared }: OpenedChat): Promise<void> {
   const focus = focusIsInNewChat();
   const place = { tag, task: undefined, chat };
@@ -449,6 +522,7 @@ async function openNewChat(router: RegisteredRouter, { tag, chat, title, words, 
   const typed = chatDraft(NEW_CHAT_DRAFT);
   useChatDraftStore.getState().setDraft(NEW_CHAT_DRAFT, "");
   useChatDraftStore.getState().setDraft(place, typed);
+  useChatFilesStore.getState().moveHeld(NEW_CHAT_DRAFT, place);
 
   if (focus) {
     // The chat may have taken the focus already, when its composer shows before the navigation ends.
@@ -470,13 +544,14 @@ async function openNewChat(router: RegisteredRouter, { tag, chat, title, words, 
 export function projectChatStartOptions(queryClient: QueryClient, client: Client, router: RegisteredRouter) {
   return mutationOptions<ProjectChatStart, WriteError, ProjectChatStartWrite>({
     mutationKey: projectChatStartKey(),
-    mutationFn: async ({ start: { tag, text, options, agent } }) => {
+    mutationFn: async ({ start: { tag, text, files, options, agent } }) => {
       try {
         const input = {
           text,
           client: CHAT_CLIENT,
           ...(options === undefined ? {} : { options }),
           ...(agent === undefined ? {} : { agent }),
+          ...(await filesField(files)),
         };
         return (await client.startProjectChat(tag, input)).data;
       } catch (cause) {
@@ -519,9 +594,10 @@ export function projectChatStartOptions(queryClient: QueryClient, client: Client
         await openNewChat(router, { tag, chat, title, words, cleared });
       }
     },
-    onError: (error, { start: { text }, failure }) => {
+    onError: (error, { start: { text, files }, failure }) => {
       useUiStore.getState().setChatStartWatch(null);
       useChatDraftStore.getState().returnToDraft(NEW_CHAT_DRAFT, text);
+      useChatFilesStore.getState().returnFiles(NEW_CHAT_DRAFT, files);
       reopenNotice({
         key: PROJECT_CHAT_START_FAILURE_KEY,
         form: "failure",

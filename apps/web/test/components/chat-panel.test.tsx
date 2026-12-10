@@ -19,6 +19,7 @@ import { daemonKeys } from "../../src/api/queries";
 import { ChatBody, ChatPanel } from "../../src/components/chat-panel";
 import type { RouterContext } from "../../src/routes";
 import { useChatDraftStore } from "../../src/store/chat-drafts";
+import { heldFiles, useChatFilesStore } from "../../src/store/chat-files";
 import { useNoticeStore } from "../../src/store/notices";
 import { useUiStore } from "../../src/store/ui";
 import { entry, listing } from "../board-fixtures";
@@ -93,6 +94,7 @@ import { bareBorders, KIT_BORDER_SELECTOR } from "../kit/borders";
 import { colouredTokens, SHIKI_LOAD } from "../kit/shiki";
 import { frame } from "../setup/notice-store";
 import { FakeRecognition, installSpeech, removeSpeech } from "../voice-fixtures";
+import { attach, BUILD_BASE64, dropFiles, heldNames, pasteFiles, pickFiles, stubObjectUrls, textFile, tiles, waitingRead } from "../composer-files";
 
 vi.mock(import("../../src/api/app"), () => ({ appAvailable: vi.fn(() => false) }));
 
@@ -2363,10 +2365,10 @@ function TwoChats(): ReactNode {
 }
 
 /** Chat 2 with the log of the stub, and chat 3 with a short log, in a host that shows one of them. */
-async function renderTwoChats(log: ChatLogStub): Promise<void> {
+async function renderTwoChats(log: ChatLogStub, { strict = false }: { strict?: boolean } = {}): Promise<void> {
   log.replies[chatPath(3)] = successReply(chatRecord({ chat: 3, step: "review", seq: 1 }));
   log.serve(0, { cursor: 1, entries: chatEntries([userMessage("Review the parser."), turnEnd()]) }, 3);
-  await renderPanel(log, { host: <TwoChats /> });
+  await renderPanel(log, { host: <TwoChats />, strict });
 }
 
 /** Shows the other chat, and waits for a text of its log. */
@@ -4482,5 +4484,274 @@ describe("the @ menu", () => {
       expect(await menuRows()).toEqual(["README.md", "gap.css, src/totals/", "SAGA-3, Build the totals, In Progress"]);
     });
     expect(log.readsOf(FILES_PATH)).toBe(1);
+  });
+});
+
+describe("files in the composer", () => {
+  const PLACE_KEY = "SAGA/SAGA-3/2";
+
+  const PLACE = { tag: "SAGA", task: "SAGA-3", chat: 2 };
+
+  beforeEach(() => {
+    useChatFilesStore.setState({ held: new Map(), returned: new Map(), restored: new Map(), refusals: new Map() });
+  });
+
+  function filesOf(log: ChatLogStub): unknown {
+    return posts(log).map(({ body }) => (body as { files?: unknown }).files);
+  }
+
+  it("has Attach files, which works during a turn", async () => {
+    await renderPanel(logOf(chatEntries([userMessage("Build.")])));
+    await findComposer();
+
+    expect(button("Attach files").disabled).toBe(false);
+  });
+
+  it("adds the files of a pick of Attach files, of a paste into the message input and of a drop on the card", async () => {
+    const user = userEvent.setup();
+    await renderPanel(logOf(TEXT_LOG));
+
+    await user.click(await findComposer());
+    await pickFiles(user, [textFile("picked.txt")]);
+    pasteFiles(composer(), [textFile("pasted.txt")]);
+    dropFiles([textFile("dropped.txt")]);
+
+    await waitFor(() => {
+      expect(heldNames(PLACE)).toEqual(["picked.txt", "pasted.txt", "dropped.txt"]);
+    });
+    expect(tiles()).toEqual(["Document attachment picked.txt", "Document attachment pasted.txt", "Document attachment dropped.txt"]);
+  });
+
+  it("posts the files with the message, and clears the row", async () => {
+    const user = userEvent.setup();
+    const log = writableLogOf(TEXT_LOG, MESSAGES_PATH);
+    await renderPanel(log);
+
+    await user.type(await findComposer(), "Read this.");
+    await attach(composer(), textFile("notes.txt"));
+    await user.click(button("Send message"));
+
+    await waitFor(() => {
+      expect(posts(log)).toEqual([{
+        method: "POST",
+        path: MESSAGES_PATH,
+        body: { text: "Read this.", client: CHAT_CLIENT, files: [{ name: "notes.txt", data: BUILD_BASE64 }] },
+      }]);
+    });
+    expect(tiles()).toEqual([]);
+    expect(heldNames(PLACE)).toEqual([]);
+  });
+
+  it("posts a message with files and no text", async () => {
+    const user = userEvent.setup();
+    const log = writableLogOf(TEXT_LOG, MESSAGES_PATH);
+    await renderPanel(log);
+
+    pasteFiles(await findComposer(), [textFile("notes.txt")]);
+    await waitFor(() => {
+      expect(button("Send message").disabled).toBe(false);
+    });
+    await user.click(button("Send message"));
+
+    await waitFor(() => {
+      expect(posts(log).map(({ body }) => body)).toEqual([
+        { text: "", client: CHAT_CLIENT, files: [{ name: "notes.txt", data: BUILD_BASE64 }] },
+      ]);
+    });
+  });
+
+  it("posts a message with files during a turn", async () => {
+    const user = userEvent.setup();
+    const log = writableLogOf(chatEntries([userMessage("Build.")]), MESSAGES_PATH);
+    await renderPanel(log);
+
+    await attach(await findComposer(), textFile("notes.txt"));
+    await user.type(composer(), "Then read this.{Enter}");
+
+    await waitFor(() => {
+      expect(filesOf(log)).toEqual([[{ name: "notes.txt", data: BUILD_BASE64 }]]);
+    });
+  });
+
+  it("sends nothing while a file is preparing, and the message once it is ready", async () => {
+    const user = userEvent.setup();
+    const log = writableLogOf(TEXT_LOG, MESSAGES_PATH);
+    const slow = waitingRead(textFile("notes.txt"), "whole");
+    await renderPanel(log);
+
+    await user.type(await findComposer(), "Read this.");
+    pasteFiles(composer(), [slow.file]);
+    await waitFor(() => {
+      expect(button("Send message").disabled).toBe(true);
+    });
+    await user.type(composer(), "{Enter}");
+    await user.click(button("Send message"));
+
+    expect(posts(log)).toEqual([]);
+    expect(composer().value).toBe("Read this.");
+    slow.release();
+    await waitFor(() => {
+      expect(button("Send message").disabled).toBe(false);
+    });
+    await user.type(composer(), "{Enter}");
+    await waitFor(() => {
+      expect(filesOf(log)).toEqual([[{ name: "notes.txt", data: BUILD_BASE64 }]]);
+    });
+  });
+
+  it("puts the text and the files of a refused send back, with no extra row in the thread, and the next send shows once", async () => {
+    const user = userEvent.setup();
+    const log = logOf(TEXT_LOG);
+    log.replies[`POST ${MESSAGES_PATH}`] = refused(400, "malformed-request");
+    await renderPanel(log);
+
+    await user.type(await findComposer(), "Split the lexer.");
+    await attach(composer(), textFile("notes.txt"));
+    await user.type(composer(), "{Enter}");
+
+    await waitFor(() => {
+      expect(composer().value).toBe("Split the lexer.");
+    });
+    await waitFor(() => {
+      expect(tiles()).toEqual(["Document attachment notes.txt"]);
+    });
+    expect(within(screen.getByRole("log")).queryByText("Split the lexer.")).toBeNull();
+
+    log.replies[`POST ${MESSAGES_PATH}`] = WRITTEN;
+    await user.type(composer(), "{Enter}");
+    await waitFor(() => {
+      expect(posts(log)).toHaveLength(2);
+    });
+    log.answer(TEXT_LOG.length, {
+      cursor: TEXT_LOG.length + 1,
+      entries: chatEntries([userMessage("Split the lexer.")], TEXT_LOG.length + 1),
+    });
+    expect(await within(screen.getByRole("log")).findByText("Split the lexer.")).toBeTruthy();
+    expect(within(screen.getByRole("log")).getAllByText("Split the lexer.")).toHaveLength(1);
+  });
+
+  it("keeps the files of a chat when its host shows another chat and comes back, once each", async () => {
+    const user = userEvent.setup();
+    const notes = textFile("notes.txt");
+    await renderTwoChats(logOf(TEXT_LOG), { strict: true });
+
+    await attach(await findComposer(), notes);
+    await showOtherChat(user, "Review the parser.");
+    expect(tiles()).toEqual([]);
+
+    await showOtherChat(user, "Rename the parser module.");
+    await waitFor(() => {
+      expect(tiles()).toEqual(["Document attachment notes.txt"]);
+    });
+    expect(heldFiles(PLACE)).toEqual([notes]);
+    expect(useChatFilesStore.getState().restored.get(PLACE_KEY)).toHaveLength(1);
+  });
+
+  describe("a file that goes back into the composer when the host shows another chat before it shows", () => {
+    it("stays with the chat", async () => {
+      const user = userEvent.setup();
+      const { file: notes, release } = waitingRead(textFile("notes.txt"), "head");
+      useChatFilesStore.getState().setHeld(PLACE, [notes]);
+      await renderTwoChats(logOf(TEXT_LOG));
+      await findComposer();
+
+      await showOtherChat(user, "Review the parser.");
+      release();
+      await settle();
+
+      expect(heldFiles(PLACE)).toEqual([notes]);
+      await showOtherChat(user, "Rename the parser module.");
+      await waitFor(() => {
+        expect(tiles()).toEqual(["Document attachment notes.txt"]);
+      });
+    });
+
+    it("stays when the host comes back to the chat before the file shows", async () => {
+      const user = userEvent.setup();
+      const { file: notes, release } = waitingRead(textFile("notes.txt"), "head");
+      useChatFilesStore.getState().setHeld(PLACE, [notes]);
+      await renderTwoChats(logOf(TEXT_LOG));
+      await findComposer();
+
+      await showOtherChat(user, "Review the parser.");
+      await showOtherChat(user, "Rename the parser module.");
+      release();
+      await waitFor(() => {
+        expect(tiles()).toEqual(["Document attachment notes.txt"]);
+      });
+      await settle();
+
+      expect(tiles()).toEqual(["Document attachment notes.txt"]);
+      expect(heldFiles(PLACE)).toEqual([notes]);
+    });
+  });
+
+  it("keeps no file that goes back into the composer and that the user removes before it is ready", async () => {
+    const user = userEvent.setup();
+    const { file: notes, release } = waitingRead(textFile("notes.txt"), "whole");
+    useChatFilesStore.getState().setHeld(PLACE, [notes]);
+    await renderTwoChats(logOf(TEXT_LOG));
+    await findComposer();
+    await waitFor(() => {
+      expect(tiles()).toEqual(["Document attachment notes.txt, uploading"]);
+    });
+
+    await user.click(button("Remove notes.txt"));
+    await showOtherChat(user, "Review the parser.");
+    release();
+    await settle();
+    await showOtherChat(user, "Rename the parser module.");
+    await settle();
+
+    expect(tiles()).toEqual([]);
+    expect(heldFiles(PLACE)).toEqual([]);
+  });
+
+  it("keeps a file that the user adds when the user removes the last file that went back into the composer", async () => {
+    const user = userEvent.setup();
+    const { file: notes, release: releaseNotes } = waitingRead(textFile("notes.txt"), "whole");
+    const { file: plan, release: releasePlan } = waitingRead(textFile("plan.txt"), "head");
+    useChatFilesStore.getState().setHeld(PLACE, [notes]);
+    await renderPanel(logOf(TEXT_LOG));
+    const field = await findComposer();
+    await waitFor(() => {
+      expect(tiles()).toEqual(["Document attachment notes.txt, uploading"]);
+    });
+
+    pasteFiles(field, [plan]);
+    await user.click(button("Remove notes.txt"));
+    releasePlan();
+    releaseNotes();
+
+    await waitFor(() => {
+      expect(tiles()).toEqual(["Document attachment plan.txt"]);
+    });
+    expect(heldNames(PLACE)).toEqual(["plan.txt"]);
+  });
+
+  it("shows no refused file in the row", async () => {
+    await renderPanel(logOf(TEXT_LOG));
+
+    pasteFiles(await findComposer(), [new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00])], "report.pdf")]);
+
+    await waitFor(() => {
+      expect(useChatFilesStore.getState().refusals.get(PLACE_KEY)).toEqual([expect.objectContaining({ name: "report.pdf", reason: "kind" })]);
+    });
+    expect(tiles()).toEqual([]);
+  });
+
+  it("takes a file that fails while it is prepared out of the row", async () => {
+    stubObjectUrls();
+    await renderPanel(logOf(TEXT_LOG));
+
+    pasteFiles(await findComposer(), [new File([new Uint8Array([0xff, 0xd8, 0xff, 0x00])], "broken.jpg")]);
+
+    await waitFor(() => {
+      expect(useChatFilesStore.getState().refusals.get(PLACE_KEY)).toEqual([expect.objectContaining({ name: "broken.jpg", reason: "unreadable" })]);
+    });
+    await waitFor(() => {
+      expect(tiles()).toEqual([]);
+    });
+    expect(heldFiles(PLACE)).toEqual([]);
   });
 });

@@ -1,4 +1,11 @@
-import { InfiniteQueryObserver, MutationObserver, QueryClientProvider, QueryObserver, type QueryClient } from "@tanstack/react-query";
+import {
+  focusManager,
+  InfiniteQueryObserver,
+  MutationObserver,
+  QueryClientProvider,
+  QueryObserver,
+  type QueryClient,
+} from "@tanstack/react-query";
 import {
   createClient,
   TransportError,
@@ -8,11 +15,12 @@ import {
 } from "@tasma/protocol";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createAppQueryClient } from "../../../src/api/client";
 import {
   CHAT_CLIENT,
   chatFailureKey,
+  chatMessageWriteOptions,
   chatOptionFailureKey,
   chatRefusalCode,
   chatSeenOptions,
@@ -26,12 +34,15 @@ import {
   usePendingChatOptions,
   usePendingProjectChatStart,
   WriteError,
+  type ChatCommandWrite,
+  type ChatMessageWrite,
   type ChatWrite,
   type StartChat,
 } from "../../../src/api/mutations";
 import { chatItemQuery, chatListQuery, daemonKeys, type ChatPlace } from "../../../src/api/queries";
 import { chatFailure, projectChatStartFailure } from "../../../src/lib/write-failure";
 import { chatDraft, NEW_CHAT_DRAFT, useChatDraftStore } from "../../../src/store/chat-drafts";
+import { heldFiles, useChatFilesStore } from "../../../src/store/chat-files";
 import { useNoticeStore } from "../../../src/store/notices";
 import { useUiStore } from "../../../src/store/ui";
 import { projectChatPath, projectChatRecord } from "../../chat-daemon";
@@ -61,13 +72,13 @@ const FAILURE = { title: "The write failed.", line: (error: WriteError) => `line
 
 const CLOSED = { title: "The answer was not used.", line: "The request was already closed." };
 
-const MESSAGE: ChatWrite = { kind: "message", text: "Build the app.", failure: FAILURE, restartingLine: "line of a restart" };
+const MESSAGE: ChatMessageWrite = { kind: "message", text: "Build the app.", files: [], failure: FAILURE, restartingLine: "line of a restart" };
 
-const CANCEL: ChatWrite = { kind: "cancel", failure: FAILURE };
+const CANCEL: ChatCommandWrite = { kind: "cancel", failure: FAILURE };
 
-const PERMISSION: ChatWrite = { kind: "permission", request: "r1", optionId: "allow-once", failure: FAILURE, closed: CLOSED };
+const PERMISSION: ChatCommandWrite = { kind: "permission", request: "r1", optionId: "allow-once", failure: FAILURE, closed: CLOSED };
 
-const QUESTION: ChatWrite = {
+const QUESTION: ChatCommandWrite = {
   kind: "question",
   request: "r2",
   answer: { action: "accept", content: { question_0: "lexer" } },
@@ -75,15 +86,15 @@ const QUESTION: ChatWrite = {
   closed: CLOSED,
 };
 
-const DECLINE: ChatWrite = { kind: "question", request: "r2", answer: { action: "decline" }, failure: FAILURE, closed: CLOSED };
+const DECLINE: ChatCommandWrite = { kind: "question", request: "r2", answer: { action: "decline" }, failure: FAILURE, closed: CLOSED };
 
 const SAVED = { title: "Mode changed, but it is not saved.", line: "The daemon could not write the files below." };
 
-const OPTION: ChatWrite = { kind: "option", configId: "mode", value: "auto", failure: FAILURE, saved: SAVED };
+const OPTION: ChatCommandWrite = { kind: "option", configId: "mode", value: "auto", failure: FAILURE, saved: SAVED };
 
-const MODEL: ChatWrite = { kind: "option", configId: "model", value: "model-b", failure: FAILURE, saved: SAVED };
+const MODEL: ChatCommandWrite = { kind: "option", configId: "model", value: "model-b", failure: FAILURE, saved: SAVED };
 
-const INACTIVE: ChatWrite = { kind: "inactive", failure: FAILURE, marking: "Marking the chat", done: "The chat is in Other chats." };
+const INACTIVE: ChatCommandWrite = { kind: "inactive", failure: FAILURE, marking: "Marking the chat", done: "The chat is in Other chats." };
 
 const NOT_SAVED: Diagnostic[] = [
   {
@@ -98,9 +109,14 @@ function setup(replies: Record<string, TransportReply | Promise<TransportReply>>
   const stub = stubTransport(replies);
   const queryClient = createAppQueryClient();
   const client = createClient(stub.transport);
-  const observer = new MutationObserver(queryClient, chatWriteOptions(queryClient, client, place));
+  const commands = new MutationObserver(queryClient, chatWriteOptions(queryClient, client, place));
+  const messages = new MutationObserver(queryClient, chatMessageWriteOptions(queryClient, client, place));
+  /** Sends each write through its factory, as `useChatWrites` does. */
+  const observer = {
+    mutate: (write: ChatWrite) => (write.kind === "message" ? messages.mutate(write) : commands.mutate(write)),
+  };
 
-  return { ...stub, queryClient, client, observer };
+  return { ...stub, queryClient, client, observer, commands };
 }
 
 function writes(requests: readonly TransportRequest[]): TransportRequest[] {
@@ -379,6 +395,115 @@ describe("chatWriteOptions", () => {
   });
 });
 
+describe("the files of a message", () => {
+  it("posts the name and the base64 of each file, in order, and an empty file as no data", async () => {
+    const { observer, requests } = setup({ [`POST ${CHAT_PATH}/messages`]: RECORD });
+    // More bytes than one chunk of the encoding.
+    const large = new File([new Uint8Array(3 * 11_000).fill(0x61)], "log.txt");
+    const files = [new File(["Build."], "notes.txt"), new File([], "empty.txt"), large];
+
+    await observer.mutate({ ...MESSAGE, files });
+
+    expect(writes(requests)).toEqual([{
+      method: "POST",
+      path: `${CHAT_PATH}/messages`,
+      body: {
+        text: "Build the app.",
+        client: CHAT_CLIENT,
+        files: [{ name: "notes.txt", data: "QnVpbGQu" }, { name: "empty.txt", data: "" }, { name: "log.txt", data: "YWFh".repeat(11_000) }],
+      },
+    }]);
+  });
+
+  it("fails the write when a file cannot be read, and sends nothing", async () => {
+    const { observer, requests } = setup({ [`POST ${CHAT_PATH}/messages`]: RECORD });
+    const gone = new File(["Build."], "notes.txt");
+    gone.arrayBuffer = () => Promise.reject(new Error("The file was deleted."));
+
+    await expect(observer.mutate({ ...MESSAGE, files: [gone] })).rejects.toBeInstanceOf(WriteError);
+
+    expect(writes(requests)).toEqual([]);
+    expect(notices()).toEqual([expect.objectContaining({ key: chatFailureKey(PLACE, "message"), form: "failure" })]);
+  });
+});
+
+describe("chatMessageWriteOptions", () => {
+  it("keys the messages with the other writes of the chat", () => {
+    const options = chatMessageWriteOptions(createAppQueryClient(), createClient(stubTransport().transport), PLACE);
+
+    expect(options.mutationKey).toEqual(chatWriteKey(PLACE));
+  });
+
+  it("sends a second message of the chat only after the answer to the first, and a Stop at once", async () => {
+    const first = heldBack();
+    const { queryClient, client, requests } = setup({ [`POST ${CHAT_PATH}/messages`]: first.reply, [`POST ${CHAT_PATH}/cancel`]: RECORD });
+    const messages = chatMessageWriteOptions(queryClient, client, PLACE);
+    const other = chatMessageWriteOptions(queryClient, client, { ...PLACE, chat: 3 });
+    const otherPath = "/projects/SAGA/tasks/SAGA-3/chats/3/messages";
+    const sent = () => writes(requests).map(({ path, body }) => [path, (body as { text?: string }).text]);
+
+    const one = new MutationObserver(queryClient, messages).mutate(MESSAGE);
+    const two = new MutationObserver(queryClient, messages).mutate({ ...MESSAGE, text: "Then test it." });
+    const three = new MutationObserver(queryClient, other).mutate({ ...MESSAGE, text: "Review the parser." }).catch(() => undefined);
+    await new MutationObserver(queryClient, chatWriteOptions(queryClient, client, PLACE)).mutate(CANCEL);
+    await waitFor(() => {
+      expect(sent()).toHaveLength(3);
+    });
+
+    expect(sent()).toEqual(expect.arrayContaining([
+      [`${CHAT_PATH}/messages`, "Build the app."],
+      [otherPath, "Review the parser."],
+      [`${CHAT_PATH}/cancel`, undefined],
+    ]));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    expect(sent()).toHaveLength(3);
+    first.answer(RECORD);
+    await Promise.all([one, two, three]);
+    expect(sent().at(-1)).toEqual([`${CHAT_PATH}/messages`, "Then test it."]);
+  });
+
+  it("sends a second message of the chat after the answer to the first while the window is hidden", async () => {
+    const first = heldBack();
+    const { queryClient, client, requests } = setup({ [`POST ${CHAT_PATH}/messages`]: first.reply });
+    const messages = chatMessageWriteOptions(queryClient, client, PLACE);
+    const texts = () => writes(requests).map(({ body }) => (body as { text: string }).text);
+    focusManager.setFocused(false);
+    onTestFinished(() => {
+      focusManager.setFocused(undefined);
+    });
+
+    const one = new MutationObserver(queryClient, messages).mutate(MESSAGE);
+    const two = new MutationObserver(queryClient, messages).mutate({ ...MESSAGE, text: "Then test it." });
+    await waitFor(() => {
+      expect(texts()).toEqual(["Build the app."]);
+    });
+    first.answer(RECORD);
+
+    await expect(Promise.all([one, two])).resolves.toHaveLength(2);
+    expect(texts()).toEqual(["Build the app.", "Then test it."]);
+  });
+
+  it("sends a second message of the chat after a failure of the first", async () => {
+    const first = heldBack();
+    const { queryClient, client, requests } = setup({ [`POST ${CHAT_PATH}/messages`]: first.reply });
+    const messages = chatMessageWriteOptions(queryClient, client, PLACE);
+    const texts = () => writes(requests).map(({ body }) => (body as { text: string }).text);
+
+    const one = new MutationObserver(queryClient, messages).mutate(MESSAGE);
+    const two = new MutationObserver(queryClient, messages).mutate({ ...MESSAGE, text: "Then test it." });
+    await waitFor(() => {
+      expect(texts()).toEqual(["Build the app."]);
+    });
+    first.answer(refused("malformed-request"));
+
+    await expect(one).rejects.toBeInstanceOf(WriteError);
+    await expect(two).rejects.toBeInstanceOf(WriteError);
+    expect(texts()).toEqual(["Build the app.", "Then test it."]);
+  });
+});
+
 describe("a mark as not active", () => {
   const PATH = `POST ${CHAT_PATH}/inactive`;
 
@@ -391,7 +516,7 @@ describe("a mark as not active", () => {
   });
 
   it("stays pending until the list is read again, and then announces the move", async () => {
-    const { observer, queryClient, client, requests, replies } = setup({ [PATH]: RECORD });
+    const { observer, commands, queryClient, client, requests, replies } = setup({ [PATH]: RECORD });
     const list = new InfiniteQueryObserver(queryClient, chatListQuery(client, {}));
     const unsubscribe = list.subscribe(() => {});
     await waitFor(() => {
@@ -409,7 +534,7 @@ describe("a mark as not active", () => {
       expect(requests.filter(({ path }) => path === "/chats")).toHaveLength(2);
     });
     expect(settled).toBe(false);
-    expect(observer.getCurrentResult().isPending).toBe(true);
+    expect(commands.getCurrentResult().isPending).toBe(true);
     expect(await spoken()).not.toContain("The chat is in Other chats.");
 
     read.answer(pageReply([]));
@@ -539,7 +664,7 @@ describe("usePendingChatInactive", () => {
     const chat3 = { ...PLACE, chat: 3 };
 
     await act(async () => {
-      void new MutationObserver(queryClient, chatWriteOptions(queryClient, client, PLACE)).mutate(MESSAGE);
+      void new MutationObserver(queryClient, chatMessageWriteOptions(queryClient, client, PLACE)).mutate(MESSAGE);
       void new MutationObserver(queryClient, chatWriteOptions(queryClient, client, chat3)).mutate(INACTIVE);
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
@@ -582,13 +707,13 @@ describe("usePendingChatOptions", () => {
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(QueryClientProvider, { client: queryClient }, children);
     const { result } = renderHook(() => usePendingChatOptions(PLACE), { wrapper });
-    const other: ChatWrite = { ...OPTION, value: "default" };
+    const other: ChatCommandWrite = { ...OPTION, value: "default" };
     let done: Promise<unknown>[] = [];
 
     await act(async () => {
       done = [
         new MutationObserver(queryClient, chatWriteOptions(queryClient, client, PLACE)).mutate(OPTION),
-        new MutationObserver(queryClient, chatWriteOptions(queryClient, client, PLACE)).mutate(MESSAGE),
+        new MutationObserver(queryClient, chatMessageWriteOptions(queryClient, client, PLACE)).mutate(MESSAGE),
         new MutationObserver(queryClient, chatWriteOptions(queryClient, client, { ...PLACE, chat: 3 })).mutate(OPTION),
         new MutationObserver(queryClient, chatWriteOptions(queryClient, client, PLACE)).mutate(other),
       ];
@@ -618,8 +743,8 @@ describe("projectChatStartOptions", () => {
   const STARTED = "Chat 5 of SAGA started.";
   const NEW_PLACE = { tag: "SAGA", task: undefined, chat: 5 };
 
-  function variables(text = "Plan the release") {
-    return { start: { tag: "SAGA", text }, failure: projectChatStartFailure("SAGA") };
+  function variables(text = "Plan the release", files: readonly File[] = []) {
+    return { start: { tag: "SAGA", text, files }, failure: projectChatStartFailure("SAGA") };
   }
 
   async function view(path: string, replies: Record<string, TransportReply | Promise<TransportReply>> = {}) {
@@ -642,12 +767,56 @@ describe("projectChatStartOptions", () => {
     stubLayout();
     useUiStore.setState({ lastChatProject: null, startedChat: null, chatStartWatch: null, arrivalWords: null });
     useChatDraftStore.setState({ drafts: new Map() });
+    useChatFilesStore.setState({ held: new Map(), returned: new Map(), restored: new Map(), refusals: new Map() });
   });
 
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("posts the files of the start with the text", async () => {
+    const { stub, observer } = await view("/?new=1");
+
+    await act(async () => {
+      await observer.mutate(variables("", [new File(["Build."], "notes.txt")])).catch(() => undefined);
+    });
+
+    expect(stub.requests.filter(({ method }) => method === "POST")).toEqual([
+      { method: "POST", path: "/projects/SAGA/chats", body: { text: "", client: CHAT_CLIENT, files: [{ name: "notes.txt", data: "QnVpbGQu" }] } },
+    ]);
+  });
+
+  it("moves the files added during the wait to the new chat", async () => {
+    const { reply, answer } = heldBack();
+    const { observer } = await view("/?new=1", { [START_POST]: reply });
+    const notes = new File(["Build."], "notes.txt");
+
+    act(() => {
+      void observer.mutate(variables());
+    });
+    useChatFilesStore.getState().setHeld(NEW_CHAT_DRAFT, [notes]);
+    answer(START_ANSWER);
+
+    await waitFor(() => {
+      expect(heldFiles(NEW_CHAT_DRAFT)).toEqual([]);
+    });
+    expect(useChatFilesStore.getState().takeReturned(NEW_PLACE)).toEqual([notes]);
+  });
+
+  it("puts the files of a refused start back in the composer of the view", async () => {
+    const { observer } = await view("/?new=1", { [START_POST]: refusalReply(409, { kind: "daemon", code: "attachment-refused", message: "too large" }) });
+    const notes = new File(["Build."], "notes.txt");
+
+    await act(async () => {
+      await observer.mutate(variables("Plan the release", [notes])).catch(() => undefined);
+    });
+
+    await waitFor(() => {
+      expect(heldFiles(NEW_CHAT_DRAFT)).toEqual([notes]);
+    });
+    expect(useChatFilesStore.getState().returned.size).toBe(0);
   });
 
   it("posts the text as typed with the client of the window, and sends it one time", async () => {
@@ -669,7 +838,7 @@ describe("projectChatStartOptions", () => {
     const { stub, observer } = await view("/?new=1");
 
     await act(async () => {
-      await observer.mutate({ ...variables(), start: { tag: "SAGA", text: "Plan the release", agent: "codex" } }).catch(() => undefined);
+      await observer.mutate({ ...variables(), start: { tag: "SAGA", text: "Plan the release", files: [], agent: "codex" } }).catch(() => undefined);
     });
 
     expect(stub.requests.filter(({ method }) => method === "POST")).toEqual([
@@ -682,7 +851,7 @@ describe("projectChatStartOptions", () => {
     const options = { model: "large", mode: "acceptEdits" };
 
     await act(async () => {
-      await observer.mutate({ ...variables(), start: { tag: "SAGA", text: "Plan the release", options } }).catch(() => undefined);
+      await observer.mutate({ ...variables(), start: { tag: "SAGA", text: "Plan the release", files: [], options } }).catch(() => undefined);
     });
 
     expect(stub.requests.filter(({ method }) => method === "POST")).toEqual([
@@ -717,7 +886,7 @@ describe("projectChatStartOptions", () => {
     });
 
     await waitFor(() => {
-      expect(result.current?.start).toEqual({ tag: "SAGA", text: "Plan the release" });
+      expect(result.current?.start).toEqual({ tag: "SAGA", text: "Plan the release", files: [] });
     });
   });
 

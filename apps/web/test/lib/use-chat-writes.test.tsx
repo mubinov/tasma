@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { CHAT_CLIENT } from "../../src/api/mutations";
 import { useChatWrites } from "../../src/lib/use-chat-writes";
 import { chatDraft, useChatDraftStore } from "../../src/store/chat-drafts";
+import { useChatFilesStore } from "../../src/store/chat-files";
 import { useNoticeStore } from "../../src/store/notices";
 import { refusalReply, routerWrapper, stubTransport, successReply, testContext } from "../helpers";
 
@@ -16,6 +17,7 @@ const REFUSED = refusalReply(400, { kind: "daemon", code: "malformed-request", m
 
 beforeEach(() => {
   useChatDraftStore.setState({ drafts: new Map() });
+  useChatFilesStore.setState({ held: new Map(), returned: new Map(), restored: new Map(), refusals: new Map() });
 });
 
 afterEach(() => {
@@ -39,23 +41,31 @@ it("rejects an answer to a request that is not in the chat, and writes nothing",
   expect(requests.filter(({ method }) => method === "POST")).toEqual([]);
 });
 
-it("puts a refused message in front of the draft of the chat, and rejects with an error the kit does not put back", async () => {
+it("puts a refused message in front of the draft of the chat and its files back in its composer, and rejects with an error the kit does not put back", async () => {
   const { writes } = renderWrites({ [`POST ${CHAT_PATH}/messages`]: REFUSED });
+  const notes = new File(["Build."], "notes.txt");
   useChatDraftStore.getState().setDraft(PLACE, "Then test it.");
 
-  const error = await writes.send("Build.").catch((caught: unknown) => caught);
+  const error = await writes.send("Build.", [notes]).catch((caught: unknown) => caught);
 
   expect(chatDraft(PLACE)).toBe("Build.\nThen test it.");
+  expect(useChatFilesStore.getState().takeReturned(PLACE)).toEqual([notes]);
   expect(error).toBeInstanceOf(Error);
   expect(isMessageNotSentError(error)).toBe(false);
 });
 
-it("resolves a message that the daemon takes, and leaves the draft", async () => {
-  const { writes } = renderWrites({ [`POST ${CHAT_PATH}/messages`]: successReply({}) });
+it("resolves a message that the daemon takes, and leaves the draft and the files", async () => {
+  const { writes, requests } = renderWrites({ [`POST ${CHAT_PATH}/messages`]: successReply({}) });
 
-  await writes.send("Build.");
+  await writes.send("Build.", [new File(["Build."], "notes.txt")]);
 
   expect(chatDraft(PLACE)).toBe("");
+  expect(useChatFilesStore.getState().returned.size).toBe(0);
+  expect(requests.find(({ method }) => method === "POST")?.body).toEqual({
+    text: "Build.",
+    client: CHAT_CLIENT,
+    files: [{ name: "notes.txt", data: "QnVpbGQu" }],
+  });
 });
 
 it("resolves a refused cancel", async () => {
