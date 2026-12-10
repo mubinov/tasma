@@ -1,15 +1,22 @@
 import type { ChatAgent } from "@tasma/protocol";
 import { useState } from "react";
-import { chatOptions, type ChatOption } from "./chat-fold";
-import { chatOptionValueName, chatOptionWords, chatPickerOptions } from "./chat-messages";
+import { chatOptions } from "./chat-fold";
+import {
+  chatOptionValueName,
+  chatOptionWords,
+  chatPicker,
+  newChatPickerOptions,
+  pickerGoneWords,
+  type PickerOption,
+} from "./chat-messages";
 import { byOptionId, hiddenValues } from "./use-chat-option-picks";
 
-/** A picker of the row of New chat. */
+/** A picker of the line of New chat. */
 export type NewChatOption = {
   /** The option with the shown value as `current`. */
-  shown: ChatOption;
+  shown: PickerOption;
   /** The option as the list gives it, with the start value as `current`. */
-  listed: ChatOption;
+  listed: PickerOption;
   /** The values of the option that are not offered. */
   hidden: readonly string[];
 };
@@ -26,7 +33,7 @@ export type NewChatOptionPicksInput = {
 };
 
 export type NewChatOptionPicks = {
-  /** The pickers of the row, in the order of `chatPickerOptions`. */
+  /** The pickers of the line, in the order of `newChatPickerOptions`. */
   options: readonly NewChatOption[];
   /** The words for the picks that the last change of the list dropped. */
   dropped: DroppedPicks | null;
@@ -38,20 +45,20 @@ export type NewChatOptionPicks = {
 /** A pick of the user, with the names to announce it by when a change of the list drops it. */
 type OptionPick = { value: string; valueName: string; optionName: string };
 
-function offers(option: ChatOption, hidden: readonly string[], value: string): boolean {
+function offers(option: PickerOption, hidden: readonly string[], value: string): boolean {
   return !hidden.includes(value) && option.values.some((one) => one.value === value);
 }
 
 /** With no list, a pick is named by its ids. */
 function sentPicks(
   sent: Readonly<Record<string, string>> | null,
-  rowOptions: readonly ChatOption[],
+  lineOptions: readonly PickerOption[],
 ): ReadonlyMap<string, OptionPick> {
   return new Map(Object.entries(sent ?? {}).map(([configId, value]) => {
-    const option = rowOptions.find(({ id }) => id === configId);
+    const option = lineOptions.find(({ id }) => id === configId);
     const pick = option === undefined
       ? { value, valueName: value, optionName: configId }
-      : { value, valueName: chatOptionValueName(option, value), optionName: option.name };
+      : { value, valueName: chatOptionValueName(option, value), optionName: chatPicker(option.category).name };
     return [configId, pick];
   }));
 }
@@ -59,7 +66,7 @@ function sentPicks(
 /** What a screen reader hears about a pick that a change of the list dropped. */
 function droppedWords(pick: OptionPick, now: NewChatOption | undefined): string {
   if (now === undefined) {
-    return `${pick.optionName} is not offered anymore.`;
+    return pickerGoneWords(pick.optionName);
   }
   return `${pick.valueName} is not offered anymore. ${chatOptionWords(now.listed, now.listed.current)}.`;
 }
@@ -72,9 +79,9 @@ function droppedWords(pick: OptionPick, now: NewChatOption | undefined): string 
  * change of the agent drops every pick and says nothing.
  */
 export function useNewChatOptionPicks({ agent, configOptions, sent }: NewChatOptionPicksInput): NewChatOptionPicks {
-  const rowOptions = configOptions === undefined ? [] : chatPickerOptions({ options: chatOptions(configOptions) });
+  const lineOptions = configOptions === undefined ? [] : newChatPickerOptions({ options: chatOptions(configOptions) });
   // A view that mounts while a start waits takes the picks of that start, so a refused start keeps them.
-  const [picks, setPicks] = useState(() => sentPicks(sent, rowOptions));
+  const [picks, setPicks] = useState(() => sentPicks(sent, lineOptions));
   // No list has checked the picks of a start yet.
   const [checkedOn, setCheckedOn] = useState(sent === null ? configOptions : undefined);
   const [picksAgent, setPicksAgent] = useState(agent);
@@ -82,7 +89,7 @@ export function useNewChatOptionPicks({ agent, configOptions, sent }: NewChatOpt
 
   const options = agent === undefined
     ? []
-    : rowOptions.map((option): NewChatOption => {
+    : lineOptions.map((option): NewChatOption => {
         const hidden = hiddenValues(agent, option.id);
         const picked = picks.get(option.id)?.value;
         const current = sent === null
@@ -120,7 +127,8 @@ export function useNewChatOptionPicks({ agent, configOptions, sent }: NewChatOpt
       if (value === listed.current) {
         next.delete(listed.id);
       } else {
-        next.set(listed.id, { value, valueName: chatOptionValueName(listed, value), optionName: listed.name });
+        const optionName = chatPicker(listed.category).name;
+        next.set(listed.id, { value, valueName: chatOptionValueName(listed, value), optionName });
       }
       return next;
     });

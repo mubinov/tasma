@@ -924,7 +924,7 @@ describe("New chat", () => {
     const region = within(screen.getByRole("region", { name: "New chat" }));
 
     await user.type(field, "Plan");
-    await user.click(region.getByRole("button", { name: /^Project/ }));
+    await user.click(region.getByRole("button", { name: "Select a project" }));
     await user.click(await screen.findByRole("menuitemradio", { name: "Saga SAGA" }));
     await user.click(newChatButton());
 
@@ -932,7 +932,7 @@ describe("New chat", () => {
       expect(document.activeElement).toBe(field);
     });
     expect(field.value).toBe("Plan");
-    expect(region.getByRole("button", { name: "Project Saga SAGA" })).toBeTruthy();
+    expect(region.getByRole("button", { name: "Project: Saga SAGA" })).toBeTruthy();
   });
 
   it("opens the view from the address", async () => {
@@ -2372,7 +2372,7 @@ describe("the chat", () => {
     await renderDashboard(stub, OPEN_PATH);
     stub.answer(0, { cursor: 1, entries: chatEntries([optionsUpdate(modeOption("acceptEdits"))]) });
 
-    await user.click(await screen.findByRole("button", { name: "Mode Accept edits" }));
+    await user.click(await screen.findByRole("button", { name: "Accept edits mode" }));
     await user.click(await screen.findByRole("menuitemradio", { name: "Auto" }));
 
     await waitFor(() => {

@@ -15,9 +15,18 @@ import { projectChatStartOptions, usePendingProjectChatStart } from "../api/muta
 import { agentCommandsQuery, agentOptionsQuery } from "../api/queries";
 import { useAdapterComposer, useAttachmentAdapter } from "../lib/attachment-adapter";
 import { chatCommands } from "../lib/chat-fold";
-import { chatAgentName, messageFiles, messageText } from "../lib/chat-messages";
+import {
+  AGENT_PICKER,
+  chatAgentName,
+  chatPicker,
+  messageFiles,
+  messageText,
+  PROJECT_PICKER,
+  projectPickerLabel,
+  SELECT_PROJECT,
+} from "../lib/chat-messages";
 import { CHAT_HEADING_MARK, focusInView, KIT_INPUT, NEW_CHAT_MARK } from "../lib/focus-in-view";
-import { CaretDownIcon } from "../lib/icons";
+import { pickerFocusLost, type PickerFocusLost } from "../lib/picker-line";
 import { useChatThreadFocus } from "../lib/use-chat-thread-focus";
 import { useComposerVoice, type ComposerVoice } from "../lib/use-composer-voice";
 import { useFocusLost } from "../lib/use-focus-lost";
@@ -25,24 +34,16 @@ import { useMentionInput, type MentionInput } from "../lib/use-mention-input";
 import { useNewChatAgent } from "../lib/use-new-chat-agent";
 import { useNewChatOptionPicks, type DroppedPicks, type NewChatOption } from "../lib/use-new-chat-option-picks";
 import { usePendingFocus } from "../lib/use-pending-focus";
+import { usePickerMenuOpen } from "../lib/use-picker-menu-open";
 import { projectChatStartFailure } from "../lib/write-failure";
 import { NEW_CHAT_DRAFT } from "../store/chat-drafts";
 import { useNoticeStore } from "../store/notices";
 import { useUiStore } from "../store/ui";
-import { ChatOptionMenu, ChatPickerRow } from "./chat-option-menu";
+import { ChatOptionMenu, PickerLine, PickerMenu, PickerTrigger } from "./chat-option-menu";
 import { ChatDraft, ChatFiles } from "./chat-panel";
 import { ChatsLink } from "./chats-link";
+import { CHAT_COLUMN_CLASS, MENU_ITEM_CLASS, MENU_RADIO_ITEM_CLASS } from "./control-classes";
 import { MentionMenu } from "./mention-menu";
-import {
-  CHAT_COLUMN_CLASS,
-  GROUP_CLASS,
-  LABEL_CLASS,
-  MENU_ITEM_CLASS,
-  MENU_RADIO_ITEM_CLASS,
-  POPUP_CLASS,
-  POSITIONER_CLASS,
-  TRIGGER_CLASS,
-} from "./control-classes";
 import { ProjectName } from "./project-select";
 import { RadioIndicator } from "./radio-indicator";
 import { SlashCommandMenu, type SlashCommandInput } from "./slash-command-menu";
@@ -70,7 +71,8 @@ type NewChatExtras = {
   waiting: boolean;
   openWords: string;
   onPick: (tag: string) => void;
-  onFocusLost: () => void;
+  /** Called when the picker line leaves with the focus in a picker. */
+  onLineLost: () => void;
   /** The agent of the lists, or undefined while it is not known. */
   agent: ChatAgent | undefined;
   /** The agents of the Agent picker. Empty when the picker does not show. */
@@ -80,12 +82,10 @@ type NewChatExtras = {
   moved: { words: string } | null;
   options: readonly NewChatOption[];
   onOptionPick: (option: NewChatOption, value: string) => void;
-  /** Moves the focus to the heading at once. */
-  onOptionFocusLost: () => void;
   /**
    * The picks that the last change of the list dropped. The slot says them
-   * after it renders the row, so after the focus leaves a menu that the change
-   * removed.
+   * after it renders the line, so after the focus leaves a menu that the
+   * change removed.
    */
   dropped: DroppedPicks | null;
   /** The `/` menu of the agent of the lists in the selected project. `available` is false while there is no list. */
@@ -95,7 +95,9 @@ type NewChatExtras = {
   voice: ComposerVoice;
 };
 
-type ProjectPickerProps = Pick<NewChatExtras, "projects" | "selected" | "waiting" | "onPick" | "onFocusLost">;
+type ProjectPickerProps = Pick<NewChatExtras, "projects" | "selected" | "waiting" | "onPick"> & {
+  onFocusLost: PickerFocusLost;
+};
 
 const NO_MESSAGES: readonly ThreadMessageLike[] = [];
 
@@ -122,63 +124,53 @@ function openWords(selected: string | null, projects: readonly ProjectSummary[])
 }
 
 function ProjectPicker({ projects, selected, waiting, onPick, onFocusLost }: ProjectPickerProps): ReactNode {
-  const labelId = useId();
-  const triggerId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = usePickerMenuOpen(projects.map(({ tag }) => tag));
   const project = projects.find(({ tag }) => tag === selected);
 
   useFocusLost(triggerRef, onFocusLost, open);
 
   return (
-    <div className={GROUP_CLASS}>
-      <span id={labelId} className={LABEL_CLASS}>Project</span>
-      <Menu.Root
-        highlightItemOnHover={false}
+    <Menu.Root
+      highlightItemOnHover={false}
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next && !waiting);
+      }}
+    >
+      <PickerTrigger
+        picker={PROJECT_PICKER}
+        triggerRef={triggerRef}
+        label={projectPickerLabel(project)}
+        disabled={waiting}
         open={open}
-        onOpenChange={(next) => {
-          setOpen(next && !waiting);
-        }}
       >
-        <Menu.Trigger
-          ref={triggerRef}
-          id={triggerId}
-          aria-labelledby={`${labelId} ${triggerId}`}
-          aria-disabled={waiting || undefined}
-          className={`${TRIGGER_CLASS} aria-disabled:hover:border-line`}
-        >
-          {project === undefined
-            ? <span className="text-signal">Select a project</span>
-            : <ProjectName name={project.name} tag={project.tag} />}
-          <CaretDownIcon size={14} aria-hidden="true" className="shrink-0 text-dim" />
-        </Menu.Trigger>
-        <Menu.Portal>
-          <Menu.Positioner side="top" align="start" sideOffset={4} className={POSITIONER_CLASS}>
-            <Menu.Popup aria-labelledby={labelId} className={`max-h-(--available-height) max-w-(--available-width) min-w-60 overflow-y-auto ${POPUP_CLASS}`}>
-              {projects.length === 0
-                ? <Menu.Item disabled className={MENU_ITEM_CLASS}>{NO_PROJECTS}</Menu.Item>
-                : (
-                    <Menu.RadioGroup value={selected} onValueChange={onPick}>
-                      {projects.map(({ tag, name, path }) => (
-                        <Menu.RadioItem key={tag} value={tag} disabled={path === undefined} closeOnClick className={`${MENU_RADIO_ITEM_CLASS} data-[disabled]:text-dim`}>
-                          <RadioIndicator />
-                          {path === undefined
-                            ? (
-                                <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
-                                  <span className="min-w-0 wrap-anywhere">{name ?? tag}</span>
-                                  <span className="shrink-0 text-xs-plus">No folder</span>
-                                </span>
-                              )
-                            : <ProjectName name={name} tag={tag} />}
-                        </Menu.RadioItem>
-                      ))}
-                    </Menu.RadioGroup>
-                  )}
-            </Menu.Popup>
-          </Menu.Positioner>
-        </Menu.Portal>
-      </Menu.Root>
-    </div>
+        {project === undefined
+          ? <span className="text-signal">{SELECT_PROJECT}</span>
+          : <ProjectName name={project.name} tag={project.tag} />}
+      </PickerTrigger>
+      <PickerMenu picker={PROJECT_PICKER} widthClass="min-w-60">
+        {projects.length === 0
+          ? <Menu.Item disabled className={MENU_ITEM_CLASS}>{NO_PROJECTS}</Menu.Item>
+          : (
+              <Menu.RadioGroup value={selected} onValueChange={onPick}>
+                {projects.map(({ tag, name, path }) => (
+                  <Menu.RadioItem key={tag} value={tag} disabled={path === undefined} closeOnClick className={`${MENU_RADIO_ITEM_CLASS} data-[disabled]:text-dim`}>
+                    <RadioIndicator />
+                    {path === undefined
+                      ? (
+                          <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                            <span className="min-w-0 wrap-anywhere">{name ?? tag}</span>
+                            <span className="shrink-0 text-xs-plus">No folder</span>
+                          </span>
+                        )
+                      : <ProjectName name={name} tag={tag} />}
+                  </Menu.RadioItem>
+                ))}
+              </Menu.RadioGroup>
+            )}
+      </PickerMenu>
+    </Menu.Root>
   );
 }
 
@@ -195,23 +187,24 @@ function OpenWords({ words }: { words: string }): null {
   return null;
 }
 
-function NewChatComposerStart(): ReactNode {
+/** The lines under the card, then the picker line: the project at the start, the agent settings at the end. */
+function NewChatComposerBelow(): ReactNode {
   const {
     projects,
     selected,
     waiting,
     openWords: words,
     onPick,
-    onFocusLost,
+    onLineLost,
     agent,
     agentChoices,
     onAgentPick,
     moved,
     options,
     onOptionPick,
-    onOptionFocusLost,
     dropped,
   } = useAuiState((s) => s.thread.extras) as NewChatExtras;
+  const pickerLost = pickerFocusLost(onLineLost);
 
   useEffect(() => {
     if (moved !== null) {
@@ -226,44 +219,51 @@ function NewChatComposerStart(): ReactNode {
   }, [dropped]);
 
   return (
-    <ChatPickerRow>
-      <ProjectPicker
-        projects={projects}
-        selected={selected}
-        waiting={waiting}
-        onPick={onPick}
-        onFocusLost={onFocusLost}
-      />
-      <OpenWords words={words} />
-      {agent !== undefined && agentChoices.length > 0 && (
-        <ChatOptionMenu
-          option={{
-            id: "agent",
-            name: "Agent",
-            current: agent,
-            values: agentChoices.map((choice) => ({ value: choice, name: chatAgentName(choice) })),
-          }}
-          hidden={[]}
+    <>
+      <VoiceBelow />
+      <PickerLine>
+        <ProjectPicker
+          projects={projects}
+          selected={selected}
           waiting={waiting}
-          onPick={(value) => {
-            onAgentPick(value as ChatAgent);
-          }}
-          onFocusLost={onOptionFocusLost}
+          onPick={onPick}
+          onFocusLost={pickerLost}
         />
-      )}
-      {options.map((option) => (
-        <ChatOptionMenu
-          key={option.listed.category}
-          option={option.shown}
-          hidden={option.hidden}
-          waiting={waiting}
-          onPick={(value) => {
-            onOptionPick(option, value);
-          }}
-          onFocusLost={onOptionFocusLost}
-        />
-      ))}
-    </ChatPickerRow>
+        <OpenWords words={words} />
+        <div className="ms-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-x-0.5 gap-y-1">
+          {agent !== undefined && agentChoices.length > 0 && (
+            <ChatOptionMenu
+              picker={AGENT_PICKER}
+              option={{
+                id: "agent",
+                name: AGENT_PICKER.name,
+                current: agent,
+                values: agentChoices.map((choice) => ({ value: choice, name: chatAgentName(choice) })),
+              }}
+              hidden={[]}
+              waiting={waiting}
+              onPick={(value) => {
+                onAgentPick(value as ChatAgent);
+              }}
+              onFocusLost={pickerLost}
+            />
+          )}
+          {options.map((option) => (
+            <ChatOptionMenu
+              key={option.listed.category}
+              picker={chatPicker(option.listed.category)}
+              option={option.shown}
+              hidden={option.hidden}
+              waiting={waiting}
+              onPick={(value) => {
+                onOptionPick(option, value);
+              }}
+              onFocusLost={pickerLost}
+            />
+          ))}
+        </div>
+      </PickerLine>
+    </>
   );
 }
 
@@ -300,9 +300,8 @@ function NoWelcome(): null {
 
 const NEW_CHAT_COMPONENTS: ThreadComponents = {
   Welcome: NoWelcome,
-  ComposerStart: NewChatComposerStart,
   ComposerActionEnd: VoiceActions,
-  ComposerBelow: VoiceBelow,
+  ComposerBelow: NewChatComposerBelow,
   ComposerPopover: NewChatComposerPopover,
 };
 
@@ -348,7 +347,7 @@ function NewChatThread({ headingRef, noProjectWords }: NewChatThreadProps): Reac
 /**
  * The start of a chat of a project, in the place of an open chat. The first
  * message shows as a later message does while the start waits, and the composer
- * is the composer of the kit, with the picker row in its action row.
+ * is the composer of the kit, with the picker line under the card.
  */
 export function NewChat({ filterProject, projects, wide, headingRef, onBack, onStart }: NewChatProps): ReactNode {
   const router = useRouter();
@@ -399,17 +398,16 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
     waiting,
     openWords: openWords(selected, projects),
     onPick: setPicked,
-    onFocusLost: focusHeading,
+    // It runs in a microtask after the commit, and no render follows to run a pending move.
+    onLineLost: () => {
+      focusInView(headingRef.current);
+    },
     agent,
     agentChoices: choices,
     onAgentPick: pickAgent,
     moved,
     options,
     onOptionPick: pick,
-    // A menu leaves in a render of the kit store, which does not render the view, so a pending move would not run.
-    onOptionFocusLost: () => {
-      focusInView(headingRef.current);
-    },
     dropped,
     commands: {
       agent: commandsAgent,

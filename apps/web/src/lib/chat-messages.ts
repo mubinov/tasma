@@ -387,11 +387,62 @@ export function spoken(text: string, limit = SPOKEN_LIMIT): string {
   return characters.length > limit ? `${characters.slice(0, limit - 1).join("")}…` : text;
 }
 
-const PICKER_CATEGORIES = ["mode", "model"] as const;
+/** A picker of the composer: its name, and the word that follows the value on its trigger. */
+export type Picker = { name: string; word?: string };
 
-/** The options of the picker row: the first of each category of `PICKER_CATEGORIES`, in that order. */
-export function chatPickerOptions(view: Pick<ChatView, "options">): ChatOption[] {
-  return PICKER_CATEGORIES.flatMap((category) => view.options.find((option) => option.category === category) ?? []);
+const PICKERS = {
+  mode: { name: "Mode", word: "mode" },
+  model: { name: "Model" },
+  thought_level: { name: "Effort", word: "effort" },
+} as const satisfies Readonly<Record<string, Picker>>;
+
+export type PickerCategory = keyof typeof PICKERS;
+
+/** An option of the picker line. */
+export type PickerOption = ChatOption & { category: PickerCategory };
+
+export const PROJECT_PICKER: Picker = { name: "Project" };
+
+export const AGENT_PICKER: Picker = { name: "Agent" };
+
+export const SELECT_PROJECT = "Select a project";
+
+function pickerOptions(view: Pick<ChatView, "options">, categories: readonly PickerCategory[]): PickerOption[] {
+  return categories.flatMap((category) =>
+    view.options.find((option): option is PickerOption => option.category === category) ?? []);
+}
+
+/** The options of the picker line of an open chat: the first of each category, in the order mode, model, effort. */
+export function chatPickerOptions(view: Pick<ChatView, "options">): PickerOption[] {
+  return pickerOptions(view, ["mode", "model", "thought_level"]);
+}
+
+/** The options of the picker line of New chat: the first mode, then the first model. */
+export function newChatPickerOptions(view: Pick<ChatView, "options">): PickerOption[] {
+  return pickerOptions(view, ["mode", "model"]);
+}
+
+export function chatPicker(category: PickerCategory): Picker {
+  return PICKERS[category];
+}
+
+/** The value, then the word of the picker, unless the value already ends with that word. */
+export function pickerText({ word }: Picker, value: string): string {
+  return word === undefined || value.toLowerCase().endsWith(word) ? value : `${value} ${word}`;
+}
+
+/** The accessible name of a trigger that shows `text`: a text with the word of the picker names it alone. */
+export function pickerLabel({ name, word }: Picker, text: string): string {
+  return word === undefined ? `${name}: ${text}` : text;
+}
+
+/** The text of the project trigger of New chat: the name and the tag, or the tag of a project with no name. */
+function projectPickerText({ name, tag }: { name?: string | undefined; tag: string }): string {
+  return name === undefined ? tag : `${name} ${tag}`;
+}
+
+export function projectPickerLabel(project: { name?: string | undefined; tag: string } | undefined): string {
+  return project === undefined ? SELECT_PROJECT : pickerLabel(PROJECT_PICKER, projectPickerText(project));
 }
 
 /** The name of a value of the option, or its id when the option does not offer it. */
@@ -399,14 +450,19 @@ export function chatOptionValueName(option: ChatOption, value: string): string {
   return option.values.find((one) => one.value === value)?.name ?? value;
 }
 
-export function chatOptionWords(option: ChatOption, value: string): string {
-  return `${option.name}: ${chatOptionValueName(option, value)}`;
+export function chatOptionWords(option: PickerOption, value: string): string {
+  return `${chatPicker(option.category).name}: ${chatOptionValueName(option, value)}`;
+}
+
+/** What a screen reader hears about a picker that left the line. */
+export function pickerGoneWords(name: string): string {
+  return `${name} is not offered anymore.`;
 }
 
 /**
  * What a screen reader hears about the change from `before` to `after`, in the
  * order it hears it. `announceOptions` false leaves out a change of the
- * options of the picker row, which a pick period of this window announces at
+ * options of the picker line, which a pick period of this window announces at
  * its end.
  */
 export function chatAnnouncements(

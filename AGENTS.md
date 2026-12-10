@@ -95,6 +95,7 @@ Rules in this chapter are for the `apps/web` application alone.
 - The page's one `<h1>` opens the main content. Nothing before `<main>` is a heading.
 - Call `useDocumentTitle` in every screen.
 - A group of controls carries a visible label, never `aria-label` alone.
+- The exception: the pickers under the composer card have no visible label. The value, the tooltip and the menu title carry the name.
 - The theme class lives on `<html>`. Moving it breaks tokens inside portals.
 - Text sizes in `rem`. Smallest text is `0.6875rem`.
 - Text holding one unbroken token — a path, a URL, an id — takes `wrap-anywhere`, and its panel pairs `w-full` with `max-w-*`. Without both, a narrow window clips it off the left edge.

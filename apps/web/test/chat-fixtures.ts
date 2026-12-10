@@ -596,7 +596,7 @@ export function modelOption(currentValue: string, options: readonly unknown[] = 
   };
 }
 
-/** An option of a category that the picker row does not show. */
+/** The effort option as Claude sends it. */
 export function effortOption(currentValue: string): AcpObject {
   return {
     id: "effort",
@@ -610,6 +610,33 @@ export function effortOption(currentValue: string): AcpObject {
     ],
   };
 }
+
+/** The effort option as Codex sends it: its name is not the name of the picker. */
+export function codexEffortOption(currentValue: string): AcpObject {
+  return {
+    id: "reasoning_effort",
+    name: "Reasoning effort",
+    description: "How much reasoning effort the model should use",
+    category: "thought_level",
+    type: "select",
+    currentValue,
+    options: [
+      { value: "low", name: "Low", description: "Short reasoning" },
+      { value: "medium", name: "Medium", description: "Some reasoning" },
+      { value: "high", name: "High", description: "Long reasoning" },
+    ],
+  };
+}
+
+/** A `select` option of a category that the picker line does not show. */
+export const FAST_MODE_OPTION: AcpObject = {
+  id: "fast-mode",
+  name: "Fast mode",
+  category: "model_config",
+  type: "select",
+  currentValue: "off",
+  options: [{ value: "off", name: "Off" }, { value: "on", name: "On" }],
+};
 
 /** A model option with its values in groups. */
 export const MODEL_OPTION: AcpObject = {

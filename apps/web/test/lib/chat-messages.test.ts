@@ -15,6 +15,7 @@ import {
   type ChatView,
 } from "../../src/lib/chat-fold";
 import {
+  AGENT_PICKER,
   chatActivity,
   chatAgentName,
   chatAnnouncements,
@@ -25,6 +26,7 @@ import {
   chatOptionValueName,
   chatOptionWords,
   chatOutsideName,
+  chatPicker,
   chatPickerOptions,
   chatRequestEnd,
   chatStateText,
@@ -34,13 +36,21 @@ import {
   chatToolStatus,
   isChatMissing,
   messageFiles,
+  newChatPickerOptions,
+  pickerGoneWords,
+  pickerLabel,
+  pickerText,
+  PROJECT_PICKER,
+  projectPickerLabel,
   stepAgentName,
 } from "../../src/lib/chat-messages";
 import {
   atSeq,
   background,
   chatEntries,
+  codexEffortOption,
   effortOption,
+  FAST_MODE_OPTION,
   modelOption,
   modeOption,
   modeUpdate,
@@ -806,10 +816,19 @@ describe("chatAnnouncements", () => {
     expect(chatAnnouncements(before, after, "claude")).toEqual([]);
   });
 
-  it("does not announce a change of an option outside the picker row", () => {
+  it("announces the model, then the effort, with the name of the picker for a Codex list", () => {
     const [before, after] = views(
-      [optionsUpdate(modelOption("default"), effortOption("low"))],
-      [optionsUpdate(modelOption("default"), effortOption("high"))],
+      [optionsUpdate(modelOption("default"), codexEffortOption("low"))],
+      [optionsUpdate(modelOption("model-b"), codexEffortOption("high"))],
+    );
+
+    expect(chatAnnouncements(before, after, "codex")).toEqual(["Model: Model B", "Effort: High"]);
+  });
+
+  it("does not announce a change of an option outside the picker line", () => {
+    const [before, after] = views(
+      [optionsUpdate(modelOption("default"), FAST_MODE_OPTION)],
+      [optionsUpdate(modelOption("default"), { ...FAST_MODE_OPTION, currentValue: "on" })],
     );
 
     expect(chatAnnouncements(before, after, "claude")).toEqual([]);
@@ -827,26 +846,102 @@ describe("chatPickerOptions", () => {
     return chatPickerOptions(fold(chatEntries([optionsUpdate(...configOptions)]))).map(({ id }) => id);
   }
 
-  it("gives the mode, then the model, also when the log lists the model first", () => {
-    expect(pickerIds(modeOption("auto"), modelOption("default"))).toEqual(["mode", "model"]);
-    expect(pickerIds(modelOption("default"), modeOption("auto"))).toEqual(["mode", "model"]);
+  it("gives the mode, the model, then the effort, in that order whatever the order of the log", () => {
+    expect(pickerIds(modeOption("auto"), modelOption("default"), effortOption("low"))).toEqual(["mode", "model", "effort"]);
+    expect(pickerIds(effortOption("low"), modelOption("default"), modeOption("auto"))).toEqual(["mode", "model", "effort"]);
+  });
+
+  it("gives the effort option of Codex", () => {
+    expect(pickerIds(modelOption("default"), codexEffortOption("medium"))).toEqual(["model", "reasoning_effort"]);
   });
 
   it("leaves out an option that is not there", () => {
     expect(pickerIds(modelOption("default"))).toEqual(["model"]);
     expect(pickerIds(modeOption("auto"))).toEqual(["mode"]);
+    expect(pickerIds(effortOption("low"))).toEqual(["effort"]);
     expect(chatPickerOptions(CHAT_VIEW_START)).toEqual([]);
   });
 
   it("leaves out the other categories and a second option of the same category", () => {
     const view = fold(chatEntries([
-      optionsUpdate(effortOption("low"), modeOption("plan"), { ...modeOption("auto"), id: "mode-2" }, modelOption("default")),
+      optionsUpdate(
+        FAST_MODE_OPTION,
+        modeOption("plan"),
+        { ...modeOption("auto"), id: "mode-2" },
+        modelOption("default"),
+        effortOption("low"),
+        { ...effortOption("high"), id: "effort-2" },
+      ),
     ]));
 
     expect(chatPickerOptions(view)).toEqual([
       expect.objectContaining({ id: "mode", current: "plan" }),
       expect.objectContaining({ id: "model", current: "default" }),
+      expect.objectContaining({ id: "effort", current: "low" }),
     ]);
+  });
+});
+
+describe("newChatPickerOptions", () => {
+  it("gives the mode, then the model, and no effort", () => {
+    const view = fold(chatEntries([optionsUpdate(effortOption("low"), modelOption("default"), modeOption("auto"))]));
+
+    expect(newChatPickerOptions(view).map(({ id }) => id)).toEqual(["mode", "model"]);
+  });
+});
+
+describe("chatPicker", () => {
+  it("names the picker of each category", () => {
+    expect(chatPicker("mode").name).toBe("Mode");
+    expect(chatPicker("model").name).toBe("Model");
+    expect(chatPicker("thought_level").name).toBe("Effort");
+  });
+});
+
+describe("pickerText", () => {
+  it("adds the word of the mode and of the effort picker after the value", () => {
+    expect(pickerText(chatPicker("mode"), "Auto")).toBe("Auto mode");
+    expect(pickerText(chatPicker("thought_level"), "High")).toBe("High effort");
+  });
+
+  it("shows the value alone on the pickers with no word", () => {
+    expect(pickerText(chatPicker("model"), "Opus 5.5")).toBe("Opus 5.5");
+    expect(pickerText(PROJECT_PICKER, "Sample shop SHOP")).toBe("Sample shop SHOP");
+    expect(pickerText(AGENT_PICKER, "Claude")).toBe("Claude");
+  });
+
+  it("adds no second word when the value already ends with it, with no regard to case", () => {
+    expect(pickerText(chatPicker("mode"), "Auto review mode")).toBe("Auto review mode");
+    expect(pickerText(chatPicker("mode"), "Plan Mode")).toBe("Plan Mode");
+    expect(pickerText(chatPicker("mode"), "Mode")).toBe("Mode");
+    expect(pickerText(chatPicker("thought_level"), "Max EFFORT")).toBe("Max EFFORT");
+  });
+
+  it("adds no word to a value that ends with it inside a longer name", () => {
+    expect(pickerText(chatPicker("mode"), "readonly-mode")).toBe("readonly-mode");
+  });
+});
+
+describe("pickerLabel", () => {
+  it("names a trigger of the mode and of the effort picker by its text alone", () => {
+    expect(pickerLabel(chatPicker("mode"), "Auto mode")).toBe("Auto mode");
+    expect(pickerLabel(chatPicker("thought_level"), "Max effort…")).toBe("Max effort…");
+  });
+
+  it("puts the name of the picker before the text of the model, the project and the agent pickers", () => {
+    expect(pickerLabel(chatPicker("model"), "Opus 5.5")).toBe("Model: Opus 5.5");
+    expect(pickerLabel(AGENT_PICKER, "Claude")).toBe("Agent: Claude");
+  });
+});
+
+describe("projectPickerLabel", () => {
+  it("names the trigger by the name and the tag of the project, or by the tag of a project with no name", () => {
+    expect(projectPickerLabel({ name: "Sample shop", tag: "SHOP" })).toBe("Project: Sample shop SHOP");
+    expect(projectPickerLabel({ tag: "SHOP" })).toBe("Project: SHOP");
+  });
+
+  it("names the trigger with no project Select a project alone", () => {
+    expect(projectPickerLabel(undefined)).toBe("Select a project");
   });
 });
 
@@ -860,6 +955,18 @@ describe("chatOptionWords", () => {
 
   it("names a value that the option does not offer by its id", () => {
     expect(chatOptionWords(mode, "dontAsk")).toBe("Mode: dontAsk");
+  });
+
+  it("names the option by the name of the picker, not by the name that the agent sends", () => {
+    const effort = chatPickerOptions(fold(chatEntries([optionsUpdate(codexEffortOption("medium"))])))[0]!;
+
+    expect(chatOptionWords(effort, "high")).toBe("Effort: High");
+  });
+});
+
+describe("pickerGoneWords", () => {
+  it("says that the picker is not offered anymore", () => {
+    expect(pickerGoneWords("Effort")).toBe("Effort is not offered anymore.");
   });
 });
 

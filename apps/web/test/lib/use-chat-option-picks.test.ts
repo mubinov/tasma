@@ -1,13 +1,33 @@
-import type { ChatEvent } from "@tasma/protocol";
-import { describe, expect, it } from "vitest";
+import { QueryClientProvider } from "@tanstack/react-query";
+import type { ChatAgent, ChatEvent, TransportReply } from "@tasma/protocol";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
+import { afterEach, describe, expect, it } from "vitest";
 import { CHAT_VIEW_START, foldChatEntries, type ChatView } from "../../src/lib/chat-fold";
+import type { PickerCategory } from "../../src/lib/chat-messages";
 import {
   KEPT_LOG_START,
   nextChatLogAnnouncement,
+  useChatOptionPicks,
   withPickSuccess,
   type ChatLogRender,
+  type ChatOptionPicks,
 } from "../../src/lib/use-chat-option-picks";
-import { chatEntries, modelOption, modeOption, modeUpdate, optionsUpdate, turnEnd, userMessage } from "../chat-fixtures";
+import { useChatWrites } from "../../src/lib/use-chat-writes";
+import { useNoticeStore } from "../../src/store/notices";
+import {
+  chatEntries,
+  codexEffortOption,
+  effortOption,
+  modelOption,
+  modeOption,
+  modeUpdate,
+  optionsUpdate,
+  turnEnd,
+  userMessage,
+} from "../chat-fixtures";
+import { chatRecord } from "../chat-daemon";
+import { heldBack, refusalReply, routerWrapper, stubTransport, successReply, testContext } from "../helpers";
 
 /** The view after the events, which follow the entries of `view` in the log. */
 function after(view: ChatView, ...events: readonly ChatEvent[]): ChatView {
@@ -89,9 +109,39 @@ describe("nextChatLogAnnouncement", () => {
       .toEqual([[], [], [], ["Mode: Accept edits"]]);
   });
 
-  it("announces nothing at the end of a period with no mode option in the view", () => {
+  it("announces at the end of a period that the mode is not offered anymore when the log removed it", () => {
     expect(spoken({}, { picking: true }, { success: 2 }, { view: after(MANUAL, optionsUpdate()) }))
-      .toEqual([[], [], []]);
+      .toEqual([[], [], ["Mode is not offered anymore."]]);
+  });
+
+  it("announces the picked model, the changed mode, then the effort that the model pick removed", () => {
+    const start = after(CHAT_VIEW_START, optionsUpdate(modeOption("auto"), modelOption("default"), effortOption("low")));
+    const listed = after(start, optionsUpdate(modeOption("acceptEdits"), modelOption("model-b")));
+
+    expect(spoken(
+      { view: start },
+      { view: start, picking: true },
+      { success: listed.seq, configId: "model" },
+      { view: listed },
+    )).toEqual([[], [], ["Model: Model B", "Mode: Accept edits", "Effort is not offered anymore."]]);
+  });
+
+  it("announces a changed effort with the name of the picker after a model pick in a Codex chat", () => {
+    const start = after(CHAT_VIEW_START, optionsUpdate(modelOption("default"), codexEffortOption("medium")));
+    const listed = after(start, optionsUpdate(modelOption("model-b"), codexEffortOption("high")));
+
+    expect(spoken(
+      { view: start, agent: "codex" },
+      { view: start, agent: "codex", picking: true },
+      { success: listed.seq, configId: "model" },
+      { view: listed, agent: "codex" },
+    )).toEqual([[], [], ["Model: Model B", "Effort: High"]]);
+  });
+
+  it("does not announce an option that leaves outside a period", () => {
+    const start = after(CHAT_VIEW_START, optionsUpdate(modelOption("default"), effortOption("low")));
+
+    expect(spoken({ view: start }, { view: after(start, optionsUpdate(modelOption("default"))) })).toEqual([[], []]);
   });
 
   it("makes one period of overlapping picks", () => {
@@ -185,5 +235,144 @@ describe("nextChatLogAnnouncement", () => {
     const listed = after(MANUAL, optionsUpdate(modeOption("default"), modelOption("default")));
 
     expect(spoken({}, { picking: true }, { view: listed })).toEqual([[], [], ["Model: Default"]]);
+  });
+});
+
+describe("useChatOptionPicks", () => {
+  const PLACE = { tag: "SAGA", task: "SAGA-3", chat: 2 };
+
+  const OPTIONS = "POST /projects/SAGA/tasks/SAGA-3/chats/2/options";
+
+  /** A model and an effort, as Claude sends them. */
+  const MODEL_EFFORT = after(CHAT_VIEW_START, optionsUpdate(modelOption("default"), effortOption("low")));
+
+  const REFUSED = refusalReply(422, { kind: "daemon", code: "option-refused", message: "the agent refused the value" });
+
+  afterEach(() => {
+    cleanup();
+    useNoticeStore.setState({ notices: [] });
+  });
+
+  /** The pickers of chat 2 of SAGA-3 over `view`, with each render kept, and the option route answering `reply`. */
+  function renderPicks(view: ChatView, reply: TransportReply | Promise<TransportReply>, agent: ChatAgent = "claude") {
+    const renders: ChatOptionPicks[] = [];
+    const { requests, transport } = stubTransport({ [OPTIONS]: reply });
+    const context = testContext(transport);
+    const RouterWrapper = routerWrapper(context);
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: context.queryClient }, createElement(RouterWrapper, null, children));
+    const hook = renderHook(
+      ({ shown }: { shown: ChatView }) => {
+        const writes = useChatWrites(PLACE);
+        const picks = useChatOptionPicks({ ...PLACE, view: shown, agent, ready: true, write: writes.pick });
+        renders.push(picks);
+        return picks;
+      },
+      { wrapper, initialProps: { shown: view } },
+    );
+
+    return {
+      requests,
+      renders,
+      current: () => hook.result.current,
+      show: (shown: ChatView) => {
+        hook.rerender({ shown });
+      },
+    };
+  }
+
+  /** The category of each picker, with `loading` for a picker whose list loads. */
+  function line({ picks }: ChatOptionPicks): string[] {
+    return picks.map(({ category, option }) => (option === null ? `${category} loading` : `${category} ${option.current}`));
+  }
+
+  function pickOf(picks: ChatOptionPicks, category: PickerCategory) {
+    return picks.picks.find((one) => one.category === category)!.option!;
+  }
+
+  function pickModel(rendered: ReturnType<typeof renderPicks>, value: string): void {
+    act(() => {
+      rendered.current().pick(pickOf(rendered.current(), "model"), value);
+    });
+  }
+
+  it("loads the Effort picker from the start of a model pick until the log has its answer", async () => {
+    const held = heldBack();
+    const rendered = renderPicks(MODEL_EFFORT, held.reply);
+
+    expect(line(rendered.current())).toEqual(["model default", "thought_level low"]);
+    pickModel(rendered, "model-b");
+    await waitFor(() => {
+      expect(line(rendered.current())).toEqual(["model default", "thought_level loading"]);
+    });
+    held.answer(successReply(chatRecord({ seq: 2 })));
+    await act(async () => {
+      await held.reply;
+    });
+    expect(line(rendered.current())).toEqual(["model default", "thought_level loading"]);
+
+    rendered.show(after(MODEL_EFFORT, optionsUpdate(modelOption("model-b"), effortOption("high"))));
+
+    expect(line(rendered.current())).toEqual(["model model-b", "thought_level high"]);
+  });
+
+  it("loads the Effort picker after the model also when the chat had none, and drops it when the new list has none", async () => {
+    const held = heldBack();
+    const view = after(CHAT_VIEW_START, optionsUpdate(modeOption("auto"), modelOption("default")));
+    const rendered = renderPicks(view, held.reply);
+
+    pickModel(rendered, "model-b");
+    await waitFor(() => {
+      expect(line(rendered.current())).toEqual(["mode auto", "model default", "thought_level loading"]);
+    });
+    held.answer(successReply(chatRecord({ seq: 2 })));
+    await act(async () => {
+      await held.reply;
+    });
+    rendered.show(after(view, optionsUpdate(modeOption("auto"), modelOption("model-b"))));
+
+    expect(line(rendered.current())).toEqual(["mode auto", "model model-b"]);
+  });
+
+  it("shows the old effort list again when the model pick fails", async () => {
+    const held = heldBack();
+    const rendered = renderPicks(MODEL_EFFORT, held.reply);
+    pickModel(rendered, "model-b");
+    await waitFor(() => {
+      expect(line(rendered.current())).toEqual(["model default", "thought_level loading"]);
+    });
+
+    held.answer(REFUSED);
+
+    await waitFor(() => {
+      expect(useNoticeStore.getState().notices).toHaveLength(1);
+    });
+    expect(line(rendered.current())).toEqual(["model default", "thought_level low"]);
+  });
+
+  it("does not load the Effort picker for a model change that comes from the log alone", () => {
+    const rendered = renderPicks(MODEL_EFFORT, REFUSED);
+
+    rendered.show(after(MODEL_EFFORT, optionsUpdate(modelOption("model-b"), effortOption("high"))));
+
+    expect(line(rendered.current())).toEqual(["model model-b", "thought_level high"]);
+    expect(rendered.renders.flatMap(line)).not.toContain("thought_level loading");
+  });
+
+  it("names the write of a Codex effort pick Effort, and sends the option id of the agent", async () => {
+    const view = after(CHAT_VIEW_START, optionsUpdate(modelOption("default"), codexEffortOption("medium")));
+    const rendered = renderPicks(view, REFUSED, "codex");
+
+    act(() => {
+      rendered.current().pick(pickOf(rendered.current(), "thought_level"), "high");
+    });
+
+    await waitFor(() => {
+      expect(useNoticeStore.getState().notices).toEqual([
+        expect.objectContaining({ title: "Effort of chat 2 of SAGA-3 did not change." }),
+      ]);
+    });
+    expect(rendered.requests.find(({ method }) => method === "POST")?.body)
+      .toEqual(expect.objectContaining({ configId: "reasoning_effort", value: "high" }));
   });
 });

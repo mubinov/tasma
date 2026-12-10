@@ -21,6 +21,7 @@ import type { ChatMessage, ChatUsage } from "../lib/chat-fold";
 import {
   chatAgentName,
   chatLimit,
+  chatPicker,
   chatRequestEnd,
   chatStateText,
   chatThreadMessage,
@@ -30,6 +31,7 @@ import {
 } from "../lib/chat-messages";
 import { ClockCountdownIcon, WarningIcon, XIcon } from "../lib/icons";
 import { CHAT_HEADING_MARK, CHAT_HEADING_SELECTOR, focusInView, KIT_INPUT } from "../lib/focus-in-view";
+import { pickerFocusLost } from "../lib/picker-line";
 import { sayStartedWords } from "../lib/started-chat";
 import { useChatOptionPicks, type ChatOptionPicks } from "../lib/use-chat-option-picks";
 import { chatOpenMessageId, chatUserSeq, useChatScroll, type ChatScrollInput } from "../lib/use-chat-scroll";
@@ -43,7 +45,7 @@ import { useMinute } from "../lib/use-minute";
 import { chatDraft, chatDraftKey, subscribeChatDraft, useChatDraftStore, type ChatDraftPlace } from "../store/chat-drafts";
 import { heldFiles, useChatFilesStore } from "../store/chat-files";
 import { useUiStore } from "../store/ui";
-import { ChatOptionMenu, ChatPickerRow } from "./chat-option-menu";
+import { ChatOptionMenu, PickerLine } from "./chat-option-menu";
 import { ChatRequestPanel } from "./chat-request-panel";
 import { ChatDataViews, ChatEmpty, ChatToolGroup, ChatToolView } from "./chat-tool";
 import { ChatWorkingLine } from "./chat-working-line";
@@ -89,7 +91,8 @@ type ScrollInput = ChatOpening & Pick<ChatScrollInput, "userSeq" | "ownTurn" | "
 type ComposerExtras = ChatOptionPicks & {
   seenWatch: SeenInput;
   scroll: ScrollInput;
-  onFocusLost: () => void;
+  /** Called when the picker line leaves with the focus in a picker. */
+  onLineLost: () => void;
   requests: RequestPanelInput;
   voice: ComposerVoice;
   commands: SlashCommandInput;
@@ -120,39 +123,53 @@ function ChatScroll(input: ScrollInput): null {
 }
 
 /**
- * The seen tracker, the scroll and the pickers in the composer. Their data
- * comes through the runtime extras, so `THREAD_COMPONENTS` stays one object: a
- * new one would change the context that every message of the thread reads.
+ * The seen tracker and the scroll in the composer. Their data comes through
+ * the runtime extras, so `THREAD_COMPONENTS` stays one object: a new one would
+ * change the context that every message of the thread reads.
  */
 function ChatComposerStart(): ReactNode {
   const extras = useAuiState((s) => s.thread.extras);
 
-  if (!isComposerExtras(extras)) {
-    return null;
-  }
+  return isComposerExtras(extras) && (
+    <>
+      <ChatSeenTracker {...extras.seenWatch} />
+      <ChatScroll {...extras.scroll} />
+    </>
+  );
+}
 
-  const { picks, pick, onFocusLost, seenWatch, scroll } = extras;
+/** The lines under the card, then the picker line. */
+function ChatComposerBelow(): ReactNode {
+  const extras = useAuiState((s) => s.thread.extras);
+
   return (
     <>
-      <ChatSeenTracker {...seenWatch} />
-      <ChatScroll {...scroll} />
-      {picks.length > 0 && (
-        <ChatPickerRow>
-          {picks.map(({ option, hidden, pending }) => (
-            <ChatOptionMenu
-              key={option.category}
-              option={option}
-              hidden={hidden}
-              pending={pending}
-              onPick={(value) => {
-                pick(option, value);
-              }}
-              onFocusLost={onFocusLost}
-            />
-          ))}
-        </ChatPickerRow>
-      )}
+      <VoiceBelow />
+      {isComposerExtras(extras) && <ChatPickerLine {...extras} />}
     </>
+  );
+}
+
+function ChatPickerLine({ picks, pick, onLineLost }: ComposerExtras): ReactNode {
+  const pickerLost = pickerFocusLost(onLineLost);
+
+  return (
+    <PickerLine>
+      {picks.map(({ category, option, hidden, pending }) => (
+        <ChatOptionMenu
+          key={category}
+          picker={chatPicker(category)}
+          option={option}
+          hidden={hidden}
+          pending={pending}
+          onPick={(value) => {
+            // A loading picker does not open its menu.
+            pick(option!, value);
+          }}
+          onFocusLost={pickerLost}
+        />
+      ))}
+    </PickerLine>
   );
 }
 
@@ -176,7 +193,7 @@ const THREAD_COMPONENTS: ThreadComponents = {
   ComposerAbove: ChatRequestPanel,
   Indicator: ChatWorkingLine,
   ComposerActionEnd: VoiceActions,
-  ComposerBelow: VoiceBelow,
+  ComposerBelow: ChatComposerBelow,
   ComposerPopover: ChatComposerPopover,
 };
 
@@ -451,7 +468,7 @@ function ChatTranscript(
         ...optionPicks,
         seenWatch: { tag, task, chat, seq: view.seq, seen: record.seen, busy },
         scroll: { ...opening, userSeq: chatUserSeq(view.messages), ownTurn, onFollow: setAutoScroll },
-        onFocusLost: () => {
+        onLineLost: () => {
           focusInView(headingRef.current);
         },
         requests: {

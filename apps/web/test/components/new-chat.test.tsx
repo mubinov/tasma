@@ -25,7 +25,7 @@ import {
   stubLayout,
   type DashboardStub,
 } from "../dashboard-fixtures";
-import { modelOption, modeOption } from "../chat-fixtures";
+import { codexEffortOption, modelOption, modeOption } from "../chat-fixtures";
 import { attach, BUILD_BASE64, pasteFiles, textFile, tiles, waitingRead } from "../composer-files";
 import { heldBack, refusalReply, setupStatus, startOf, stubThreadDom, successReply } from "../helpers";
 import { stubWindowWidth } from "../setup/match-media";
@@ -53,11 +53,14 @@ function sendButton(): HTMLButtonElement {
   return screen.getByRole<HTMLButtonElement>("button", { name: "Send message" });
 }
 
+/** The Project trigger, with a project or with none. */
+const PROJECT_TRIGGER = /^Project: |^Select a project$/;
+
 function region(): HTMLElement {
   return screen.getByRole("region", { name: "New chat" });
 }
 
-function trigger(name: RegExp | string = /^Project/): HTMLElement {
+function trigger(name: RegExp | string = PROJECT_TRIGGER): HTMLElement {
   return within(region()).getByRole("button", { name });
 }
 
@@ -150,13 +153,14 @@ afterEach(() => {
 });
 
 describe("the view", () => {
-  it("shows the header, the picker label and the message field, with the focus in the field", async () => {
+  it("shows the header, the picker line with no label and the message field, with the focus in the field", async () => {
     await open("/?new=1");
 
     expect(viewHeading().nextElementSibling?.textContent).toBe("Claude");
     expect(screen.queryByRole("link", { name: "Open task" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Chat menu/ })).toBeNull();
-    expect(screen.getByText("Project")).toBeTruthy();
+    expect(screen.queryByText("Project")).toBeNull();
+    expect(trigger()).toBe(within(region()).getByRole("button", { name: "Select a project" }));
     expect(field().placeholder).toBe("Send a message...");
     expect(document.activeElement).toBe(field());
     expect(isDocked()).toBe(false);
@@ -317,8 +321,8 @@ describe("the view", () => {
 
 describe("the selected project", () => {
   it.each([
-    ["the project of the filter", "/?new=1&project=SAGA", null, "Project Saga SAGA"],
-    ["the last project, with no filter", "/?new=1", "ACME", "Project Acme ACME"],
+    ["the project of the filter", "/?new=1&project=SAGA", null, "Project: Saga SAGA"],
+    ["the last project, with no filter", "/?new=1", "ACME", "Project: Acme ACME"],
   ])("selects %s", async (_name, path, last, name) => {
     useUiStore.setState({ lastChatProject: last });
 
@@ -382,7 +386,29 @@ describe("the selected project", () => {
     await waitFor(() => {
       expect(screen.queryByRole("menu")).toBeNull();
     });
-    expect(document.activeElement).toBe(trigger("Project Saga SAGA"));
+    expect(document.activeElement).toBe(trigger("Project: Saga SAGA"));
+  });
+
+  it("closes the open menu when a project leaves the list, and gives the focus to the trigger", async () => {
+    const { user, stub } = await open("/?new=1");
+    act(() => {
+      trigger().focus();
+    });
+    await user.keyboard("{Enter}");
+    const menu = await screen.findByRole("menu", { name: "Project" });
+    await waitFor(() => {
+      expect(menu.contains(document.activeElement)).toBe(true);
+    });
+    stub.replies["/projects"] = successReply(PROJECTS.filter(({ tag }) => tag !== "DUNE"));
+
+    await stub.send([{ kind: "project", tag: "DUNE", change: "deleted" }]);
+
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(trigger());
+    });
   });
 
   it.each([
@@ -449,7 +475,7 @@ describe("the wait", () => {
   it("shows the project of the start in a Project trigger that does not open", async () => {
     const { user } = await openWaiting();
 
-    const shown = trigger("Project Saga SAGA");
+    const shown = trigger("Project: Saga SAGA");
     expect(shown.getAttribute("aria-disabled")).toBe("true");
     await user.click(shown);
 
@@ -776,12 +802,12 @@ describe("the Mode and Model pickers", () => {
   }
 
   function noOptionTriggers(): boolean {
-    return within(region()).queryByRole("button", { name: /^(Mode|Model) / }) === null;
+    return within(region()).queryByRole("button", { name: / mode…?$|^Model: / }) === null;
   }
 
   async function withList(path = WITH_PROJECT, replies: Record<string, TransportReply | Promise<TransportReply>> = {}) {
     const opened = await open(path, startDaemon({ [OPTIONS_PATH]: listReply(), ...replies }));
-    await findTrigger("Model Small");
+    await findTrigger("Model: Small");
     return opened;
   }
 
@@ -825,9 +851,9 @@ describe("the Mode and Model pickers", () => {
   it("shows Project, Mode and Model in this order, each with its start value, and offers no Plan", async () => {
     const { user } = await withList();
 
-    const project = trigger(/^Project/);
-    const mode = trigger("Mode Auto");
-    const model = trigger("Model Small");
+    const project = trigger();
+    const mode = trigger("Auto mode");
+    const model = trigger("Model: Small");
     expect(project.compareDocumentPosition(mode) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(mode.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await user.click(mode);
@@ -860,20 +886,20 @@ describe("the Mode and Model pickers", () => {
 
   it("keeps the list and the picks when a later read fails", async () => {
     const { user, stub } = await withList();
-    await pickValue(user, /^Model /, "Large");
+    await pickValue(user, /^Model: /, "Large");
 
     await changeList(stub, refusalReply(500, { kind: "daemon", code: "internal", message: "the disk is full" }));
     await settled(stub);
 
-    expect(trigger("Model Large")).toBeTruthy();
-    expect(trigger("Mode Auto")).toBeTruthy();
+    expect(trigger("Model: Large")).toBeTruthy();
+    expect(trigger("Auto mode")).toBeTruthy();
   });
 
   it("shows a pick in the trigger and sends only the changed values", async () => {
     const { user, stub } = await withList();
 
-    await pickValue(user, /^Model /, "Large");
-    expect(document.activeElement).toBe(trigger("Model Large"));
+    await pickValue(user, /^Model: /, "Large");
+    expect(document.activeElement).toBe(trigger("Model: Large"));
     await user.type(field(), "Plan the release{Enter}");
 
     await waitFor(() => {
@@ -884,8 +910,8 @@ describe("the Mode and Model pickers", () => {
   it("sends no options after a pick of the start value", async () => {
     const { user, stub } = await withList();
 
-    await pickValue(user, /^Model /, "Large");
-    await pickValue(user, /^Model /, "Small");
+    await pickValue(user, /^Model: /, "Large");
+    await pickValue(user, /^Model: /, "Small");
     await user.type(field(), "Plan the release{Enter}");
 
     await waitFor(() => {
@@ -897,9 +923,9 @@ describe("the Mode and Model pickers", () => {
   it("keeps a pick after a change of the project", async () => {
     const { user, stub } = await withList("/?new=1&project=ACME");
 
-    await pickValue(user, /^Mode /, "Accept edits");
-    await pickValue(user, /^Project/, "Saga SAGA");
-    expect(trigger("Mode Accept edits")).toBeTruthy();
+    await pickValue(user, / mode…?$/, "Accept edits");
+    await pickValue(user, PROJECT_TRIGGER, "Saga SAGA");
+    expect(trigger("Accept edits mode")).toBeTruthy();
     await user.type(field(), "Plan the release{Enter}");
 
     await waitFor(() => {
@@ -909,14 +935,14 @@ describe("the Mode and Model pickers", () => {
 
   it("keeps an offered pick at a change of the list, drops another and says the dropped pick one time", async () => {
     const { user, stub } = await withList();
-    await pickValue(user, /^Model /, "Large");
-    await pickValue(user, /^Mode /, "Accept edits");
+    await pickValue(user, /^Model: /, "Large");
+    await pickValue(user, / mode…?$/, "Accept edits");
 
     await changeList(stub, listReply([NO_LARGE, MODE]));
-    await findTrigger("Model Small");
+    await findTrigger("Model: Small");
     await frame();
 
-    expect(trigger("Mode Accept edits")).toBeTruthy();
+    expect(trigger("Accept edits mode")).toBeTruthy();
     expect(words("Large is not offered anymore. Model: Small.")).toHaveLength(1);
     await user.type(field(), "Plan the release{Enter}");
     await waitFor(() => {
@@ -927,9 +953,9 @@ describe("the Mode and Model pickers", () => {
   it("says a dropped pick one time also when the composer docks for the wait after it", async () => {
     const { reply } = heldBack();
     const { user, stub } = await withList(WITH_PROJECT, { [START_POST]: reply });
-    await pickValue(user, /^Model /, "Large");
+    await pickValue(user, /^Model: /, "Large");
     await changeList(stub, listReply([NO_LARGE, MODE]));
-    await findTrigger("Model Small");
+    await findTrigger("Model: Small");
     await frame();
 
     await user.type(field(), "Plan the release{Enter}");
@@ -941,11 +967,11 @@ describe("the Mode and Model pickers", () => {
     expect(words("Large is not offered anymore. Model: Small.")).toHaveLength(1);
   });
 
-  it("moves the focus to the heading before it says a dropped pick whose picker had the focus", async () => {
+  it("moves the focus to the picker before it, and then says a dropped pick whose picker had the focus", async () => {
     const line = "Model is not offered anymore.";
     const { user, stub } = await withList();
-    await pickValue(user, /^Model /, "Large");
-    expect(document.activeElement).toBe(trigger("Model Large"));
+    await pickValue(user, /^Model: /, "Large");
+    expect(document.activeElement).toBe(trigger("Model: Large"));
     const focusAtWords: (Element | null)[] = [];
     const unsubscribe = useNoticeStore.subscribe(({ announced }) => {
       if (focusAtWords.length === 0 && announced.some((one) => one.words === line)) {
@@ -956,13 +982,13 @@ describe("the Mode and Model pickers", () => {
     await changeList(stub, listReply([MODE]));
     await waitFor(() => {
       expect(noOptionTriggers()).toBe(false);
-      expect(within(region()).queryByRole("button", { name: /^Model / })).toBeNull();
+      expect(within(region()).queryByRole("button", { name: /^Model: / })).toBeNull();
     });
     await frame();
     unsubscribe();
 
-    expect(document.activeElement).toBe(viewHeading());
-    expect(focusAtWords).toEqual([viewHeading()]);
+    expect(document.activeElement).toBe(trigger("Auto mode"));
+    expect(focusAtWords).toEqual([trigger("Auto mode")]);
     expect(words(line)).toHaveLength(1);
   });
 
@@ -975,7 +1001,7 @@ describe("the Mode and Model pickers", () => {
       answer(listReply());
       await Promise.resolve();
     });
-    await findTrigger("Model Small");
+    await findTrigger("Model: Small");
     await frame();
 
     expect(document.activeElement).toBe(field());
@@ -986,24 +1012,24 @@ describe("the Mode and Model pickers", () => {
     it("shows the values of the start in triggers that do not open, also after the view mounts again", async () => {
       const { reply } = heldBack();
       const { user, router } = await withList(WITH_PROJECT, { [START_POST]: reply });
-      await pickValue(user, /^Model /, "Large");
+      await pickValue(user, /^Model: /, "Large");
 
       await waiting(user);
 
-      for (const name of ["Mode Auto", "Model Large"]) {
+      for (const name of ["Auto mode", "Model: Large"]) {
         expect(trigger(name).getAttribute("aria-disabled")).toBe("true");
         await user.click(trigger(name));
         expect(screen.queryByRole("menu")).toBeNull();
       }
       await mountAgain(router);
-      expect((await findTrigger("Model Large")).getAttribute("aria-disabled")).toBe("true");
-      expect(trigger("Mode Auto").getAttribute("aria-disabled")).toBe("true");
+      expect((await findTrigger("Model: Large")).getAttribute("aria-disabled")).toBe("true");
+      expect(trigger("Auto mode").getAttribute("aria-disabled")).toBe("true");
     });
 
     it("drops and says nothing at a change of the list", async () => {
       const { reply } = heldBack();
       const { user, stub } = await withList(WITH_PROJECT, { [START_POST]: reply });
-      await pickValue(user, /^Model /, "Large");
+      await pickValue(user, /^Model: /, "Large");
       await waiting(user);
 
       await changeList(stub, listReply([NO_LARGE, MODE]));
@@ -1011,7 +1037,7 @@ describe("the Mode and Model pickers", () => {
       await frame();
 
       // The new list has no name for the value that the start sent.
-      expect(trigger("Model large")).toBeTruthy();
+      expect(trigger("Model: large")).toBeTruthy();
       expect(words("Large is not offered anymore. Model: Small.")).toEqual([]);
     });
   });
@@ -1019,14 +1045,14 @@ describe("the Mode and Model pickers", () => {
   describe("a refused start", () => {
     it("keeps the picks, and a second Send sends them again", async () => {
       const { user, stub } = await withList(WITH_PROJECT, { [START_POST]: REFUSED });
-      await pickValue(user, /^Model /, "Large");
+      await pickValue(user, /^Model: /, "Large");
 
       await user.type(field(), "Plan the release{Enter}");
       await waitFor(() => {
         expect(field().value).toBe("Plan the release");
       });
 
-      expect(trigger("Model Large").hasAttribute("aria-disabled")).toBe(false);
+      expect(trigger("Model: Large").hasAttribute("aria-disabled")).toBe(false);
       stub.replies[START_POST] = START_ANSWER;
       await user.type(field(), "{Enter}");
       await waitFor(() => {
@@ -1038,16 +1064,16 @@ describe("the Mode and Model pickers", () => {
     it("keeps the picks when the view mounts again during the wait", async () => {
       const { reply, answer } = heldBack();
       const { user, stub, router } = await withList(WITH_PROJECT, { [START_POST]: reply });
-      await pickValue(user, /^Model /, "Large");
-      await pickValue(user, /^Mode /, "Accept edits");
+      await pickValue(user, /^Model: /, "Large");
+      await pickValue(user, / mode…?$/, "Accept edits");
       await waiting(user);
       await mountAgain(router);
-      await findTrigger("Model Large");
+      await findTrigger("Model: Large");
 
       await refuse(answer);
 
-      expect(trigger("Model Large").hasAttribute("aria-disabled")).toBe(false);
-      expect(trigger("Mode Accept edits")).toBeTruthy();
+      expect(trigger("Model: Large").hasAttribute("aria-disabled")).toBe(false);
+      expect(trigger("Accept edits mode")).toBeTruthy();
       stub.replies[START_POST] = START_ANSWER;
       await user.type(field(), "{Enter}");
       await waitFor(() => {
@@ -1063,7 +1089,7 @@ describe("the Mode and Model pickers", () => {
     it("drops and says a pick that the list stopped offering during the wait", async () => {
       const { reply, answer } = heldBack();
       const { user, stub } = await withList(WITH_PROJECT, { [START_POST]: reply });
-      await pickValue(user, /^Model /, "Large");
+      await pickValue(user, /^Model: /, "Large");
       await waiting(user);
       await changeList(stub, listReply([NO_LARGE, MODE]));
       await settled(stub);
@@ -1073,19 +1099,19 @@ describe("the Mode and Model pickers", () => {
       await waitFor(() => {
         expect(words("Large is not offered anymore. Model: Small.")).toHaveLength(1);
       });
-      expect(trigger("Model Small")).toBeTruthy();
+      expect(trigger("Model: Small")).toBeTruthy();
     });
 
     it("drops and says that pick also when the view mounts again after the change of the list", async () => {
       const { reply, answer } = heldBack();
       const { user, stub, router } = await withList(WITH_PROJECT, { [START_POST]: reply });
-      await pickValue(user, /^Model /, "Large");
-      await pickValue(user, /^Mode /, "Accept edits");
+      await pickValue(user, /^Model: /, "Large");
+      await pickValue(user, / mode…?$/, "Accept edits");
       await waiting(user);
       await changeList(stub, listReply([NO_LARGE, MODE]));
       await settled(stub);
       await mountAgain(router);
-      await findTrigger("Model large");
+      await findTrigger("Model: large");
 
       await refuse(answer);
 
@@ -1093,13 +1119,13 @@ describe("the Mode and Model pickers", () => {
       await waitFor(() => {
         expect(words("large is not offered anymore. Model: Small.")).toHaveLength(1);
       });
-      expect(trigger("Model Small")).toBeTruthy();
-      expect(trigger("Mode Accept edits")).toBeTruthy();
+      expect(trigger("Model: Small")).toBeTruthy();
+      expect(trigger("Accept edits mode")).toBeTruthy();
 
       await changeList(stub, listReply());
       await settled(stub);
       await frame();
-      expect(trigger("Model Small")).toBeTruthy();
+      expect(trigger("Model: Small")).toBeTruthy();
 
       stub.replies[START_POST] = START_ANSWER;
       await user.type(field(), "{Enter}");
@@ -1159,28 +1185,95 @@ describe("the Agent picker", () => {
   it("shows Project, Agent, Mode and Model in this order, and starts on the default agent", async () => {
     await open(WITH_PROJECT, agentDaemon([CLAUDE, CODEX], fullReply([CLAUDE, CODEX], "codex")));
 
-    const agent = await findTrigger("Agent Codex");
-    const mode = await findTrigger("Mode Auto review");
-    const project = trigger(/^Project/);
-    const model = trigger("Model Model B");
+    const agent = await findTrigger("Agent: Codex");
+    const mode = await findTrigger("Auto review mode");
+    const project = trigger();
+    const model = trigger("Model: Model B");
     expect(project.compareDocumentPosition(agent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(agent.compareDocumentPosition(mode) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(mode.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(viewHeading().nextElementSibling?.textContent).toBe("Codex");
   });
 
+  it("puts the project at the start of the line and the agent settings in a group at its end, which wraps at the end", async () => {
+    await open(WITH_PROJECT, agentDaemon([CLAUDE, CODEX], fullReply([CLAUDE, CODEX], "codex")));
+
+    const agent = await findTrigger("Agent: Codex");
+    const group = agent.parentElement!;
+    expect(group.className).toContain("ms-auto");
+    expect(group.className).toContain("flex-wrap");
+    expect(group.className).toContain("justify-end");
+    expect(within(group).getAllByRole("button").map((one) => one.getAttribute("aria-label")))
+      .toEqual(["Agent: Codex", "Auto review mode", "Model: Model B"]);
+    expect(group.contains(trigger())).toBe(false);
+    expect(trigger().parentElement).toBe(group.parentElement);
+    expect(group.parentElement!.hasAttribute("data-picker-line")).toBe(true);
+  });
+
+  it("takes the Project, Agent, Mode and Model pickers in this order after Send", async () => {
+    const { user } = await open(WITH_PROJECT, agentDaemon([CLAUDE, CODEX], fullReply([CLAUDE, CODEX], "codex")));
+    await findTrigger("Auto review mode");
+    await user.type(field(), "Plan");
+    act(() => {
+      sendButton().focus();
+    });
+
+    const reached: (string | null)[] = [];
+    for (let step = 0; step < 4; step += 1) {
+      await user.tab();
+      reached.push(document.activeElement!.getAttribute("aria-label"));
+    }
+
+    expect(reached).toEqual(["Project: Saga SAGA", "Agent: Codex", "Auto review mode", "Model: Model B"]);
+  });
+
+  it("gives the focus of a Mode picker that leaves at a change of the agent, with the list of the agent not read yet, to the last picker", async () => {
+    const { stub } = await open(WITH_PROJECT, agentDaemon([CLAUDE, CODEX], fullReply([CLAUDE, CODEX])));
+    const mode = await findTrigger("Auto mode");
+    stub.replies["/agents/codex/options"] = successReply({ agent: "codex", options: [modelOption("model-b")], updated: UPDATED });
+    act(() => {
+      mode.focus();
+    });
+
+    stub.replies[FULL] = fullReply([CLAUDE, CODEX], "codex");
+    await stub.send([{ kind: "config" }]);
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(trigger("Agent: Codex"));
+    });
+    await findTrigger("Model: Model B");
+    expect(queryTrigger(/ mode…?$/)).toBeNull();
+    expect(document.activeElement).toBe(trigger("Agent: Codex"));
+  });
+
+  it("shows no Effort picker for a list with an effort option", async () => {
+    const { stub } = await open(WITH_PROJECT, agentDaemon([CLAUDE, CODEX], fullReply([CLAUDE, CODEX])));
+    await findTrigger("Model: Default");
+    stub.replies["/agents/codex/options"] = successReply({
+      agent: "codex",
+      options: [modelOption("model-b"), codexEffortOption("high")],
+      updated: UPDATED,
+    });
+
+    stub.replies[FULL] = fullReply([CLAUDE, CODEX], "codex");
+    await stub.send([{ kind: "config" }]);
+
+    await findTrigger("Model: Model B");
+    expect(queryTrigger(/effort/i)).toBeNull();
+  });
+
   it("shows the lists of Codex at a pick of Codex, and sends codex and no pick of Claude", async () => {
     const { user, stub } = await open(WITH_PROJECT, agentDaemon([CLAUDE, CODEX], fullReply([CLAUDE, CODEX])));
-    await findTrigger("Model Default");
-    await pickValue(user, /^Model /, "Model C");
+    await findTrigger("Model: Default");
+    await pickValue(user, /^Model: /, "Model C");
 
-    await pickValue(user, /^Agent /, "Codex");
+    await pickValue(user, /^Agent: /, "Codex");
 
-    expect(document.activeElement).toBe(trigger("Agent Codex"));
-    expect(await findTrigger("Mode Auto review")).toBeTruthy();
-    expect(trigger("Model Model B")).toBeTruthy();
+    expect(document.activeElement).toBe(trigger("Agent: Codex"));
+    expect(await findTrigger("Auto review mode")).toBeTruthy();
+    expect(trigger("Model: Model B")).toBeTruthy();
     expect(viewHeading().nextElementSibling?.textContent).toBe("Codex");
-    await user.click(trigger("Agent Codex"));
+    await user.click(trigger("Agent: Codex"));
     const menu = await screen.findByRole("menu", { name: "Agent" });
     expect(within(menu).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Claude", "Codex"]);
     await user.keyboard("{Escape}");
@@ -1194,9 +1287,9 @@ describe("the Agent picker", () => {
     const stub = agentDaemon([CLAUDE, CODEX], fullReply([CLAUDE, CODEX_LOGGED_OUT]));
     const { user } = await open(WITH_PROJECT, stub);
 
-    await findTrigger("Model Default");
+    await findTrigger("Model: Default");
 
-    expect(queryTrigger(/^Agent /)).toBeNull();
+    expect(queryTrigger(/^Agent: /)).toBeNull();
     await user.type(field(), "Plan the release{Enter}");
     await waitFor(() => {
       expect(startBody(stub)).toEqual({ text: "Plan the release", client: CHAT_CLIENT, agent: "claude" });
@@ -1206,10 +1299,10 @@ describe("the Agent picker", () => {
   it("reads no full setup with one offered agent, shows Claude, and sends no agent", async () => {
     const { user, stub } = await open(WITH_PROJECT, agentDaemon([CLAUDE]));
 
-    await findTrigger("Model Default");
+    await findTrigger("Model: Default");
 
     expect(stub.paths).not.toContain(FULL);
-    expect(queryTrigger(/^Agent /)).toBeNull();
+    expect(queryTrigger(/^Agent: /)).toBeNull();
     expect(viewHeading().nextElementSibling?.textContent).toBe("Claude");
     await user.type(field(), "Plan the release{Enter}");
     await waitFor(() => {
@@ -1235,13 +1328,13 @@ describe("the Agent picker", () => {
   it("shows a new default agent with no pick, and says it", async () => {
     const line = "New chat uses Codex.";
     const { stub } = await open(WITH_PROJECT, agentDaemon([CLAUDE, CODEX], fullReply([CLAUDE, CODEX])));
-    await findTrigger("Mode Auto");
+    await findTrigger("Auto mode");
     expect(document.activeElement).toBe(field());
 
     stub.replies[FULL] = fullReply([CLAUDE, CODEX], "codex");
     await stub.send([{ kind: "config" }]);
-    await findTrigger("Agent Codex");
-    await findTrigger("Mode Auto review");
+    await findTrigger("Agent: Codex");
+    await findTrigger("Auto review mode");
     await frame();
 
     expect(words(line)).toHaveLength(1);
@@ -1253,37 +1346,37 @@ describe("the Agent picker", () => {
     const stub = agentDaemon([CLAUDE, CODEX], fullReply([CLAUDE, CODEX]));
     stub.replies[START_POST] = heldBack().reply;
     const { user } = await open(WITH_PROJECT, stub);
-    await findTrigger("Agent Claude");
-    await pickValue(user, /^Agent /, "Codex");
+    await findTrigger("Agent: Claude");
+    await pickValue(user, /^Agent: /, "Codex");
 
     await waiting(user);
 
-    const shown = trigger("Agent Codex");
+    const shown = trigger("Agent: Codex");
     expect(shown.getAttribute("aria-disabled")).toBe("true");
     await user.click(shown);
     expect(screen.queryByRole("menu")).toBeNull();
     expect(startBody(stub)).toEqual({ text: "Plan the release", client: CHAT_CLIENT, agent: "codex" });
   });
 
-  it("moves the focus to the heading and says why when a new answer takes the Agent trigger that has the focus", async () => {
+  it("moves the focus to the picker in its place and says why when a new answer takes the Agent trigger that has the focus", async () => {
     const line = "Codex is not ready anymore. New chat uses Claude.";
     const { user, stub } = await open(WITH_PROJECT, agentDaemon([CLAUDE, CODEX], fullReply([CLAUDE, CODEX])));
-    await findTrigger("Agent Claude");
-    await pickValue(user, /^Agent /, "Codex");
-    await findTrigger("Mode Auto review");
-    expect(document.activeElement).toBe(trigger("Agent Codex"));
+    await findTrigger("Agent: Claude");
+    await pickValue(user, /^Agent: /, "Codex");
+    await findTrigger("Auto review mode");
+    expect(document.activeElement).toBe(trigger("Agent: Codex"));
     const reads = stub.readsOf(FULL);
 
     stub.replies[FULL] = fullReply([CLAUDE, CODEX_LOGGED_OUT]);
     await stub.send([{ kind: "config" }]);
     await waitFor(() => {
       expect(stub.readsOf(FULL)).toBe(reads + 1);
-      expect(queryTrigger(/^Agent /)).toBeNull();
+      expect(queryTrigger(/^Agent: /)).toBeNull();
     });
-    await findTrigger("Mode Auto");
+    await findTrigger("Auto mode");
     await frame();
 
-    expect(document.activeElement).toBe(viewHeading());
+    expect(document.activeElement).toBe(trigger("Auto mode"));
     expect(words(line)).toHaveLength(1);
     expect(viewHeading().nextElementSibling?.textContent).toBe("Claude");
   });
@@ -1319,7 +1412,7 @@ describe("the Agent picker", () => {
     it("shows the list of Codex without logout and plan", async () => {
       const stub = commandsDaemon(fullReply([CLAUDE, CODEX], "codex"));
       const { user } = await open(WITH_PROJECT, stub);
-      await findTrigger("Agent Codex");
+      await findTrigger("Agent: Codex");
       await listed(stub, CODEX_COMMANDS);
 
       await user.type(field(), "/");
@@ -1330,10 +1423,10 @@ describe("the Agent picker", () => {
     it("shows the list of the agent of a pick", async () => {
       const stub = commandsDaemon(fullReply([CLAUDE, CODEX]));
       const { user } = await open(WITH_PROJECT, stub);
-      await findTrigger("Agent Claude");
+      await findTrigger("Agent: Claude");
       await listed(stub, CLAUDE_COMMANDS);
 
-      await pickValue(user, /^Agent /, "Codex");
+      await pickValue(user, /^Agent: /, "Codex");
       await listed(stub, CODEX_COMMANDS);
       await user.click(field());
       await user.type(field(), "/");
@@ -1344,14 +1437,14 @@ describe("the Agent picker", () => {
     it("closes and says that the commands closed when the agent moves, while the list of the new agent loads", async () => {
       const stub = commandsDaemon(fullReply([CLAUDE, CODEX]), heldBack().reply);
       const { user } = await open(WITH_PROJECT, stub);
-      await findTrigger("Agent Claude");
+      await findTrigger("Agent: Claude");
       await listed(stub, CLAUDE_COMMANDS);
       await user.type(field(), "/");
       expect(rowTexts()).toEqual(["/review"]);
 
       stub.replies[FULL] = fullReply([CLAUDE, CODEX], "codex");
       await stub.send([{ kind: "config" }]);
-      await findTrigger("Agent Codex");
+      await findTrigger("Agent: Codex");
 
       expect(listbox()).toBeNull();
       expect(liveRegion().textContent).toBe("Commands closed.");
@@ -1361,15 +1454,15 @@ describe("the Agent picker", () => {
     it("stays closed after Escape for the same /, across a change of the agent and back", async () => {
       const stub = commandsDaemon(fullReply([CLAUDE, CODEX]));
       const { user } = await open(WITH_PROJECT, stub);
-      await findTrigger("Agent Claude");
+      await findTrigger("Agent: Claude");
       await listed(stub, CLAUDE_COMMANDS);
       await user.type(field(), "/");
       await user.keyboard("{Escape}");
       expect(listbox()).toBeNull();
 
-      await pickValue(user, /^Agent /, "Codex");
+      await pickValue(user, /^Agent: /, "Codex");
       await listed(stub, CODEX_COMMANDS);
-      await pickValue(user, /^Agent /, "Claude");
+      await pickValue(user, /^Agent: /, "Claude");
       await user.click(field());
       await frame();
 
@@ -1578,7 +1671,7 @@ describe("the / menu", () => {
     const { user } = await withCommands(LIST, WITH_PROJECT, {
       "/projects/ACME/agents/claude/commands": successReply({ agent: "claude", commands: [{ name: "deploy", description: "Ship it" }] }),
     });
-    await pickValue(user, /^Project/, "Acme ACME");
+    await pickValue(user, PROJECT_TRIGGER, "Acme ACME");
     await user.click(field());
 
     await user.type(field(), "/");
@@ -1786,7 +1879,7 @@ describe("the @ menu", () => {
       expect(mentions()).not.toBeNull();
     });
 
-    await pickValue(user, /^Project/, "Acme ACME");
+    await pickValue(user, PROJECT_TRIGGER, "Acme ACME");
     await user.click(field());
     await user.keyboard("{End}");
     caretMoved();

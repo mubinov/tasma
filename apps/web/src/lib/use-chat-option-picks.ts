@@ -3,8 +3,16 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { usePendingChatOptions } from "../api/mutations";
 import type { ChatPlace } from "../api/queries";
 import { useNoticeStore } from "../store/notices";
-import type { ChatOption, ChatView } from "./chat-fold";
-import { chatAnnouncements, chatOptionWords, chatPickerOptions } from "./chat-messages";
+import type { ChatView } from "./chat-fold";
+import {
+  chatAnnouncements,
+  chatOptionWords,
+  chatPicker,
+  chatPickerOptions,
+  pickerGoneWords,
+  type PickerCategory,
+  type PickerOption,
+} from "./chat-messages";
 import type { ChatWrites } from "./use-chat-writes";
 
 export type ChatLogRender = {
@@ -18,10 +26,10 @@ export type ChatLogRender = {
 
 /**
  * A pick period of this window: the ready renders from the one where `picking`
- * turns true to the one where it turns false. `start` holds the current value
- * of each option of the picker row before it, by option id.
+ * turns true to the one where it turns false. `start` holds the options of the
+ * picker line before it.
  */
-type PickPeriod = { start: Readonly<Record<string, string>> };
+type PickPeriod = { start: readonly PickerOption[] };
 
 export type KeptLog = {
   /** The view of the last ready render, null before the first one. */
@@ -48,16 +56,16 @@ export function hiddenValues(agent: ChatAgent, configId: string): readonly strin
 }
 
 function periodStart(view: ChatView): PickPeriod {
-  return { start: Object.fromEntries(chatPickerOptions(view).map((option) => [option.id, option.current])) };
+  return { start: chatPickerOptions(view) };
 }
 
 /**
  * The words for one render of a chat log, and what the next render compares
- * with. Inside a pick period the options of the picker row are left out, and
+ * with. Inside a pick period the options of the picker line are left out, and
  * the render that ends the period announces each of them one time: when a pick
  * of it in the period succeeded, or when it is not the one before the period.
  * The picked options come first, so the result of a pick comes before its side
- * effects.
+ * effects. A category of the line that the period removed comes last.
  */
 export function nextChatLogAnnouncement(
   kept: KeptLog,
@@ -83,8 +91,12 @@ export function nextChatLogAnnouncement(
   const picked = options.filter((option) => successes.some(({ configId }) => configId === option.id));
   // An option with no value before the period counts as changed.
   const changed = options.filter((option) =>
-    !picked.includes(option) && byOptionId(period.start, option.id) !== option.current);
-  words.push(...[...picked, ...changed].map((option) => chatOptionWords(option, option.current)));
+    !picked.includes(option) && period.start.find(({ id }) => id === option.id)?.current !== option.current);
+  const gone = period.start.filter(({ category }) => !options.some((option) => option.category === category));
+  words.push(
+    ...[...picked, ...changed].map((option) => chatOptionWords(option, option.current)),
+    ...gone.map(({ category }) => pickerGoneWords(chatPicker(category).name)),
+  );
   return { kept: { before: view, period: null, successes: [] }, words };
 }
 
@@ -101,7 +113,9 @@ export type ChatOptionPicksInput = ChatPlace & {
 };
 
 export type ChatOptionPick = {
-  option: ChatOption;
+  category: PickerCategory;
+  /** The option, or null while its list loads. */
+  option: PickerOption | null;
   /** The values of the option that are not offered. */
   hidden: readonly string[];
   /** The value of the pick in progress. */
@@ -109,15 +123,18 @@ export type ChatOptionPick = {
 };
 
 export type ChatOptionPicks = {
-  /** The pickers of the row, in the order of `chatPickerOptions`. */
+  /** The pickers of the line, in the order of `chatPickerOptions`. */
   picks: readonly ChatOptionPick[];
-  pick: (option: ChatOption, value: string) => void;
+  pick: (option: PickerOption, value: string) => void;
 };
+
+const EFFORT_LOADS: ChatOptionPick = { category: "thought_level", option: null, hidden: [], pending: undefined };
 
 /**
  * The pickers of a chat log, and the announcements of that log: a change of
- * an option of the picker row must be spoken one time, inside a pick period or
- * outside it.
+ * an option of the picker line must be spoken one time, inside a pick period
+ * or outside it. While a model pick of this window waits, the Effort picker
+ * loads, as the effort list belongs to the model.
  */
 export function useChatOptionPicks(
   { tag, task, chat, view, agent, ready, write }: ChatOptionPicksInput,
@@ -128,17 +145,21 @@ export function useChatOptionPicks(
   const [lastSuccesses, setLastSuccesses] = useState(NO_PICK_SUCCESSES);
   // The successful picks whose answer the log has not reached yet.
   const unseenPicks = Object.fromEntries(Object.entries(lastSuccesses).filter(([, { seq }]) => view.seq < seq));
-  const picks = chatPickerOptions(view).map((option): ChatOptionPick => ({
+  const options = chatPickerOptions(view).map((option): ChatOptionPick => ({
+    category: option.category,
     option,
     hidden: hiddenValues(agent, option.id),
     pending: pendingOptions.findLast((one) => one.configId === option.id)?.value
       ?? byOptionId(unseenPicks, option.id)?.value,
   }));
+  const effortLoads = options.some(({ category, pending }) => category === "model" && pending !== undefined);
+  // The effort is the last category of the line.
+  const picks = effortLoads ? [...options.filter(({ category }) => category !== "thought_level"), EFFORT_LOADS] : options;
   // From the start of a write until it fails or the log reaches the `seq` of its answer.
   const picking = pendingOptions.length > 0 || Object.keys(unseenPicks).length > 0;
 
-  async function pick(option: ChatOption, value: string): Promise<void> {
-    const seq = await write(option.id, value, option.name);
+  async function pick(option: PickerOption, value: string): Promise<void> {
+    const seq = await write(option.id, value, chatPicker(option.category).name);
     if (seq === undefined) {
       return;
     }

@@ -1,3 +1,4 @@
+import type { AcpObject } from "@tasma/protocol";
 import { act, cleanup, renderHook, type RenderHookResult } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -6,7 +7,7 @@ import {
   type NewChatOptionPicks,
   type NewChatOptionPicksInput,
 } from "../../src/lib/use-new-chat-option-picks";
-import { modelOption, modeOption } from "../chat-fixtures";
+import { effortOption, modelOption, modeOption } from "../chat-fixtures";
 
 afterEach(() => {
   cleanup();
@@ -88,6 +89,25 @@ describe("useNewChatOptionPicks", () => {
 
     expect(shown(rendered.result.current.options)).toEqual({ mode: "auto" });
     expect(rendered.result.current.dropped).toEqual({ words: ["Model is not offered anymore."] });
+  });
+
+  it("gives no Effort picker for a list with an effort option", () => {
+    const { result } = render({ configOptions: [...LIST, effortOption("low")] });
+
+    expect(result.current.options.map(({ listed }) => listed.id)).toEqual(["mode", "model"]);
+  });
+
+  it("names a dropped pick by the name of the picker, not by the name that the agent sends", () => {
+    const named = (options: readonly AcpObject[]) => options.map((option) => ({ ...option, name: "Session setting" }));
+    const rendered = render({ configOptions: named(LIST) });
+    pick(rendered, "model", "model-b");
+    pick(rendered, "mode", "acceptEdits");
+
+    rendered.rerender({ ...BASE, configOptions: named(NO_MODEL_B) });
+    expect(rendered.result.current.dropped).toEqual({ words: ["Model B is not offered anymore. Model: Default."] });
+
+    rendered.rerender({ ...BASE, configOptions: named([modelOption("default")]) });
+    expect(rendered.result.current.dropped).toEqual({ words: ["Mode is not offered anymore."] });
   });
 
   it("drops nothing at a change of the list that offers every pick", () => {
