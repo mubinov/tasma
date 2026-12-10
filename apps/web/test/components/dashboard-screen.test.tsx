@@ -49,9 +49,11 @@ import {
 } from "../dashboard-fixtures";
 import {
   countReads,
+  FULL_SKIPPED,
   heldBack,
   pathsBeforeFeed,
   refusalReply,
+  startOf,
   stubAnimations,
   stubFocusVisible,
   stubScrollIntoView,
@@ -60,6 +62,7 @@ import {
 } from "../helpers";
 import { stubWindowWidth } from "../setup/match-media";
 import { frame } from "../setup/notice-store";
+import { READY } from "../start-agents-fixtures";
 import { CHATS_PATH } from "../task-chats-daemon";
 import { frontmatter, LISTING_PATH, listing, TASK_PATH, task } from "../task-screen-fixtures";
 import { spoken } from "../update-fixtures";
@@ -2645,6 +2648,30 @@ describe("the Chat menu", () => {
     });
     expect(document.activeElement).toBe(await chatMenu());
     expect(startRequests(stub)).toEqual([]);
+  });
+
+  it("sends the agent that the dialog picks with the restart", async () => {
+    const user = userEvent.setup();
+    const stub = stepDaemon({
+      "/setup?mode=start": successReply(startOf(READY)),
+      [FULL_SKIPPED]: successReply(READY),
+    });
+    await renderDashboard(stub, OPEN_PATH);
+    stub.replies[START] = heldBack().reply;
+    const dialog = await chooseRestart(user);
+
+    await user.click(await within(dialog).findByRole("button", { name: "Agent Claude" }));
+    await user.click(within(await screen.findByRole("menu", { name: "Agent" })).getByRole("menuitemradio", { name: "Codex" }));
+    await user.click(within(dialog).getByRole("button", { name: "Restart" }));
+
+    await waitFor(() => {
+      expect(startRequests(stub)).toEqual([
+        expect.objectContaining({ body: { client: CHAT_CLIENT, restart: true, agent: "codex" } }),
+      ]);
+    });
+    await waitFor(() => {
+      expect(spoken()).toContain("Restarting the research chat of SAGA-3 in Codex");
+    });
   });
 
   it("sends the restart and waits on the button, which keeps the focus and stays when the list holds chat 3 before the answer", async () => {

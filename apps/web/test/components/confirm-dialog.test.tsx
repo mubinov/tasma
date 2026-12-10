@@ -478,3 +478,30 @@ describe("the status line", () => {
     expect(dialog().getAttribute("aria-describedby")).toBe(description().id);
   });
 });
+
+describe("the controls", () => {
+  it("render between the description and the status line, outside the dialog's description, with focus on Cancel", async () => {
+    render(
+      <Confirm status="Deleting…">
+        <label>
+          Keep the comments
+          <input type="checkbox" />
+        </label>
+      </Confirm>,
+    );
+    const control = within(dialog()).getByRole("checkbox", { name: "Keep the comments" });
+    const label = control.closest("label")!;
+    const description = within(dialog()).getByText("SAGA-56 and its comments are removed from disk.");
+
+    expect(description.nextElementSibling).toBe(label);
+    expect(label.nextElementSibling?.textContent).toBe("Deleting…");
+    const described = dialog().getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)!);
+    expect(described.map(({ textContent }) => textContent)).toEqual([
+      "SAGA-56 and its comments are removed from disk.",
+      "Deleting…",
+    ]);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(cancel());
+    });
+  });
+});

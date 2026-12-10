@@ -552,6 +552,44 @@ describe("Restart", () => {
     });
   });
 
+  it("sends the agent that the dialog picks, and opens the task view as without a pick", async () => {
+    const user = userEvent.setup();
+    const daemon = stub([chat(2)]);
+    daemon.replies["/setup?mode=start"] = successReply(startOf(READY));
+    daemon.replies[FULL_SKIPPED] = successReply(READY);
+    const router = await openBoard(daemon);
+    await agentListSettled(router, daemon);
+    const entries = router.history.length;
+    const { reply, answer } = heldBack();
+    daemon.replies[`POST ${CHATS_PATH}`] = reply;
+    const dialog = await chooseRestart(user);
+    await user.click(await within(dialog).findByRole("button", { name: "Agent Claude" }));
+    await user.click(within(await screen.findByRole("menu", { name: "Agent" })).getByRole("menuitemradio", { name: "Codex" }));
+
+    await user.click(within(dialog).getByRole("button", { name: "Stop and restart" }));
+
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ chat: "2" });
+    });
+    expect(router.state.location.pathname).toBe(TASK_PAGE);
+    await waitFor(() => {
+      expect(daemon.startBodies()).toEqual([{ client: CHAT_CLIENT, restart: true, agent: "codex" }]);
+    });
+    daemon.records([chat(3)]);
+    daemon.replies[CHATS_PATH] = successReply([chat(2), chat(3)]);
+    await act(async () => {
+      answer(successReply({ chat: chat(3), started: true }));
+    });
+
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ chat: "3" });
+    });
+    expect(router.history.length).toBe(entries + 1);
+    await waitFor(() => {
+      expect(spoken()).toContain("Restarting the research chat of SAGA-3 in Codex");
+    });
+  });
+
   it("restarts with no navigation after Back to the board during the wait, and says it", async () => {
     const user = userEvent.setup();
     const daemon = stub([chat(2)]);

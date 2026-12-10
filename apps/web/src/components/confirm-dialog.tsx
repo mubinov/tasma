@@ -41,10 +41,12 @@ export type ConfirmDialogProps = {
    * too, so a caller names one that survives the dialog's unmount.
    */
   finalFocus: RefObject<FinalFocus>;
+  /** Controls under the description. They are not part of the dialog's accessible description. */
+  children?: ReactNode;
   /**
-   * Visible text under the description, e.g. the wait for a write, and part of
-   * the dialog's accessible description, so it is read when the dialog is
-   * entered. The dialog announces nothing: the caller announces.
+   * Visible text above the buttons, e.g. the wait for a write, and part of the
+   * dialog's accessible description, so it is read when the dialog is entered.
+   * The dialog announces nothing: the caller announces.
    */
   status?: string;
   /** For a caller that moves focus between the two buttons while the dialog is open. */
@@ -66,6 +68,7 @@ export function ConfirmDialog({
   onCancel,
   onConfirm,
   finalFocus,
+  children,
   status,
   cancelRef: callerCancelRef,
   confirmRef,
@@ -137,6 +140,7 @@ export function ConfirmDialog({
             <AlertDialog.Description id={descriptionId} className={DIALOG_BODY_CLASS}>
               {description}
             </AlertDialog.Description>
+            {children}
             <div id={statusId} className={DIALOG_STATUS_CLASS}>{status}</div>
             <div className={DIALOG_ACTIONS_CLASS}>
               <AlertDialog.Close ref={cancelRef} className={BUTTON_CLASS}>

@@ -1,6 +1,6 @@
 import { useMutation, useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi, Link, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
-import type { ExcludedFile, Workflow } from "@tasma/protocol";
+import type { ChatAgent, ExcludedFile, Workflow } from "@tasma/protocol";
 import { useDeferredValue, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal, flushSync } from "react-dom";
 import {
@@ -220,10 +220,10 @@ function BoardRestart({ ask, finalFocus, onCancel, onConfirmed }: BoardRestartPr
   const { tag, id, step, chat } = ask;
   const start = useChatStart(tag, id);
 
-  async function confirm(): Promise<void> {
+  async function confirm(agent: ChatAgent | undefined): Promise<void> {
     onConfirmed();
     await openFromBoard(router, tag, id, chat);
-    start(step, "card", chat);
+    start(step, "card", chat, agent);
   }
 
   return (
@@ -234,8 +234,8 @@ function BoardRestart({ ask, finalFocus, onCancel, onConfirmed }: BoardRestartPr
       step={step}
       chat={chat}
       onCancel={onCancel}
-      onConfirm={() => {
-        void confirm();
+      onConfirm={(agent) => {
+        void confirm(agent);
       }}
       finalFocus={finalFocus}
     />

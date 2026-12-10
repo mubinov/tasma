@@ -21,6 +21,8 @@ export const MENU_ITEM_CLASS
 
 export const MENU_RADIO_ITEM_CLASS = `${MENU_ITEM_CLASS} data-[checked]:text-dim`;
 
+export const AGENT_MARK_CLASS = "ml-auto inline-flex min-h-5 items-center rounded-control border border-line px-1.5 text-xs text-subtle";
+
 export const POSITIONER_CLASS = "z-(--layer-popup)";
 
 /** The width of the kit thread, which the header and the status line of a chat keep. */

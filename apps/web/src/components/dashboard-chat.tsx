@@ -534,9 +534,9 @@ function ChatRestartDialog({ ask, finalFocus, onClose }: ChatRestartDialogProps)
       step={step}
       chat={chat}
       onCancel={onClose}
-      onConfirm={() => {
+      onConfirm={(agent) => {
         onClose();
-        start(step, "dashboard", chat);
+        start(step, "dashboard", chat, agent);
       }}
       finalFocus={finalFocus}
     />

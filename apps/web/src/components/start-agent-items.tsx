@@ -3,7 +3,7 @@ import type { ChatAgent } from "@tasma/protocol";
 import type { ReactNode } from "react";
 import { chatAgentName } from "../lib/chat-messages";
 import { START_AGENT_MARKS, type StartAgents } from "../lib/use-start-agents";
-import { MENU_ITEM_CLASS } from "./control-classes";
+import { AGENT_MARK_CLASS, MENU_ITEM_CLASS } from "./control-classes";
 
 type StartAgentItemsProps = {
   step: string;
@@ -32,9 +32,7 @@ export function StartAgentItems({ step, agents: { choices, main }, id, onPick }:
         <span className="w-3.5 shrink-0" />
         {name}
         {mark !== undefined && (
-          <span className="ml-auto inline-flex min-h-5 items-center rounded-control border border-line px-1.5 text-xs text-subtle">
-            {mark}
-          </span>
+          <span className={AGENT_MARK_CLASS}>{mark}</span>
         )}
       </Menu.Item>
     );

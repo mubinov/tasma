@@ -1406,12 +1406,12 @@ describe("the agent choice", () => {
       expect(daemon.restarts()).toBe(1);
     });
 
-    expect(readsOf(daemon, FULL_SKIPPED)).toBe(0);
+    expect(readsOf(daemon, FULL_SKIPPED)).toBe(1);
 
     await answer(send, answerWith(daemon, chat(3), true, [chat(1), chat(2), chat(3)]));
 
     await waitFor(() => {
-      expect(readsOf(daemon, FULL_SKIPPED)).toBe(1);
+      expect(readsOf(daemon, FULL_SKIPPED)).toBe(2);
     });
   });
 
@@ -1572,6 +1572,42 @@ describe("the agent choice", () => {
       });
       expect(shownAction().getAttribute("aria-label")).toBe("Start research, starting");
       expect(menuPart().getAttribute("aria-label")).toBe("More research actions, starting");
+    });
+  });
+
+  it.each<[string, string[], Record<string, unknown>, string]>([
+    [
+      "in the agent that the dialog picks",
+      ["Claude"],
+      { client: CHAT_CLIENT, restart: true, agent: "claude" },
+      "Restarting the research chat of SAGA-3 in Claude",
+    ],
+    ["with no agent when the dialog picks none", [], { client: CHAT_CLIENT, restart: true }, "Restarting the research chat of SAGA-3"],
+  ])("restarts %s", async (_case, picks, body, words) => {
+    const user = userEvent.setup();
+    const daemon = agents([chat(1), chat(2)]);
+    const router = await openPage(daemon);
+    const send = holdStart(daemon);
+    await user.click(menuPart());
+    await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Restart research" }));
+    const dialog = await screen.findByRole("alertdialog");
+    const field = await within(dialog).findByRole("button", { name: "Agent Codex" });
+    for (const name of picks) {
+      await user.click(field);
+      await user.click(within(await screen.findByRole("menu", { name: "Agent" })).getByRole("menuitemradio", { name }));
+    }
+
+    await user.click(within(dialog).getByRole("button", { name: "Stop and restart" }));
+
+    await waitFor(() => {
+      expect(daemon.startBodies()).toEqual([body]);
+    });
+    await answer(send, answerWith(daemon, chat(3), true, [chat(1), chat(2), chat(3)]));
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ chat: "3" });
+    });
+    await waitFor(() => {
+      expect(spoken()).toContain(words);
     });
   });
 });

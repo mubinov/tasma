@@ -914,9 +914,9 @@ export function TaskScreen(): ReactNode {
           onCancel={() => {
             closeRestart(restartAsk);
           }}
-          onConfirm={() => {
+          onConfirm={(agent) => {
             closeRestart(restartAsk);
-            startChat(restartAsk.step, "task", restartAsk.chat);
+            startChat(restartAsk.step, "task", restartAsk.chat, agent);
           }}
           finalFocus={restartFocusRef}
         />
