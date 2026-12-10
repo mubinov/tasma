@@ -1664,12 +1664,45 @@ describe("the @ menu", () => {
     expect(posts(stub)).toEqual([]);
   });
 
+  it("lists the files of the selected project above its tasks", async () => {
+    const { user } = await withTasks(LIST, {
+      "/projects/SAGA/files": successReply({ folder: "/work/saga", files: ["README.md", "src/totals/gap.css"], truncated: false }),
+    });
+
+    await user.type(field(), "@");
+    await waitFor(() => {
+      expect(mentionRows()[0]).toBe("README.md");
+    });
+
+    expect(mentionRows()).toEqual([
+      "README.md",
+      "gap.css, src/totals/",
+      "SAGA-5, Plan the release, To Do",
+      "SAGA-3, Build the totals, In Progress",
+    ]);
+    expect(mentionRegion().textContent).toBe("2 files, 2 tasks. README.md");
+  });
+
+  it("opens with the files alone while the tasks load", async () => {
+    const { user } = await withTasks(heldBack().reply, {
+      "/projects/SAGA/files": successReply({ folder: "/work/saga", files: ["README.md"], truncated: false }),
+    });
+
+    await user.type(field(), "@");
+    await waitFor(() => {
+      expect(mentions()).not.toBeNull();
+    });
+
+    expect(mentionRows()).toEqual(["README.md"]);
+  });
+
   it("opens nothing with no project selected: @ is plain text, and the field has no popover attributes", async () => {
     const { user, stub } = await open("/?new=1");
 
     await user.type(field(), "@sa");
     await frame();
 
+    expect(stub.paths.filter((path) => path.endsWith("/files"))).toEqual([]);
     expect(mentions()).toBeNull();
     expect(field().hasAttribute("aria-controls")).toBe(false);
     expect(field().hasAttribute("aria-autocomplete")).toBe(false);

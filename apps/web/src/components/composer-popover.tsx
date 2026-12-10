@@ -39,8 +39,10 @@ export type ComposerTrigger<T> = {
   enabled: boolean;
   /** What the live region says when `enabled` closes the open popover. */
   closedWords: string;
-  items: readonly T[];
-  search: (items: readonly T[], query: string) => readonly T[];
+  /** The list has no item. */
+  empty: boolean;
+  /** The items that the search finds, in the order of the rows. */
+  search: (query: string) => readonly T[];
   /** The name of an item: no two items share it, and a new list keeps the highlight on the item of the same name. */
   keyOf: (item: T) => string;
   /** The content of a row, on one line. */
@@ -58,14 +60,19 @@ export type ComposerTrigger<T> = {
    * for example `command`.
    */
   noun: string;
-  /** The items of the rows in words, for example `7 commands`. `more`: the search finds more items than the rows. */
-  count: (rows: readonly T[], more: boolean) => string;
-  /** The most rows of the list, and the line under them when the search finds more items. Absent, there is no limit. */
-  limit?: { rows: number; more: string };
+  /** The items of the rows in words, for example `7 commands`. `cut`: the limit cut the group of that title. */
+  count: (rows: readonly T[], cut: (group: string | undefined) => boolean) => string;
+  /**
+   * The most rows of each group, and the last line of a group whose search finds more items than the rows. A list with
+   * no `group` is one group, `undefined`. Absent, there is no limit.
+   */
+  limit?: { rows: number; more: (group: string | undefined) => string };
   /** The name of the listbox. */
   listName: string;
   /** The title of the group of an item. `search` gives the items of a group together. Absent, the list has no group. */
   group?: (item: T) => string;
+  /** Called one time at each open of the popover. */
+  onOpen?: () => void;
 };
 
 type Props<T> = ComposerPopoverProps & ComposerTrigger<T>;
@@ -111,6 +118,11 @@ type Edit = { text: string; offset: number | null; composing: boolean };
 
 /** The rows of one group, and the index of its first row in the list. */
 type RowGroup = { title: string; start: number; rows: TriggerItem[] };
+
+/** The items of the rows, and the title of each group whose search finds more items than the rows. */
+type Found<T> = { shown: readonly T[]; cut: ReadonlySet<string | undefined> };
+
+const NOTHING_FOUND: Found<never> = { shown: [], cut: new Set() };
 
 const SHOWN_START: Shown = {
   open: false,
@@ -192,7 +204,8 @@ function placeAbove(popover: HTMLElement, card: HTMLElement, viewport: HTMLEleme
 
 /**
  * Scrolls the list so that the row shows in full. The first row of a group takes the title row of the group along,
- * and the first and the last row of the list take the padding of the list along.
+ * the last row of a cut group takes the last line of the group along, and the first and the last row of the list take
+ * the padding of the list along.
  */
 function scrollToRow(list: HTMLElement | null, id: string, first: boolean, last: boolean): void {
   if (list === null) {
@@ -201,9 +214,11 @@ function scrollToRow(list: HTMLElement | null, id: string, first: boolean, last:
 
   const row = list.ownerDocument.getElementById(id)!;
   const above = row.previousElementSibling as HTMLElement | null;
+  const below = row.nextElementSibling as HTMLElement | null;
   const head = above?.getAttribute("role") === "presentation" ? above : row;
+  const foot = below?.getAttribute("role") === "presentation" ? below : row;
   const top = first ? 0 : head.offsetTop;
-  const bottom = last ? list.scrollHeight : row.offsetTop + row.offsetHeight;
+  const bottom = last ? list.scrollHeight : foot.offsetTop + foot.offsetHeight;
   if (top < list.scrollTop) {
     list.scrollTop = top;
   } else if (bottom > list.scrollTop + list.clientHeight) {
@@ -280,6 +295,32 @@ function usePointer(): RefObject<Pointer | null> {
   return pointerRef;
 }
 
+/** The items of the rows: the first `limit.rows` items of each group. `cut` holds the title of each group with more. */
+function limitRows<T>(
+  found: readonly T[],
+  limit: ComposerTrigger<T>["limit"],
+  group: ComposerTrigger<T>["group"],
+): Found<T> {
+  const cut = new Set<string | undefined>();
+  if (limit === undefined) {
+    return { shown: found, cut };
+  }
+
+  const shown: T[] = [];
+  const counts = new Map<string | undefined, number>();
+  for (const item of found) {
+    const title = group?.(item);
+    const count = counts.get(title) ?? 0;
+    if (count < limit.rows) {
+      shown.push(item);
+      counts.set(title, count + 1);
+    } else {
+      cut.add(title);
+    }
+  }
+  return { shown, cut };
+}
+
 /** The rows in their groups. A group is a run of rows with one title. */
 function groupsOf(rows: readonly TriggerItem[], titleOf: (row: TriggerItem) => string): RowGroup[] {
   const groups: RowGroup[] = [];
@@ -342,8 +383,7 @@ function usePickCaret(
  * polite live region says the list, the highlight and a pick.
  */
 export function ComposerPopover<T>(props: Props<T>): ReactNode {
-  const { card, onState, char, match, opensOnEdit = false, enabled, items, search, keyOf, insert, limit, group }
-    = props;
+  const { card, onState, char, match, opensOnEdit = false, enabled, search, keyOf, insert, limit, group } = props;
   const text = useAuiState((s) => s.composer.text);
   const viewport = useThreadViewport((s) => s.element.viewport);
   const focused = useFieldFocus(card);
@@ -382,8 +422,8 @@ export function ComposerPopover<T>(props: Props<T>): ReactNode {
     categories: noCategories,
     categoryItems: noCategories,
     search: (query) =>
-      search(items, query)
-        .slice(0, limit?.rows)
+      limitRows(search(query), limit, group)
+        .shown
         .map((item) => ({ id: keyOf(item), type: char, label: insert(item) })),
   };
 
@@ -521,7 +561,7 @@ function PopoverContent<T>(
     onState,
     enabled,
     closedWords,
-    items,
+    empty,
     search,
     keyOf,
     rowContent,
@@ -533,6 +573,7 @@ function PopoverContent<T>(
     limit,
     listName,
     group,
+    onOpen,
     text,
     speech,
     shownRef,
@@ -547,14 +588,17 @@ function PopoverContent<T>(
   const listId = `${popoverId}-list`;
   const optionId = (index: number): string => `${popoverId}-option-${String(index)}`;
   const titleId = (index: number): string => `${popoverId}-group-${String(index)}`;
-  const byKey = new Map(items.map((item) => [keyOf(item), item]));
+  // The rows of the kit are the items of `shown`: the adapter gives them from the same search.
+  const found: Found<T> = open ? limitRows(search(query), limit, group) : NOTHING_FOUND;
+  const byKey = new Map(found.shown.map((item) => [keyOf(item), item]));
   const itemOf = (row: TriggerItem): T => byKey.get(row.id)!;
-  const more = limit !== undefined && search(items, query).length > limit.rows;
+  const { cut } = found;
+  const isCut = (title: string | undefined): boolean => cut.has(title);
   const scrollTo = (index: number): void => {
     scrollToRow(listRef.current, optionId(index), index === 0, index === rows.length - 1);
   };
-  const empty = (): { content: ReactNode; words: string } => {
-    if (items.length === 0) {
+  const noRows = (): { content: ReactNode; words: string } => {
+    if (empty) {
       return { content: noItems, words: noItems };
     }
 
@@ -576,8 +620,8 @@ function PopoverContent<T>(
     const highlighted = rows[highlightedIndex];
     const key = open ? highlighted?.id : undefined;
     const listWords = highlighted === undefined
-      ? empty().words
-      : `${count(rows.map(itemOf), more)}. ${words(itemOf(highlighted))}`;
+      ? noRows().words
+      : `${count(rows.map(itemOf), isCut)}. ${words(itemOf(highlighted))}`;
     const shown: Shown = {
       open,
       query,
@@ -619,6 +663,7 @@ function PopoverContent<T>(
         }
       }
     } else if (!last.open) {
+      onOpen?.();
       speech.say(listWords);
       scrollTo(highlightedIndex);
     } else if (query !== last.query) {
@@ -650,7 +695,7 @@ function PopoverContent<T>(
     return null;
   }
   if (rows.length === 0) {
-    return <p className="p-3.5 text-sm text-subtle">{empty().content}</p>;
+    return <p className="p-3.5 text-sm text-subtle">{noRows().content}</p>;
   }
 
   const option = (row: TriggerItem, index: number): ReactNode => {
@@ -679,6 +724,11 @@ function PopoverContent<T>(
     );
   };
 
+  const moreLine = (title: string | undefined): ReactNode =>
+    limit !== undefined && isCut(title) && (
+      <div role="presentation" className="px-2 py-1 text-xs-plus text-dim">{limit.more(title)}</div>
+    );
+
   return (
     <div
       ref={listRef}
@@ -688,7 +738,12 @@ function PopoverContent<T>(
       className="relative min-h-0 overflow-y-auto overscroll-contain p-1.5"
     >
       {group === undefined
-        ? rows.map(option)
+        ? (
+            <>
+              {rows.map(option)}
+              {moreLine(undefined)}
+            </>
+          )
         : groupsOf(rows, (row) => group(itemOf(row))).map(({ title, start, rows: groupRows }, groupIndex) => (
             <div key={title} role="group" aria-labelledby={titleId(groupIndex)}>
               <div
@@ -699,9 +754,9 @@ function PopoverContent<T>(
                 {title}
               </div>
               {groupRows.map((row, offset) => option(row, start + offset))}
+              {moreLine(title)}
             </div>
           ))}
-      {more && <div role="presentation" className="px-2 py-1 text-xs-plus text-dim">{limit.more}</div>}
     </div>
   );
 }

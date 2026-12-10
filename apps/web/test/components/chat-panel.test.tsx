@@ -4405,4 +4405,82 @@ describe("the @ menu", () => {
       ]);
     });
   });
+
+  const FILES_PATH = "/projects/SAGA/files";
+
+  function filesReply(folder: string) {
+    return successReply({ folder, files: ["README.md", "src/totals/gap.css"], truncated: false });
+  }
+
+  /** A daemon with one task, and the files of the folder `folder`. */
+  async function withFiles(folder = "/work/saga") {
+    const log = logOf(TEXT_LOG);
+    log.replies["/projects/SAGA/tasks"] = listing([entry(3, { title: "Build the totals", status: "In Progress" })]);
+    log.replies[FILES_PATH] = filesReply(folder);
+    const { queryClient } = await renderPanel(log);
+    await waitFor(() => {
+      expect(queryClient.getQueryData(daemonKeys.files("SAGA"))).toBeDefined();
+    });
+    return log;
+  }
+
+  it("shows the files of the folder of the chat above the tasks", async () => {
+    await withFiles();
+    const user = userEvent.setup();
+
+    await user.type(await findComposer(), "@");
+
+    expect(await menuRows()).toEqual(["README.md", "gap.css, src/totals/", "SAGA-3, Build the totals, In Progress"]);
+  });
+
+  it("shows no Files group for a list of another folder than the folder of the chat", async () => {
+    await withFiles("/work/saga-moved");
+    const user = userEvent.setup();
+
+    await user.type(await findComposer(), "@");
+
+    expect(await menuRows()).toEqual(["SAGA-3, Build the totals, In Progress"]);
+    expect(within(screen.getByRole("listbox", { name: "Mentions" })).queryByRole("group", { name: "Files" })).toBeNull();
+  });
+
+  it("reads the files again at each open of the popover", async () => {
+    const log = await withFiles();
+    const user = userEvent.setup();
+    expect(log.readsOf(FILES_PATH)).toBe(1);
+
+    await user.type(await findComposer(), "@");
+    await waitFor(() => {
+      expect(log.readsOf(FILES_PATH)).toBe(2);
+    });
+
+    await user.keyboard("{Escape} @");
+    await waitFor(() => {
+      expect(log.readsOf(FILES_PATH)).toBe(3);
+    });
+  });
+
+  it("starts no second read at an open while a read runs, and shows the files when it ends", async () => {
+    const held = heldBack();
+    const log = logOf(TEXT_LOG);
+    log.replies["/projects/SAGA/tasks"] = listing([entry(3, { title: "Build the totals", status: "In Progress" })]);
+    log.replies[FILES_PATH] = held.reply;
+    await renderPanel(log);
+    const user = userEvent.setup();
+    await waitFor(() => {
+      expect(log.readsOf(FILES_PATH)).toBe(1);
+    });
+
+    await user.type(await findComposer(), "@");
+    expect(await menuRows()).toEqual(["SAGA-3, Build the totals, In Progress"]);
+    expect(log.readsOf(FILES_PATH)).toBe(1);
+
+    await act(async () => {
+      held.answer(filesReply("/work/saga"));
+      await Promise.resolve();
+    });
+    await waitFor(async () => {
+      expect(await menuRows()).toEqual(["README.md", "gap.css, src/totals/", "SAGA-3, Build the totals, In Progress"]);
+    });
+    expect(log.readsOf(FILES_PATH)).toBe(1);
+  });
 });

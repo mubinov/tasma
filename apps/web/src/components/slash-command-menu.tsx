@@ -66,8 +66,8 @@ export function SlashCommandMenu(
       match={matchCommand}
       enabled={!running && available}
       closedWords={running ? `Commands closed. ${name} is working.` : "Commands closed."}
-      items={menu}
-      search={searchCommands}
+      empty={menu.length === 0}
+      search={(query) => searchCommands(menu, query)}
       keyOf={commandKey}
       rowContent={commandRow}
       label={commandLabel}

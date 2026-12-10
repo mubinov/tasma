@@ -39,9 +39,26 @@ const MESSAGES: readonly ThreadMessageLike[] = [
 
 const NO_ITEMS: readonly QueueItemState[] = [];
 
+/** Invented files, in the order of a walk: the top of the folder first. */
+const FILES = [
+  "README.md",
+  "src/components/order/totals.tsx",
+  "src/pages/cart/cart.css",
+  "src/pages/checkout/checkout.css",
+  "src/pages/checkout/index.tsx",
+];
+
 type Input = MentionInput & { running: boolean };
 
-const START: Input = { tasks: TASKS, available: true, running: false };
+let opens = 0;
+
+function countOpen(): void {
+  opens += 1;
+}
+
+const START: Input = { tasks: TASKS, files: [], filesShown: false, available: true, running: false, onOpen: countOpen };
+
+const WITH_FILES: Partial<Input> = { files: FILES, filesShown: true };
 
 const useInput = create<Input>(() => START);
 
@@ -51,12 +68,12 @@ const writerRef: { current: ((text: string) => void) | null } = { current: null 
 let sent: string[] = [];
 
 function Menus(props: ComposerPopoverProps): ReactNode {
-  const { tasks, available, running } = useInput();
+  const { running, ...input } = useInput();
 
   return (
     <>
       <SlashCommandMenu {...props} agent="claude" commands={COMMANDS} running={running} />
-      <MentionMenu {...props} tasks={tasks} available={available} />
+      <MentionMenu {...props} {...input} />
     </>
   );
 }
@@ -122,6 +139,11 @@ function rowIds(): string[] {
 
 function highlighted(): string {
   return within(listbox()!).getByRole("option", { selected: true }).getAttribute("aria-label")!.split(", ")[0]!;
+}
+
+/** The title of each group, in its order. */
+function groupTitles(): string[] {
+  return within(listbox()!).getAllByRole("group").map((group) => group.firstElementChild!.textContent);
 }
 
 /** The element that the field names in `aria-controls`. */
@@ -195,6 +217,7 @@ async function typed(text: string, input: Partial<Input> = {}) {
 beforeEach(() => {
   stubThreadDom();
   sent = [];
+  opens = 0;
 });
 
 afterEach(() => {
@@ -514,7 +537,7 @@ describe("a search that finds more than 50 tasks", () => {
     expect(rowIds().at(-1)).toBe("SHOP-11");
     const line = moreLine()!;
     expect(line.getAttribute("role")).toBe("presentation");
-    expect(listbox()!.lastElementChild).toBe(line);
+    expect(within(listbox()!).getByRole("group", { name: "Tasks" }).lastElementChild).toBe(line);
     expect(rows()).not.toContain(line);
     expect(liveRegion().textContent).toBe("50 tasks, type to find more. SHOP-60, Task 60, Backlog");
   });
@@ -809,5 +832,222 @@ describe("/ and @ in one field", () => {
     expect(screen.queryByRole("listbox", { name: "Commands" })).toBeNull();
     expect(controlled()).toBe(listbox());
     expect(field().getAttribute("aria-activedescendant")).toBe(rows()[0]!.id);
+  });
+});
+
+describe("the Files group", () => {
+  /** The accessible name of each row. */
+  function labels(): string[] {
+    return rows().map((row) => row.getAttribute("aria-label")!);
+  }
+
+  it("shows above the Tasks group, each a group named by its title row", async () => {
+    await typed("@", WITH_FILES);
+
+    expect(groupTitles()).toEqual(["Files", "Tasks"]);
+    const files = within(listbox()!).getByRole("group", { name: "Files" });
+    expect(within(files).getAllByRole("option").map((row) => row.getAttribute("aria-label"))).toEqual([
+      "README.md",
+      "totals.tsx, src/components/order/",
+      "cart.css, src/pages/cart/",
+      "checkout.css, src/pages/checkout/",
+      "index.tsx, src/pages/checkout/",
+    ]);
+    expect(rowIds().slice(5)).toEqual(["SHOP-14", "SHOP-9", "SHOP-7"]);
+    expect(highlighted()).toBe("README.md");
+    expect(liveRegion().textContent).toBe("5 files, 3 tasks. README.md");
+  });
+
+  it("has rows with a hidden icon, the name, and the folder in its own direction", async () => {
+    await typed("@", WITH_FILES);
+
+    const [readme, , , checkout] = rows();
+    expect(checkout!.querySelector("svg")!.getAttribute("aria-hidden")).toBe("true");
+    const [name, folder] = checkout!.querySelectorAll("span > span");
+    expect(name!.textContent).toBe("checkout.css");
+    expect(folder!.textContent).toBe("src/pages/checkout/");
+    expect(folder!.querySelector("bdi")!.getAttribute("dir")).toBe("ltr");
+    expect([...readme!.querySelectorAll("span > span")].map((span) => span.textContent)).toEqual(["README.md"]);
+  });
+
+  it("finds the files by the name and by the folder, the names first", async () => {
+    await typed("@check", WITH_FILES);
+
+    expect(labels()).toEqual([
+      "checkout.css, src/pages/checkout/",
+      "index.tsx, src/pages/checkout/",
+      "SHOP-14, Add a health check route, In Progress",
+      `SHOP-7, ${LONG_TITLE}, Done`,
+    ]);
+  });
+
+  it("finds the files by the path alone for a search with a /, and shows no group with no row", async () => {
+    await typed("@pages/c", WITH_FILES);
+
+    expect(groupTitles()).toEqual(["Files"]);
+    expect(labels()).toEqual([
+      "cart.css, src/pages/cart/",
+      "checkout.css, src/pages/checkout/",
+      "index.tsx, src/pages/checkout/",
+    ]);
+  });
+
+  it("is a pick by Enter that replaces the whole word with the path and one space, with the caret after the space", async () => {
+    const user = await typed("see @chxyz more", WITH_FILES);
+
+    await user.keyboard("{ArrowLeft>8/}");
+    caretMoved();
+    await user.keyboard("e");
+    expect(highlighted()).toBe("checkout.css");
+    await user.keyboard("{Enter}");
+
+    expect(field().value).toBe("see src/pages/checkout/checkout.css more");
+    expect(field().selectionStart).toBe("see src/pages/checkout/checkout.css ".length);
+    expect(field().selectionEnd).toBe("see src/pages/checkout/checkout.css ".length);
+    expect(liveRegion().textContent).toBe("Inserted src/pages/checkout/checkout.css");
+    expect(sent).toEqual([]);
+  });
+
+  it("is a pick by Down and Tab, and by a click", async () => {
+    const user = await typed("@check", WITH_FILES);
+
+    await user.keyboard("{ArrowDown}{Tab}");
+    expect(field().value).toBe("src/pages/checkout/index.tsx ");
+
+    await user.clear(field());
+    await user.type(field(), "@check");
+    await user.click(rows()[0]!);
+    expect(field().value).toBe("src/pages/checkout/checkout.css ");
+    expect(document.activeElement).toBe(field());
+  });
+
+  it("inserts a path with a space as it is", async () => {
+    const user = await typed("@not", { files: ["docs/release notes.md"], filesShown: true });
+
+    await user.keyboard("{Enter}");
+
+    expect(field().value).toBe("docs/release notes.md ");
+  });
+
+  it("shows a file and a task with the same text as two rows", async () => {
+    await typed("@", { files: ["SHOP-14"], filesShown: true });
+
+    expect(labels()).toEqual([
+      "SHOP-14",
+      "SHOP-14, Add a health check route, In Progress",
+      "SHOP-9, Seed data for orders, To Do",
+      `SHOP-7, ${LONG_TITLE}, Done`,
+    ]);
+  });
+
+  it("says that no file or task matches, also with no file", async () => {
+    await typed("@invoice", WITH_FILES);
+    expect(controlled()?.textContent).toBe("No file or task matches @invoice.");
+    await typingPause();
+    expect(liveRegion().textContent).toBe("No file or task matches @invoice.");
+
+    cleanup();
+    await typed("@invoice", { files: [], filesShown: true });
+    expect(controlled()?.textContent).toBe("No file or task matches @invoice.");
+  });
+
+  it("says that the project has no files or tasks", async () => {
+    await typed("@", { tasks: [], files: [], filesShown: true });
+
+    expect(controlled()?.textContent).toBe("This project has no files or tasks yet.");
+    expect(liveRegion().textContent).toBe("This project has no files or tasks yet.");
+  });
+
+  it("shows alone with no task", async () => {
+    await typed("@", { tasks: [], ...WITH_FILES });
+
+    expect(groupTitles()).toEqual(["Files"]);
+    expect(liveRegion().textContent).toBe("5 files. README.md");
+  });
+
+  it("comes while the popover is open, with the highlight kept and the new count said", async () => {
+    const user = await typed("@");
+    await user.keyboard("{ArrowDown}");
+
+    setInput(WITH_FILES);
+
+    expect(groupTitles()).toEqual(["Files", "Tasks"]);
+    expect(highlighted()).toBe("SHOP-9");
+    expect(liveRegion().textContent).toBe("5 files, 3 tasks. SHOP-9, Seed data for orders, To Do");
+  });
+
+  it("reads the files again at each open", async () => {
+    const user = await typed("@", WITH_FILES);
+    expect(opens).toBe(1);
+
+    await user.keyboard("s{Escape} @");
+
+    expect(listbox()).not.toBeNull();
+    expect(opens).toBe(2);
+  });
+});
+
+describe("a task that the search names", () => {
+  const NAMED: Partial<Input> = { files: ["icon-14.png", "docs/shop-14-notes.md"], filesShown: true };
+
+  for (const [search, count] of [["@14", "1 task, 2 files"], ["@shop-14", "1 task, 1 file"]] as const) {
+    it(`puts the Tasks group first for ${search}, and Enter inserts the task`, async () => {
+      const user = await typed(search, NAMED);
+
+      expect(groupTitles()).toEqual(["Tasks", "Files"]);
+      expect(highlighted()).toBe("SHOP-14");
+      await typingPause();
+      expect(liveRegion().textContent).toBe(`${count}. SHOP-14, Add a health check route, In Progress`);
+      await user.keyboard("{Enter}");
+      expect(field().value).toBe("SHOP-14 ");
+    });
+  }
+
+  it("keeps the Files group first for a search that names no task", async () => {
+    await typed("@1", NAMED);
+
+    expect(groupTitles()).toEqual(["Files", "Tasks"]);
+    expect(highlighted()).toBe("icon-14.png");
+  });
+});
+
+describe("a search that finds more than 50 files", () => {
+  /** `page-1.tsx` to `page-51.tsx` under `src/pages/`. */
+  const MANY_FILES = Array.from({ length: 51 }, (_, index) => `src/pages/page-${String(index + 1)}.tsx`);
+
+  /** SHOP-1 to SHOP-60, titled `Task <number>`. */
+  const MANY_TASKS = Array.from({ length: 60 }, (_, index) => taggedEntry("SHOP", index + 1));
+
+  function group(name: string): HTMLElement {
+    return within(listbox()!).getByRole("group", { name });
+  }
+
+  it("shows the first 50 files with a last line in the Files group, and says the cut after the files", async () => {
+    await typed("@", { files: MANY_FILES, filesShown: true, tasks: [TASKS[0]!] });
+
+    expect(within(group("Files")).getAllByRole("option")).toHaveLength(50);
+    const line = within(group("Files")).getByText("Type to find more files.");
+    expect(line.getAttribute("role")).toBe("presentation");
+    expect(group("Files").lastElementChild).toBe(line);
+    expect(within(group("Tasks")).queryByText("Type to find more tasks.")).toBeNull();
+    expect(liveRegion().textContent).toBe("50 files, type to find more, 1 task. page-1.tsx, src/pages/");
+  });
+
+  it("cuts each group at 50 rows with its own last line", async () => {
+    await typed("@", { files: MANY_FILES, filesShown: true, tasks: MANY_TASKS });
+
+    expect(rows()).toHaveLength(100);
+    expect(group("Files").lastElementChild!.textContent).toBe("Type to find more files.");
+    expect(group("Tasks").lastElementChild!.textContent).toBe("Type to find more tasks.");
+    expect(liveRegion().textContent).toBe("50 files, type to find more, 50 tasks, type to find more. page-1.tsx, src/pages/");
+  });
+
+  it("moves the highlight from the last file to the first task with Down", async () => {
+    const user = await typed("@", { files: MANY_FILES, filesShown: true, tasks: MANY_TASKS });
+
+    await user.keyboard("{ArrowDown>49/}");
+    expect(highlighted()).toBe("page-50.tsx");
+    await user.keyboard("{ArrowDown}");
+    expect(highlighted()).toBe("SHOP-60");
   });
 });

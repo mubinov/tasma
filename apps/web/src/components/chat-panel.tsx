@@ -431,7 +431,7 @@ function ChatTranscript(
     });
   }
 
-  const mentions = useMentionInput(tag);
+  const mentions = useMentionInput(tag, folder);
   const place = { tag, task, chat };
   const writes = useChatWrites(place);
   // The message shows from its `user` event; a failed send puts its text back in the draft.

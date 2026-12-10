@@ -796,8 +796,8 @@ describe("a second trigger in the slot", () => {
         match={(text, caret) => (text.startsWith("@") ? { query: text.slice(1, caret), offset: 0, endOffset: caret } : null)}
         enabled
         closedWords=""
-        items={PEOPLE}
-        search={(items, query) => items.filter(({ name }) => name.includes(query)).map((item) => ({ ...item }))}
+        empty={false}
+        search={(query) => PEOPLE.filter(({ name }) => name.includes(query)).map((item) => ({ ...item }))}
         keyOf={({ name }) => name}
         rowContent={({ name }) => name}
         label={({ name }) => `@${name}`}

@@ -40,6 +40,7 @@ export const daemonKeys = {
   projects: () => [...daemonKeys.all, "projects"] as const,
   project: (tag: string) => [...daemonKeys.projects(), tag] as const,
   tasks: (tag: string) => [...daemonKeys.project(tag), "tasks"] as const,
+  files: (tag: string) => [...daemonKeys.project(tag), "files"] as const,
   task: (tag: string, id: string) => [...daemonKeys.tasks(tag), id] as const,
   // Under the task, but an exact invalidation of the task does not reach them.
   taskChats: (tag: string, id: string) => [...daemonKeys.task(tag, id), "chats"] as const,
@@ -105,6 +106,13 @@ export function tasksQuery(client: Client, tag: string) {
   return queryOptions({
     queryKey: daemonKeys.tasks(tag),
     queryFn: () => client.listTasks(tag),
+  });
+}
+
+export function filesQuery(client: Client, tag: string) {
+  return queryOptions({
+    queryKey: daemonKeys.files(tag),
+    queryFn: () => client.listProjectFiles(tag),
   });
 }
 
