@@ -1,6 +1,6 @@
 # Agents
 
-A chat in Tasma runs an AI agent in the folder of a project. The agent is Claude Code or Codex. Select the default agent in Settings → Agents.
+A chat in Tasma runs an AI agent in the folder of a project. The agent is Claude Code or Codex. Select the default agent in Settings → Agents. A workflow step can name the agent of its chat: see [The agent of a step chat](#the-agent-of-a-step-chat).
 
 ## Requirements
 
@@ -15,6 +15,63 @@ For Codex:
 
 1. Install the Codex CLI. See [Codex CLI](https://learn.chatgpt.com/docs/codex/cli).
 2. In a terminal, run `codex login`.
+
+## The agent of a step chat
+
+A new step chat runs in the first agent of this list:
+
+1. The agent that you pick for the start or the restart: in the app, or with `tasma chat start <id> --agent <agent>`.
+2. The agent of the step: `agent` in `workflow.yml`. See [`steps`](workflow-file-format.md#steps) in the workflow file format.
+3. The default agent: Settings → Agents, or `default_agent` in the [main configuration](cli.md#config).
+
+A chat that exists keeps its agent. A start that gives back the open chat of the step chooses no agent. A restart with no agent that you pick takes the agent of the step, else the default agent, not the agent of the old chat. The rule applies to the chat of each step, also of a step whose owner is `human`.
+
+### Preferred and required
+
+A step prefers its agent. With `agent_required: true`, the step requires its agent.
+
+- The step prefers an agent that is not available: the chat runs in the default agent. The chat shows the line `This chat runs in <chat agent>, not in <step agent>, the agent of its step: <reason>`, and `tasma chat start` prints the note `tasma: chat <n> of <id> runs in <agent>, not in <step agent> that its step names: <reason>`. When the default agent is that same agent, the chat fails with the reason, and there is no line and no note.
+- The step prefers an agent that Tasma cannot run: the chat runs in the default agent, with the reason `Tasma cannot run <agent> yet`.
+- The step requires an agent that is not available: the chat fails with the reason. The table in [Errors](#errors) tells what to do.
+- The step requires an agent that Tasma cannot run, for example a name other than `claude` and `codex` from a hand edit of `workflow.yml`: when you pick no agent, Tasma refuses the start and makes no chat. `tasma chat start` exits 1 with the error `daemon/agent-not-supported: the step "<step>" requires the agent "<agent>", which Tasma cannot run`. With an agent that you pick, the chat starts in that agent.
+
+An agent that you pick has no fallback: when it cannot run, the chat fails with the reason.
+
+### When a step agent is not available
+
+A step agent is not available when Tasma cannot run it, or when one of these reasons applies:
+
+- `Claude Code is not installed`
+- `Codex is not installed`
+- `Claude is not logged in. Run "claude /login" in a terminal.`
+- `Codex is not logged in. Run "codex login" in a terminal.`
+- `Tasma could not read the environment of your login shell (<shell>): <cause>`
+
+A login check that gives no result, for example a check that runs out of time, counts as available.
+
+### Choose the agent in the app
+
+The app shows an agent choice only when 2 or more agents are ready: installed and logged in.
+
+- **Task view.** The button `Start <step>` has a menu. Its group `Start <step> in` has one item for each ready agent. The mark `step agent` or `default` shows the agent that the button uses. The button sends no agent, so Tasma chooses the agent by the list above.
+- **Board.** The card menu and the context menu of a card have the submenu `Start <step> in` under `Start <step>`. The submenu does not show while the step has a chat that continues.
+- **Restart dialog**, from the task view, the card menus and the Chats screen. The field `Agent` selects the agent of the new chat. It starts at the agent with the mark. With no marked agent, it shows `Step agent or default`. A restart with the marked agent or with no selection takes the agent of the step, else the default agent.
+- **Workflow screen.** Under the file of a step with an agent, the screen shows `Agent: <name>`, or `Agent: <name>, required`. The screen cannot change the agent of a step.
+
+The app shows the name of an agent as `Claude` or `Codex`. A name that Tasma does not know shows as it is written. The line of a chat that runs in the default agent can cut a long reason.
+
+### Set the agent of a step
+
+Give the step in the YAML form of `--step` to [`tasma workflow create`](cli.md#tasma-workflow-create-name---step-step---step----title-title---instruction-file-) or [`tasma workflow edit`](cli.md#tasma-workflow-edit-name-options). `workflow edit` replaces the list of steps, so give all the steps. A step that keeps its name and is given in the comma form keeps its agent.
+
+```sh
+tasma workflow edit docs-flow \
+  --step draft,agent,steps/draft.md \
+  --step '{name: check, owner: agent, file: steps/check.md, agent: codex, agent_required: true}' \
+  --step publish,human,steps/publish.md
+```
+
+To start one chat in another agent, run `tasma chat start <id> --agent <agent>`. When the step has a chat that continues in another agent, add `--restart`.
 
 ## How Tasma finds the agent
 

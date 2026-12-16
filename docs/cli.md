@@ -92,7 +92,7 @@ Remove a project and all its tasks. The folder at the path of the project does n
 
 The main configuration file is `$HOME/.tasma/config.yml`. A project that does not set `statuses`, `default_status`, `final_statuses` or `priorities` in its own `config.yml` takes the value from this file.
 
-`default_agent` is the agent of each new chat: a step chat, a restart, `tasma chat start` and a project chat. With no value, a new chat takes the only ready agent (installed and logged in), else Claude. A chat that exists keeps its agent.
+`default_agent` is the agent of a new chat that gets no agent from its start or from its step: a project chat with no agent, a step chat whose step names no agent, and a step chat whose preferred step agent is not available. See [The agent of a step chat](chat-agents.md#the-agent-of-a-step-chat). With no value, a new chat takes the only ready agent (installed and logged in), else Claude. A chat that exists keeps its agent.
 
 `continue_after_limit` is `true` when Tasma continues a chat after its usage limit resets. See [Usage limits](chat-agents.md#usage-limits). The built-in default is `false`.
 
@@ -200,13 +200,28 @@ Remove a comment. Prints the comment id.
 
 A chat runs a coding agent on one step of a task. The Tasma app shows it.
 
-### `tasma chat start <task-id> [--restart]`
+### `tasma chat start <task-id> [--restart] [--agent <agent>]`
 
-Start the chat of the task's current step. For a task with no step, the chat is for the first step of its workflow. If the latest chat of the task is for the same step and has not failed, the command gives back that chat and starts no new one. The agent is the default agent (`default_agent` in `config`). Its first message asks it to run the current step of the task.
+Start the chat of the task's current step. For a task with no step, the chat is for the first step of its workflow. If the latest chat of the task is for the same step and has not failed, the command gives back that chat and starts no new one. A new chat runs in the agent that `--agent` names, else in the agent of the step, else in the default agent (`default_agent` in `config`). See [The agent of a step chat](chat-agents.md#the-agent-of-a-step-chat). The first message of a new chat asks its agent to run the current step of the task.
 
-`--restart` starts a new chat for the step, also when the step already has a chat. If the latest chat of the task is for the same step, its agent stops first. The old chat stays in the chats of the task, and a message in it starts its agent again.
+`--agent <agent>` names the agent of the new chat: `claude` or `codex`. Tasma does not check this agent before the start and does not use another agent in its place: when the agent cannot run, the chat fails with the reason. Without `--restart`, when the step has a chat that continues in another agent, the start is refused, and no chat ends or starts:
 
-Prints the chat number. A note on stderr says whether the chat is new or was already open. Exits 1 when the task has no workflow, when its step is not in its workflow, when the project has no folder, when the chat fails at its start, or, with `--restart`, when the task moves to another step while the old agent stops.
+```
+tasma: daemon/chat-agent-differs: chat 3 of AB-12 continues in claude, so no codex chat started. Restart the step to start a chat in codex
+tasma: to start a codex chat for the step, run tasma chat start AB-12 --restart --agent codex
+```
+
+When that chat continues in the same agent, the command gives back that chat.
+
+`--restart` starts a new chat for the step, also when the step already has a chat. If the latest chat of the task is for the same step, its agent stops first. The old chat stays in the chats of the task, and a message in it starts its agent again. With no `--agent`, the new chat takes the agent of the step, else the default agent, not the agent of the old chat. Tasma chooses the agent before the old agent stops. So when Tasma refuses the agent of the new chat, because the step requires an agent that Tasma cannot run, the old chat stays as it is.
+
+When the step prefers an agent that is not available, the new chat runs in the default agent, and this note goes to stderr before the other lines:
+
+```
+tasma: chat <n> of <id> runs in <agent>, not in <step agent> that its step names: <reason>
+```
+
+Prints the chat number. A note on stderr says whether the chat is new or was already open. Exits 1 when the task has no workflow, when its step is not in its workflow, when the project has no folder, when the chat fails at its start, when `--agent` is not given and the step requires an agent that Tasma cannot run, when `--agent` names another agent than the chat of the step that continues, when `--agent` names an agent other than `claude` and `codex`, or, with `--restart`, when the task moves to another step while the old agent stops.
 
 ## workflow
 
@@ -218,11 +233,38 @@ List the workflow names, one on each line.
 
 ### `tasma workflow show <name>`
 
-Print one workflow as three blocks with an empty line between them: the name and title; one `config <path>` row naming the file that declares the workflow, followed by one `instructions <path>` row for each instruction document; and one `<step> <owner> <file>` row for each step. The owner is `agent` or `human`. A workflow that names no instruction document still prints the `config` row.
+Print one workflow as three blocks with an empty line between them: the name and title; one `config <path>` row naming the file that declares the workflow, followed by one `instructions <path>` row for each instruction document; and one `<step> <owner> <file>` row for each step. The owner is `agent` or `human`. The row of a step with an agent adds the agent after the file, and `required` after the agent when the step requires it. A step with no agent has three columns. A workflow that names no instruction document still prints the `config` row.
 
-### `tasma workflow create <name> --step <name>,<owner>,<file> [--step ...] [--title <title>] [--instruction <file> ...]`
+The step rows of the workflow that the example of `workflow create` makes, run in the folder `/srv/flows/docs-flow`:
 
-Create a workflow: a folder named `<name>` that holds `workflow.yml`. Give one `--step` for each step, in the order of the steps. The value of `--step` is split at its first two commas: the step name, the owner (`agent` or `human`) and the path of the step document. A step name never contains `,`, and the path can. Repeat `--instruction` for each document that applies to every step. Prints the name.
+```
+draft    agent  /srv/flows/docs-flow/steps/draft.md  claude
+check    agent  /srv/flows/docs-flow/steps/check.md  codex  required
+publish  human  /srv/flows/docs-flow/steps/publish.md
+```
+
+### `tasma workflow create <name> --step <step> [--step ...] [--title <title>] [--instruction <file> ...]`
+
+Create a workflow: a folder named `<name>` that holds `workflow.yml`. Give one `--step` for each step, in the order of the steps. Repeat `--instruction` for each document that applies to every step. Prints the name.
+
+A `--step` value has one of two forms, and one command can mix them:
+
+- The comma form `<name>,<owner>,<file>`. The value is split at its first two commas: the step name, the owner (`agent` or `human`) and the path of the step document. A step name never contains `,`, and the path can.
+- The YAML form, a value that starts with `{`: one YAML flow mapping, for example `'{name: check, owner: agent, file: steps/check.md, agent: codex}'`. Its keys:
+  - `name`, `owner` and `file`: required, strings that are not empty.
+  - `agent`: optional, a string that is not empty, or `null` or `~`. `null` and `~` remove the agent in `workflow edit`.
+  - `agent_required`: optional, `true` or `false`, only with an `agent` that is a string.
+
+  Each other key is refused. YAML reads a value that has no quotes by its own rules. A name or a file can have no quotes when all of these are true: it holds only letters, digits and the characters `-` `_` `.` `/` `:`; it starts with a letter, a digit, `_`, `.` or `/`; it does not end with `:`; and YAML does not read it as a number, a boolean or null, for example `1`, `1e3`, `true` or `null`. Put each other name or file in double quotes, and in the quotes write each `\` as `\\` and each `"` as `\"`. The owner and the agent need no quotes.
+
+The meaning of `agent` and `agent_required` is in [`steps`](workflow-file-format.md#steps) of the workflow file format. A step has an agent only when its `--step` states one. A `--step` value that the CLI cannot read is a usage error. The daemon refuses an agent other than `claude` and `codex`, with exit code 1 and the error `the agent of the step "<step>" must be an agent that Tasma runs: claude, codex`.
+
+```sh
+tasma workflow create docs-flow --title "Docs flow" \
+  --step '{name: draft, owner: agent, file: steps/draft.md, agent: claude}' \
+  --step '{name: check, owner: agent, file: steps/check.md, agent: codex, agent_required: true}' \
+  --step publish,human,steps/publish.md
+```
 
 A name that exists is refused. The rules for the paths and for the check are those of `workflow edit`.
 
@@ -235,12 +277,28 @@ Install a workflow that ships with Tasma, for example `dev`. The command makes t
 Change a workflow. Each flag writes one key of its `workflow.yml`:
 
 - `--title` writes one value.
-- `--step` and `--instruction` write lists. Repeat a flag for each entry. The list replaces the stored list. To change one step, give all the steps again.
+- `--step` and `--instruction` write lists. Repeat a flag for each entry. The list replaces the stored list. To change one step, give all the steps again. `--step` takes the two forms of `workflow create`.
 - `--clear <field>` removes a key: `title` or `instructions`. The steps cannot be removed.
 
-A relative path starts at the working directory; the workflow stores the absolute path. A `~/` path is stored as given. Each step document and each instruction must be a file. The daemon checks the result with the rules of the workflow file format (see [workflow-file-format.md](workflow-file-format.md)): a step name that breaks the name rule, a duplicate step name and an owner outside `agent` and `human` are refused. A change that fails the check writes nothing.
+A relative path starts at the working directory; the workflow stores the absolute path. A `~/` path is stored as given. Each step document and each instruction must be a file. The daemon checks the result with the rules of the workflow file format (see [workflow-file-format.md](workflow-file-format.md)): a step name that breaks the name rule, a duplicate step name, an owner outside `agent` and `human`, and a `--step` that states an agent other than `claude` and `codex` are refused. A change that fails the check writes nothing.
 
 The comments of the file, its other keys and the other keys of a step whose name stays the same do not change. A comment inside the list of steps is lost. A `workflow.yml` that is a symbolic link is refused.
+
+Only `--step` changes the agent of a step:
+
+- A step whose name stays keeps its `agent` and `agent_required` when its `--step` states no `agent`: the comma form, or a mapping with no `agent` key.
+- `agent: <agent>` sets the agent. Without `agent_required: true`, the step prefers the agent, also when it required it before.
+- `agent: null` or `agent: ~` removes `agent` and `agent_required`.
+- A step with a new name has an agent only when its `--step` states one.
+
+For example, this edit keeps the agent of `draft` and removes the agent of `check`:
+
+```sh
+tasma workflow edit docs-flow \
+  --step draft,agent,steps/draft.md \
+  --step '{name: check, owner: agent, file: steps/check.md, agent: null}' \
+  --step publish,human,steps/publish.md
+```
 
 A task can stay on a step that the edit removes or renames. For each such task, in all projects, the command writes one `tasma: note: step-stale` line to stderr. A task in a final status is not named. Prints the name.
 
