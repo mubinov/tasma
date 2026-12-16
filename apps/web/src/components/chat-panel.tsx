@@ -32,6 +32,7 @@ import {
 import { ClockCountdownIcon, WarningIcon, XIcon } from "../lib/icons";
 import { CHAT_HEADING_MARK, CHAT_HEADING_SELECTOR, focusInView, KIT_INPUT } from "../lib/focus-in-view";
 import { pickerFocusLost } from "../lib/picker-line";
+import { pickerShortcutKeyDown } from "../lib/picker-shortcut";
 import { sayStartedWords } from "../lib/started-chat";
 import { useChatOptionPicks, type ChatOptionPicks } from "../lib/use-chat-option-picks";
 import { chatOpenMessageId, chatUserSeq, useChatScroll, type ChatScrollInput } from "../lib/use-chat-scroll";
@@ -744,7 +745,7 @@ function ChatThread(
 
   // The size container that the composer and the request panel take their height limits from.
   return (
-    <div ref={ref} {...focusEvents} className="min-h-0 flex-1 [container-type:size]">
+    <div ref={ref} {...focusEvents} onKeyDown={pickerShortcutKeyDown} className="min-h-0 flex-1 [container-type:size]">
       <Thread autoFocus={false} components={THREAD_COMPONENTS} autoScroll={autoScroll} />
     </div>
   );

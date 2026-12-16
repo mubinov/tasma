@@ -1,5 +1,6 @@
 import type { AnyRouter } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
+import { pressedLetter } from "../lib/pressed-letter";
 import { useUiStore } from "../store/ui";
 
 /** The board and the task page. */
@@ -8,14 +9,10 @@ const FIND_ROUTES = new Set(["/tasks", "/tasks/$project/$task"]);
 /** The dashboard takes the key only while its search field is mounted. */
 const DASHBOARD_ROUTE = "/";
 
-const LATIN_LETTER = /^[a-z]$/i;
+function isFindKey(event: KeyboardEvent): boolean {
+  const { metaKey, shiftKey, altKey, ctrlKey } = event;
 
-function isFindKey({ key, code, metaKey, shiftKey, altKey, ctrlKey }: KeyboardEvent): boolean {
-  if (!metaKey || shiftKey || altKey || ctrlKey) {
-    return false;
-  }
-  // A layout that types no Latin letter, Cyrillic for example, is read by the place of the key.
-  return key.toLowerCase() === "f" || (!LATIN_LETTER.test(key) && code === "KeyF");
+  return metaKey && !shiftKey && !altKey && !ctrlKey && pressedLetter(event) === "F";
 }
 
 /**

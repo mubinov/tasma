@@ -27,7 +27,8 @@ import {
 } from "../dashboard-fixtures";
 import { codexEffortOption, modelOption, modeOption } from "../chat-fixtures";
 import { attach, BUILD_BASE64, pasteFiles, textFile, tiles, waitingRead } from "../composer-files";
-import { heldBack, refusalReply, setupStatus, startOf, stubThreadDom, successReply } from "../helpers";
+import { heldBack, refusalReply, setupStatus, startOf, stubHitTest, stubThreadDom, successReply } from "../helpers";
+import { focusedInMenu, menuClosed, pressPickerKey } from "../picker-keys";
 import { stubWindowWidth } from "../setup/match-media";
 import { frame } from "../setup/notice-store";
 import { spoken } from "../update-fixtures";
@@ -1006,6 +1007,75 @@ describe("the Mode and Model pickers", () => {
 
     expect(document.activeElement).toBe(field());
     expect(words("New chat in SAGA")).toHaveLength(1);
+  });
+
+  describe("their keys", () => {
+    beforeEach(() => {
+      stubHitTest(() => null);
+    });
+
+    it("are on the Mode and Model triggers, and not on the Project trigger", async () => {
+      await withList();
+
+      expect(trigger("Auto mode").getAttribute("aria-keyshortcuts")).toBe("Meta+Shift+M");
+      expect(trigger("Model: Small").getAttribute("aria-keyshortcuts")).toBe("Meta+Shift+I");
+      expect(trigger().hasAttribute("aria-keyshortcuts")).toBe(false);
+    });
+
+    it("open Mode and Model from the message field and give the field back, and leave the Effort key to the page", async () => {
+      const { user } = await withList();
+      expect(document.activeElement).toBe(field());
+
+      expect(pressPickerKey("M")).toBe(false);
+      await focusedInMenu("Mode", "Auto");
+      await user.keyboard("{Escape}");
+      await menuClosed();
+      expect(document.activeElement).toBe(field());
+
+      expect(pressPickerKey("I")).toBe(false);
+      await focusedInMenu("Model", "Small");
+      await user.keyboard("{ArrowDown}{Enter}");
+      await menuClosed();
+      expect(document.activeElement).toBe(field());
+      expect(trigger("Model: Large")).toBeTruthy();
+
+      expect(pressPickerKey("E")).toBe(true);
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(document.activeElement).toBe(field());
+    });
+
+    it("take over the Project menu that its trigger opened, and give the focus back to the Project trigger", async () => {
+      const { user } = await withList();
+      await user.click(trigger());
+      await screen.findByRole("menu", { name: "Project" });
+
+      expect(pressPickerKey("M")).toBe(false);
+      await focusedInMenu("Mode", "Auto");
+      await user.keyboard("{Escape}");
+
+      await menuClosed();
+      expect(document.activeElement).toBe(trigger());
+    });
+
+    it("after a pick, give the focus to the picker in the place of a trigger that left while the menu was open", async () => {
+      const { user, stub } = await withList();
+      act(() => {
+        trigger("Auto mode").focus();
+      });
+      pressPickerKey("I");
+      await focusedInMenu("Model", "Small");
+
+      await changeList(stub, listReply([MODEL]));
+      await waitFor(() => {
+        expect(within(region()).queryByRole("button", { name: / mode$/ })).toBeNull();
+      });
+      await user.click(screen.getByRole("menuitemradio", { name: "Large" }));
+      await menuClosed();
+
+      await waitFor(() => {
+        expect(document.activeElement).toBe(trigger("Model: Large"));
+      });
+    });
   });
 
   describe("while the start waits", () => {

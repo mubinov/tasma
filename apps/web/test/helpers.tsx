@@ -135,6 +135,26 @@ export function holdClosingPopup(popup: Element): () => Promise<void> {
   };
 }
 
+/**
+ * Makes `focus()` read its options for the rest of the test, as a browser that
+ * supports `preventScroll` does. Base UI returns the focus after a pointer press
+ * outside a popup only in such a browser.
+ */
+export function stubFocusOptions(): void {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "focus")!;
+  const focus = descriptor.value as (this: HTMLElement, options?: FocusOptions) => void;
+  Object.defineProperty(HTMLElement.prototype, "focus", {
+    ...descriptor,
+    value(this: HTMLElement, options?: FocusOptions) {
+      void options?.preventScroll;
+      focus.call(this, options);
+    },
+  });
+  onTestFinished(() => {
+    Object.defineProperty(HTMLElement.prototype, "focus", descriptor);
+  });
+}
+
 /** What a stub observer reports for a target: its box, and whether it meets the root. */
 export type ObserverReport = { target: Element; top: number; bottom?: number; isIntersecting?: boolean };
 

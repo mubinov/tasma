@@ -1,11 +1,12 @@
 import { Menu } from "@base-ui/react/menu";
-import { useId, useRef, type ReactNode, type RefObject } from "react";
+import { useId, type ReactNode } from "react";
 import type { ChatOption } from "../lib/chat-fold";
 import { chatOptionValueName, pickerLabel, pickerText, type Picker } from "../lib/chat-messages";
 import { CaretDownIcon, CircleNotchIcon } from "../lib/icons";
 import { PICKER_LINE_MARK, PICKER_TRIGGER_MARK, type PickerFocusLost } from "../lib/picker-line";
+import { pickerKeyShortcuts, SHORTCUT_MODIFIER_CAPS } from "../lib/picker-shortcut";
 import { useFocusLost } from "../lib/use-focus-lost";
-import { usePickerMenuOpen } from "../lib/use-picker-menu-open";
+import { usePickerMenu } from "../lib/use-picker-menu";
 import { MENU_RADIO_ITEM_CLASS, POPUP_CLASS, POSITIONER_CLASS } from "./control-classes";
 import { RadioIndicator } from "./radio-indicator";
 import { Tooltip } from "./tooltip";
@@ -19,6 +20,31 @@ const PICKER_TRIGGER_CLASS
 const CARET_CLASS = "shrink-0 text-dim group-aria-expanded/picker:rotate-180 group-aria-expanded/picker:text-text";
 
 const MENU_POPUP_CLASS = `max-h-(--available-height) max-w-(--available-width) overflow-y-auto ${POPUP_CLASS}`;
+
+const KEY_CAP_CLASS
+  = "inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-control border border-line bg-surface-2 px-1 "
+    + "font-chrome text-xs leading-none font-medium text-subtle";
+
+/** The key caps of the shortcut of a picker, hidden from a screen reader. */
+function KeyCaps({ letter }: { letter: string }): ReactNode {
+  return (
+    <span aria-hidden="true" className="ms-auto inline-flex shrink-0 gap-0.5">
+      {[...SHORTCUT_MODIFIER_CAPS, letter].map((cap) => <kbd key={cap} className={KEY_CAP_CLASS}>{cap}</kbd>)}
+    </span>
+  );
+}
+
+/** The name of the picker, then the key caps of its shortcut. */
+function PickerHint({ picker }: { picker: Picker }): ReactNode {
+  return picker.key === undefined
+    ? picker.name
+    : (
+        <span className="inline-flex items-center gap-2">
+          <span>{picker.name}</span>
+          <KeyCaps letter={picker.key} />
+        </span>
+      );
+}
 
 /**
  * The picker line under the composer card. The 4px padding at the start and
@@ -35,74 +61,77 @@ export function PickerLine({ children }: { children: ReactNode }): ReactNode {
   );
 }
 
-type PickerTriggerProps = {
+type PickerControlProps = {
   picker: Picker;
-  triggerRef: RefObject<HTMLButtonElement | null>;
-  /** The accessible name. */
+  /** The values of the menu, in their order. */
+  values: readonly string[];
+  /** The accessible name of the trigger. */
   label: string;
-  /** While true, the trigger is `aria-disabled`, and the caller keeps the menu closed. */
+  /** While true, the trigger is `aria-disabled` and the menu does not open. */
   disabled: boolean;
-  /** The menu of the trigger is open. */
-  open: boolean;
   /** While true, the trigger shows the spinner and the name of the picker, and has no tooltip. */
   loading?: boolean;
-  children?: ReactNode;
-};
-
-/** The trigger of a picker menu, with the name of the picker in its tooltip. Place it inside `Menu.Root`. */
-export function PickerTrigger(
-  { picker, triggerRef, label, disabled, open, loading = false, children }: PickerTriggerProps,
-): ReactNode {
-  return (
-    <Tooltip content={picker.name} canOpen={() => !loading && !open}>
-      <Menu.Trigger
-        ref={triggerRef}
-        {...PICKER_TRIGGER_MARK}
-        aria-label={label}
-        aria-disabled={disabled || undefined}
-        className={`${PICKER_TRIGGER_CLASS} ${loading ? "font-normal text-dim" : "font-medium text-text"}`}
-      >
-        {loading
-          ? (
-              <>
-                <CircleNotchIcon size={14} aria-hidden="true" className="shrink-0 animate-spin motion-reduce:animate-none" />
-                <span>{picker.name}</span>
-              </>
-            )
-          : (
-              <>
-                {children}
-                <CaretDownIcon size={14} aria-hidden="true" className={CARET_CLASS} />
-              </>
-            )}
-      </Menu.Trigger>
-    </Tooltip>
-  );
-}
-
-type PickerMenuProps = {
-  picker: Picker;
+  /** The value on the trigger. */
+  value: ReactNode;
   /** The min-width class of the popup. */
   widthClass: string;
+  onFocusLost: PickerFocusLost;
+  /** The items of the menu. */
   children: ReactNode;
 };
 
-/** The menu of a picker, named by the title row at its top. Place it inside `Menu.Root`. */
-export function PickerMenu({ picker, widthClass, children }: PickerMenuProps): ReactNode {
+/**
+ * A picker of the picker line, with its shortcut: the trigger, with the name
+ * of the picker and the keys of its shortcut in its tooltip, and the menu,
+ * named by the title row at its top, which also shows the keys.
+ */
+export function PickerControl(
+  { picker, values, label, disabled, loading = false, value, widthClass, onFocusLost, children }: PickerControlProps,
+): ReactNode {
   const titleId = useId();
+  const { triggerRef, open, onOpenChange, popup } = usePickerMenu({ picker, values, disabled, loading });
+
+  useFocusLost(triggerRef, onFocusLost, open);
 
   return (
-    <Menu.Portal>
-      <Menu.Positioner side="top" align="start" sideOffset={4} className={POSITIONER_CLASS}>
-        <Menu.Popup aria-labelledby={titleId} className={`${widthClass} ${MENU_POPUP_CLASS}`}>
-          {/* The menu takes its name from the title, so a screen reader must not read the row inside it again. */}
-          <div aria-hidden="true" className="flex items-center gap-3 px-2 pt-0.5 pb-1.5 font-chrome text-xs-plus font-medium text-dim">
-            <span id={titleId}>{picker.name}</span>
-          </div>
-          {children}
-        </Menu.Popup>
-      </Menu.Positioner>
-    </Menu.Portal>
+    <Menu.Root highlightItemOnHover={false} open={open} onOpenChange={onOpenChange}>
+      <Tooltip content={<PickerHint picker={picker} />} canOpen={() => !loading && !open}>
+        <Menu.Trigger
+          ref={triggerRef}
+          {...PICKER_TRIGGER_MARK}
+          aria-label={label}
+          aria-keyshortcuts={pickerKeyShortcuts(picker)}
+          aria-disabled={disabled || undefined}
+          className={`${PICKER_TRIGGER_CLASS} ${loading ? "font-normal text-dim" : "font-medium text-text"}`}
+        >
+          {loading
+            ? (
+                <>
+                  <CircleNotchIcon size={14} aria-hidden="true" className="shrink-0 animate-spin motion-reduce:animate-none" />
+                  <span>{picker.name}</span>
+                </>
+              )
+            : (
+                <>
+                  {value}
+                  <CaretDownIcon size={14} aria-hidden="true" className={CARET_CLASS} />
+                </>
+              )}
+        </Menu.Trigger>
+      </Tooltip>
+      <Menu.Portal>
+        <Menu.Positioner side="top" align="start" sideOffset={4} className={POSITIONER_CLASS}>
+          <Menu.Popup {...popup} aria-labelledby={titleId} className={`${widthClass} ${MENU_POPUP_CLASS}`}>
+            {/* The menu takes its name from the title, so a screen reader must not read the row inside it again. */}
+            <div aria-hidden="true" className="flex items-center gap-3 px-2 pt-0.5 pb-1.5 font-chrome text-xs-plus font-medium text-dim">
+              <span id={titleId}>{picker.name}</span>
+              {picker.key !== undefined && <KeyCaps letter={picker.key} />}
+            </div>
+            {children}
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
   );
 }
 
@@ -129,73 +158,60 @@ export function ChatOptionMenu(
   { picker, option, hidden, pending, waiting = false, onPick, onFocusLost }: ChatOptionMenuProps,
 ): ReactNode {
   const itemId = useId();
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const loading = option === null;
   const values = option?.values.filter(({ value }) => !hidden.includes(value)) ?? [];
-  const [open, setOpen] = usePickerMenuOpen(values.map(({ value }) => value));
   const shown = pending ?? option?.current ?? null;
   // The wait shows in the text, never in `disabled`.
   const text = loading ? "" : `${pickerText(picker, chatOptionValueName(option, shown!))}${pending === undefined ? "" : "…"}`;
 
-  useFocusLost(triggerRef, onFocusLost, open);
-
   return (
-    <Menu.Root
-      highlightItemOnHover={false}
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next && !waiting && !loading);
-      }}
+    <PickerControl
+      picker={picker}
+      values={values.map(({ value }) => value)}
+      label={loading ? `${picker.name}, loading` : pickerLabel(picker, text)}
+      disabled={waiting || loading}
+      loading={loading}
+      value={<span className="min-w-0 wrap-anywhere">{text}</span>}
+      widthClass="min-w-52"
+      onFocusLost={onFocusLost}
     >
-      <PickerTrigger
-        picker={picker}
-        triggerRef={triggerRef}
-        label={loading ? `${picker.name}, loading` : pickerLabel(picker, text)}
-        disabled={waiting || loading}
-        open={open}
-        loading={loading}
+      <Menu.RadioGroup
+        value={shown}
+        onValueChange={(next: string) => {
+          if (next !== shown) {
+            onPick(next);
+          }
+        }}
       >
-        <span className="min-w-0 wrap-anywhere">{text}</span>
-      </PickerTrigger>
-      <PickerMenu picker={picker} widthClass="min-w-52">
-        <Menu.RadioGroup
-          value={shown}
-          onValueChange={(next: string) => {
-            if (next !== shown) {
-              onPick(next);
-            }
-          }}
-        >
-          {values.map(({ value, name, description }, index) => {
-            const nameId = `${itemId}-${String(index)}-name`;
-            const descriptionId = `${itemId}-${String(index)}-description`;
+        {values.map(({ value, name, description }, index) => {
+          const nameId = `${itemId}-${String(index)}-name`;
+          const descriptionId = `${itemId}-${String(index)}-description`;
 
-            return (
-              <Menu.RadioItem
-                // The agent can send the same value twice.
-                // eslint-disable-next-line @eslint-react/no-array-index-key
-                key={index}
-                value={value}
-                label={name}
-                closeOnClick
-                aria-labelledby={nameId}
-                aria-describedby={description === undefined ? undefined : descriptionId}
-                className={MENU_RADIO_ITEM_CLASS}
-              >
-                <RadioIndicator />
-                <span className="flex min-w-0 flex-col">
-                  <span id={nameId}>{name}</span>
-                  {description !== undefined && (
-                    <span id={descriptionId} className="text-xs-plus text-dim">
-                      {description}
-                    </span>
-                  )}
-                </span>
-              </Menu.RadioItem>
-            );
-          })}
-        </Menu.RadioGroup>
-      </PickerMenu>
-    </Menu.Root>
+          return (
+            <Menu.RadioItem
+              // The agent can send the same value twice.
+              // eslint-disable-next-line @eslint-react/no-array-index-key
+              key={index}
+              value={value}
+              label={name}
+              closeOnClick
+              aria-labelledby={nameId}
+              aria-describedby={description === undefined ? undefined : descriptionId}
+              className={MENU_RADIO_ITEM_CLASS}
+            >
+              <RadioIndicator />
+              <span className="flex min-w-0 flex-col">
+                <span id={nameId}>{name}</span>
+                {description !== undefined && (
+                  <span id={descriptionId} className="text-xs-plus text-dim">
+                    {description}
+                  </span>
+                )}
+              </span>
+            </Menu.RadioItem>
+          );
+        })}
+      </Menu.RadioGroup>
+    </PickerControl>
   );
 }

@@ -27,6 +27,7 @@ import {
 } from "../lib/chat-messages";
 import { CHAT_HEADING_MARK, focusInView, KIT_INPUT, NEW_CHAT_MARK } from "../lib/focus-in-view";
 import { pickerFocusLost, type PickerFocusLost } from "../lib/picker-line";
+import { pickerShortcutKeyDown } from "../lib/picker-shortcut";
 import { useChatThreadFocus } from "../lib/use-chat-thread-focus";
 import { useComposerVoice, type ComposerVoice } from "../lib/use-composer-voice";
 import { useFocusLost } from "../lib/use-focus-lost";
@@ -34,12 +35,11 @@ import { useMentionInput, type MentionInput } from "../lib/use-mention-input";
 import { useNewChatAgent } from "../lib/use-new-chat-agent";
 import { useNewChatOptionPicks, type DroppedPicks, type NewChatOption } from "../lib/use-new-chat-option-picks";
 import { usePendingFocus } from "../lib/use-pending-focus";
-import { usePickerMenuOpen } from "../lib/use-picker-menu-open";
 import { projectChatStartFailure } from "../lib/write-failure";
 import { NEW_CHAT_DRAFT } from "../store/chat-drafts";
 import { useNoticeStore } from "../store/notices";
 import { useUiStore } from "../store/ui";
-import { ChatOptionMenu, PickerLine, PickerMenu, PickerTrigger } from "./chat-option-menu";
+import { ChatOptionMenu, PickerControl, PickerLine } from "./chat-option-menu";
 import { ChatDraft, ChatFiles } from "./chat-panel";
 import { ChatsLink } from "./chats-link";
 import { CHAT_COLUMN_CLASS, MENU_ITEM_CLASS, MENU_RADIO_ITEM_CLASS } from "./control-classes";
@@ -124,53 +124,40 @@ function openWords(selected: string | null, projects: readonly ProjectSummary[])
 }
 
 function ProjectPicker({ projects, selected, waiting, onPick, onFocusLost }: ProjectPickerProps): ReactNode {
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = usePickerMenuOpen(projects.map(({ tag }) => tag));
   const project = projects.find(({ tag }) => tag === selected);
 
-  useFocusLost(triggerRef, onFocusLost, open);
-
   return (
-    <Menu.Root
-      highlightItemOnHover={false}
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next && !waiting);
-      }}
+    <PickerControl
+      picker={PROJECT_PICKER}
+      values={projects.map(({ tag }) => tag)}
+      label={projectPickerLabel(project)}
+      disabled={waiting}
+      value={project === undefined
+        ? <span className="text-signal">{SELECT_PROJECT}</span>
+        : <ProjectName name={project.name} tag={project.tag} />}
+      widthClass="min-w-60"
+      onFocusLost={onFocusLost}
     >
-      <PickerTrigger
-        picker={PROJECT_PICKER}
-        triggerRef={triggerRef}
-        label={projectPickerLabel(project)}
-        disabled={waiting}
-        open={open}
-      >
-        {project === undefined
-          ? <span className="text-signal">{SELECT_PROJECT}</span>
-          : <ProjectName name={project.name} tag={project.tag} />}
-      </PickerTrigger>
-      <PickerMenu picker={PROJECT_PICKER} widthClass="min-w-60">
-        {projects.length === 0
-          ? <Menu.Item disabled className={MENU_ITEM_CLASS}>{NO_PROJECTS}</Menu.Item>
-          : (
-              <Menu.RadioGroup value={selected} onValueChange={onPick}>
-                {projects.map(({ tag, name, path }) => (
-                  <Menu.RadioItem key={tag} value={tag} disabled={path === undefined} closeOnClick className={`${MENU_RADIO_ITEM_CLASS} data-[disabled]:text-dim`}>
-                    <RadioIndicator />
-                    {path === undefined
-                      ? (
-                          <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
-                            <span className="min-w-0 wrap-anywhere">{name ?? tag}</span>
-                            <span className="shrink-0 text-xs-plus">No folder</span>
-                          </span>
-                        )
-                      : <ProjectName name={name} tag={tag} />}
-                  </Menu.RadioItem>
-                ))}
-              </Menu.RadioGroup>
-            )}
-      </PickerMenu>
-    </Menu.Root>
+      {projects.length === 0
+        ? <Menu.Item disabled className={MENU_ITEM_CLASS}>{NO_PROJECTS}</Menu.Item>
+        : (
+            <Menu.RadioGroup value={selected} onValueChange={onPick}>
+              {projects.map(({ tag, name, path }) => (
+                <Menu.RadioItem key={tag} value={tag} disabled={path === undefined} closeOnClick className={`${MENU_RADIO_ITEM_CLASS} data-[disabled]:text-dim`}>
+                  <RadioIndicator />
+                  {path === undefined
+                    ? (
+                        <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                          <span className="min-w-0 wrap-anywhere">{name ?? tag}</span>
+                          <span className="shrink-0 text-xs-plus">No folder</span>
+                        </span>
+                      )
+                    : <ProjectName name={name} tag={tag} />}
+                </Menu.RadioItem>
+              ))}
+            </Menu.RadioGroup>
+          )}
+    </PickerControl>
   );
 }
 
@@ -337,6 +324,7 @@ function NewChatThread({ headingRef, noProjectWords }: NewChatThreadProps): Reac
           useNoticeStore.getState().announce(noProjectWords);
         }
       }}
+      onKeyDown={pickerShortcutKeyDown}
       className="min-h-0 flex-1"
     >
       <Thread components={NEW_CHAT_COMPONENTS} />

@@ -387,13 +387,16 @@ export function spoken(text: string, limit = SPOKEN_LIMIT): string {
   return characters.length > limit ? `${characters.slice(0, limit - 1).join("")}…` : text;
 }
 
-/** A picker of the composer: its name, and the word that follows the value on its trigger. */
-export type Picker = { name: string; word?: string };
+/**
+ * A picker of the composer: its name, the word that follows the value on its
+ * trigger, and the letter of its shortcut with Command and Shift.
+ */
+export type Picker = { name: string; word?: string; key?: string };
 
 const PICKERS = {
-  mode: { name: "Mode", word: "mode" },
-  model: { name: "Model" },
-  thought_level: { name: "Effort", word: "effort" },
+  mode: { name: "Mode", word: "mode", key: "M" },
+  model: { name: "Model", key: "I" },
+  thought_level: { name: "Effort", word: "effort", key: "E" },
 } as const satisfies Readonly<Record<string, Picker>>;
 
 export type PickerCategory = keyof typeof PICKERS;

@@ -94,6 +94,7 @@ import {
   testContext,
 } from "../helpers";
 import { bareBorders, KIT_BORDER_SELECTOR } from "../kit/borders";
+import { focusedInMenu, focusOn, menuClosed, pressPickerKey } from "../picker-keys";
 import { colouredTokens, SHIKI_LOAD } from "../kit/shiki";
 import { frame } from "../setup/notice-store";
 import { FakeRecognition, installSpeech, removeSpeech } from "../voice-fixtures";
@@ -4193,6 +4194,101 @@ describe("the effort picker", () => {
 
     await waitFor(() => {
       expect(document.activeElement).toBe(composer());
+    });
+  });
+});
+
+describe("the keys of the pickers", () => {
+  /** A turn that ended, after the first list of the options, in Auto mode on the default model with high effort. */
+  const KEYS_LOG = chatEntries([
+    optionsUpdate(modeOption("auto"), modelOption("default"), effortOption("high")),
+    userMessage("Build."),
+    textChunk("Built."),
+    turnEnd(),
+  ]);
+
+  const EFFORT_TRIGGER = { name: / effort…?$|^Effort, loading$/ };
+
+  beforeEach(() => {
+    stubHitTest(() => null);
+  });
+
+  it.each([
+    ["M", "Mode", "Auto"],
+    ["I", "Model", "Default"],
+    ["E", "Effort", "High"],
+  ])("open with %s the menu %s of a task chat from the message field, and Escape gives the field back", async (letter, name, item) => {
+    const user = userEvent.setup();
+    await renderPanel(logOf(KEYS_LOG));
+    focusOn(await findComposer());
+
+    expect(pressPickerKey(letter)).toBe(false);
+    await focusedInMenu(name, item);
+    await user.keyboard("{Escape}");
+
+    await menuClosed();
+    expect(document.activeElement).toBe(composer());
+  });
+
+  it("open a menu of a project chat from a message of the history, and give the focus back to it", async () => {
+    const user = userEvent.setup();
+    const record = successReply(projectChatRecord({ seq: KEYS_LOG.length }));
+    const log = stubChatLog({ [projectChatPath()]: record }, projectEventsPath);
+    log.serve(0, { cursor: KEYS_LOG.length, entries: [...KEYS_LOG] });
+    await renderPanel(log, { host: <ChatBody tag="SAGA" task={undefined} chat={2} headingRef={{ current: null }} /> });
+    const copy = (await within(await screen.findByRole("log")).findAllByRole("button", { name: "Copy" }))[0]!;
+    focusOn(copy);
+
+    pressPickerKey("I");
+    await focusedInMenu("Model", "Default");
+    await user.keyboard("{Escape}");
+
+    await menuClosed();
+    expect(document.activeElement).toBe(copy);
+  });
+
+  it("say that the Effort picker loads after a model pick, and leave the press and the focus in place", async () => {
+    const user = userEvent.setup();
+    const log = logOf(KEYS_LOG);
+    holdPick(log);
+    await renderPanel(log);
+    await pickModel(user, "Model B");
+    await screen.findByRole("button", { name: "Effort, loading" });
+    focusOn(composer());
+
+    expect(pressPickerKey("E")).toBe(true);
+    await frame();
+
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(composer());
+    expect(spoken()).toContain("Effort is loading");
+  });
+
+  it("give the focus back to the Effort picker after a model pick, and to the Model picker when the new model has no effort", async () => {
+    const user = userEvent.setup();
+    const log = logOf(KEYS_LOG);
+    const held = holdPick(log);
+    await renderPanel(log);
+    const effort = await screen.findByRole("button", { name: "High effort" });
+    focusOn(effort);
+
+    pressPickerKey("I");
+    await focusedInMenu("Model", "Default");
+    await user.click(screen.getByRole("menuitemradio", { name: "Model B" }));
+    await menuClosed();
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(effort);
+    });
+    expect(effort.getAttribute("aria-label")).toBe("Effort, loading");
+    held.answer(optionAnswer(5));
+    log.answer(4, { cursor: 5, entries: chatEntries([optionsUpdate(modeOption("auto"), modelOption("model-b"))], 5) });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", EFFORT_TRIGGER)).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(modelTrigger());
     });
   });
 });

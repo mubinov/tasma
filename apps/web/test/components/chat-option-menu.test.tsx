@@ -1,10 +1,16 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps, ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChatOptionMenu } from "../../src/components/chat-option-menu";
+import { useState, type ComponentProps, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ChatOptionMenu, PickerLine } from "../../src/components/chat-option-menu";
 import type { ChatOption } from "../../src/lib/chat-fold";
-import { AGENT_PICKER, chatPicker } from "../../src/lib/chat-messages";
+import { AGENT_PICKER, chatPicker, type PickerCategory } from "../../src/lib/chat-messages";
+import { pickerFocusLost } from "../../src/lib/picker-line";
+import { pickerShortcutKeyDown } from "../../src/lib/picker-shortcut";
+import { holdClosingPopup, stubFocusOptions, stubHitTest } from "../helpers";
+import { focusedInMenu, focusOn, menuClosed, pressPickerKey } from "../picker-keys";
+import { frame } from "../setup/notice-store";
+import { spoken } from "../update-fixtures";
 
 const MODE: ChatOption = {
   id: "mode",
@@ -177,6 +183,72 @@ describe("the trigger", () => {
     expect(trigger().className).toContain("min-h-7");
     expect(trigger().className).toContain("not-aria-disabled:hover:bg-surface-2");
     expect(trigger().className).not.toMatch(/\bborder\b/);
+  });
+});
+
+describe("the keys of the shortcut", () => {
+  it.each([
+    ["mode", MODE, "Meta+Shift+M"],
+    ["model", MODEL, "Meta+Shift+I"],
+    ["thought_level", EFFORT, "Meta+Shift+E"],
+  ] as const)("are on the %s trigger in aria-keyshortcuts", (category, option, keys) => {
+    renderMenu({ picker: chatPicker(category), option, hidden: [] });
+
+    expect(trigger().getAttribute("aria-keyshortcuts")).toBe(keys);
+  });
+
+  it("are not on the agent trigger", () => {
+    renderMenu({ picker: AGENT_PICKER, option: { id: "agent", name: "Agent", current: "codex", values: [{ value: "codex", name: "Codex" }] }, hidden: [] });
+
+    expect(trigger().hasAttribute("aria-keyshortcuts")).toBe(false);
+  });
+
+  it("show as key caps at the right of the title row, outside the name of the menu", async () => {
+    renderMenu({ picker: chatPicker("model"), option: MODEL, hidden: [] });
+    const { menu } = await openMenu();
+
+    expect(screen.getByRole("menu", { name: "Model" })).toBe(menu);
+    const title = document.getElementById(menu.getAttribute("aria-labelledby")!)!;
+    expect(title.textContent).toBe("Model");
+    const caps = title.parentElement!.querySelectorAll("kbd");
+    expect([...caps].map((cap) => cap.textContent)).toEqual(["⇧", "⌘", "I"]);
+    expect(caps[0]!.parentElement!.getAttribute("aria-hidden")).toBe("true");
+    expect(caps[0]!.parentElement!.className).toContain("ms-auto");
+    expect(title.contains(caps[0]!)).toBe(false);
+  });
+
+  it("do not show in the title row of the agent menu", async () => {
+    renderMenu({ picker: AGENT_PICKER, option: { id: "agent", name: "Agent", current: "codex", values: [{ value: "codex", name: "Codex" }] }, hidden: [] });
+    const { menu } = await openMenu();
+
+    expect(menu.querySelector("kbd")).toBeNull();
+  });
+
+  it("show after the name of the picker in the tooltip, hidden from a screen reader", async () => {
+    const user = userEvent.setup();
+    renderMenu({ picker: chatPicker("thought_level"), option: EFFORT, hidden: [] });
+
+    await user.tab();
+
+    await waitFor(() => {
+      expect(tooltips("Effort")).toHaveLength(1);
+    });
+    const tip = tooltips("Effort")[0]!.parentElement!;
+    expect([...tip.querySelectorAll("kbd")].map((cap) => cap.textContent)).toEqual(["⇧", "⌘", "E"]);
+    expect(tip.querySelector("kbd")!.parentElement!.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("do not show in the tooltip of the agent trigger", async () => {
+    const user = userEvent.setup();
+    renderMenu({ picker: AGENT_PICKER, option: { id: "agent", name: "Agent", current: "codex", values: [{ value: "codex", name: "Codex" }] }, hidden: [] });
+
+    await user.tab();
+
+    await waitFor(() => {
+      expect(tooltips("Agent")).toHaveLength(1);
+    });
+    expect(tooltips("Agent")[0]!.querySelector("kbd")).toBeNull();
+    expect(tooltips("Agent")[0]!.textContent).toBe("Agent");
   });
 });
 
@@ -583,5 +655,582 @@ describe("leaving the page", () => {
     rerender({ present: false });
 
     expect(onFocusLost).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the shortcuts of a chat view", () => {
+  const OPTIONS = { mode: MODE, model: MODEL, thought_level: EFFORT } as const;
+
+  type ViewPicker = {
+    category: PickerCategory;
+    option?: ChatOption | null;
+    hidden?: readonly string[];
+    waiting?: boolean;
+  };
+
+  type ViewProps = {
+    pickers?: readonly ViewPicker[];
+    /** The categories that a pick of `model-a` removes from the line. */
+    removes?: readonly PickerCategory[];
+    /** Without the picker line, as when the composer does not show. */
+    noLine?: boolean;
+    dialog?: boolean;
+    onPick?: (category: PickerCategory, value: string) => void;
+  };
+
+  const ALL: readonly ViewPicker[] = [{ category: "mode" }, { category: "model" }, { category: "thought_level" }];
+
+  beforeEach(() => {
+    stubHitTest(() => null);
+  });
+
+  /** A chat view: a message of the history, then the composer form with the message field and the picker line. */
+  function View({ pickers = ALL, removes = [], noLine = false, dialog = false, onPick = () => {} }: ViewProps) {
+    const [removed, setRemoved] = useState<readonly PickerCategory[]>([]);
+    const lineLost = pickerFocusLost(() => {});
+    const shown = pickers.filter(({ category }) => !removed.includes(category));
+
+    return (
+      <div onKeyDown={pickerShortcutKeyDown}>
+        <button type="button">Copy message</button>
+        {dialog && (
+          <div role="dialog" aria-label="Preview">
+            <button type="button">Close preview</button>
+          </div>
+        )}
+        <form>
+          <textarea aria-label="Message input" defaultValue="Ship the release" />
+          {!noLine && (
+            <PickerLine>
+              {shown.map(({ category, option, hidden = [], waiting }) => (
+                <ChatOptionMenu
+                  key={category}
+                  picker={chatPicker(category)}
+                  option={option === undefined ? OPTIONS[category] : option}
+                  hidden={hidden}
+                  waiting={waiting}
+                  onPick={(value) => {
+                    onPick(category, value);
+                    if (category === "model" && value === "model-a") {
+                      setRemoved(removes);
+                    }
+                  }}
+                  onFocusLost={lineLost}
+                />
+              ))}
+            </PickerLine>
+          )}
+        </form>
+      </div>
+    );
+  }
+
+  function field(): HTMLTextAreaElement {
+    return screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message input" });
+  }
+
+  function triggerOf(category: PickerCategory): HTMLElement {
+    return screen.getByRole("button", { name: { mode: / mode$/, model: /^Model: /, thought_level: / effort$|^Effort, loading$/ }[category] });
+  }
+
+  function fromField(): HTMLTextAreaElement {
+    const shown = field();
+    focusOn(shown);
+    act(() => {
+      shown.setSelectionRange(5, 8);
+    });
+    return shown;
+  }
+
+  describe("from the message field", () => {
+    it.each([
+      ["M", "Mode", "Accept edits"],
+      ["I", "Model", "Model B"],
+      ["E", "Effort", "High"],
+    ])("open with %s the menu %s, with the focus on the checked item, and take the press", async (letter, name, item) => {
+      render(<View />);
+      fromField();
+
+      expect(pressPickerKey(letter)).toBe(false);
+
+      await focusedInMenu(name, item);
+    });
+
+    it("focus the first item when the menu does not offer the current value", async () => {
+      render(<View pickers={[{ category: "mode", option: { ...MODE, current: "plan" }, hidden: ["plan"] }]} />);
+      fromField();
+
+      pressPickerKey("M");
+
+      await focusedInMenu("Mode", "Manual");
+    });
+
+    it("focus the menu when it has no item", async () => {
+      render(<View pickers={[{ category: "mode", hidden: MODE.values.map(({ value }) => value) }]} />);
+      fromField();
+
+      pressPickerKey("M");
+
+      const menu = await screen.findByRole("menu", { name: "Mode" });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(menu);
+      });
+    });
+
+    it("close at a fresh press of the same key, and give the focus back to the field with its caret", async () => {
+      render(<View />);
+      const shown = fromField();
+      pressPickerKey("I");
+      await focusedInMenu("Model", "Model B");
+
+      expect(pressPickerKey("I")).toBe(false);
+
+      await menuClosed();
+      expect(document.activeElement).toBe(shown);
+      expect([shown.selectionStart, shown.selectionEnd]).toEqual([5, 8]);
+    });
+
+    it("close with Escape with no pick, and give the focus back to the field", async () => {
+      const onPick = vi.fn();
+      const user = userEvent.setup();
+      render(<View onPick={onPick} />);
+      const shown = fromField();
+      pressPickerKey("M");
+      await focusedInMenu("Mode", "Accept edits");
+
+      await user.keyboard("{Escape}");
+
+      await menuClosed();
+      expect(document.activeElement).toBe(shown);
+      expect([shown.selectionStart, shown.selectionEnd]).toEqual([5, 8]);
+      expect(onPick).not.toHaveBeenCalled();
+    });
+
+    it("pick with Enter, close, and give the focus back to the field", async () => {
+      const onPick = vi.fn();
+      const user = userEvent.setup();
+      render(<View onPick={onPick} />);
+      const shown = fromField();
+      pressPickerKey("M");
+      await focusedInMenu("Mode", "Accept edits");
+
+      await user.keyboard("{ArrowDown}{Enter}");
+
+      expect(onPick.mock.calls).toEqual([["mode", "plan"]]);
+      await menuClosed();
+      expect(document.activeElement).toBe(shown);
+    });
+
+    it("pick with Space and give the focus back to the field", async () => {
+      const onPick = vi.fn();
+      const user = userEvent.setup();
+      render(<View onPick={onPick} />);
+      const shown = fromField();
+      pressPickerKey("E");
+      await focusedInMenu("Effort", "High");
+
+      await user.keyboard("{ArrowUp} ");
+
+      expect(onPick.mock.calls).toEqual([["thought_level", "low"]]);
+      await menuClosed();
+      expect(document.activeElement).toBe(shown);
+    });
+
+    it("give the focus to the trigger when the list of the menu changes", async () => {
+      const { rerender } = render(<View />);
+      fromField();
+      pressPickerKey("M");
+      await focusedInMenu("Mode", "Accept edits");
+
+      rerender(<View pickers={[{ category: "mode", option: { ...MODE, values: MODE.values.slice(1) } }, { category: "model" }]} />);
+
+      await menuClosed();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(triggerOf("mode"));
+      });
+    });
+  });
+
+  it("open from a message of the history, and give the focus back to it", async () => {
+    const user = userEvent.setup();
+    render(<View />);
+    const message = screen.getByRole("button", { name: "Copy message" });
+    focusOn(message);
+
+    pressPickerKey("E");
+    await focusedInMenu("Effort", "High");
+    await user.keyboard("{Escape}");
+
+    await menuClosed();
+    expect(document.activeElement).toBe(message);
+  });
+
+  it("open from a picker trigger, and give the focus back to that trigger", async () => {
+    const user = userEvent.setup();
+    render(<View />);
+    focusOn(triggerOf("thought_level"));
+
+    pressPickerKey("M");
+    await focusedInMenu("Mode", "Accept edits");
+    await user.keyboard("{Escape}");
+
+    await menuClosed();
+    expect(document.activeElement).toBe(triggerOf("thought_level"));
+  });
+
+  it("close a menu that its trigger opened, and give the focus to that trigger", async () => {
+    const user = userEvent.setup();
+    render(<View />);
+    await user.click(triggerOf("mode"));
+    await screen.findByRole("menu", { name: "Mode" });
+
+    expect(pressPickerKey("M")).toBe(false);
+
+    await menuClosed();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(triggerOf("mode"));
+    });
+  });
+
+  describe("in an open menu", () => {
+    it("close it and move the focus into the menu of another key, and Escape gives the focus to the field", async () => {
+      const user = userEvent.setup();
+      render(<View />);
+      const shown = fromField();
+      pressPickerKey("M");
+      await focusedInMenu("Mode", "Accept edits");
+
+      expect(pressPickerKey("I")).toBe(false);
+
+      await focusedInMenu("Model", "Model B");
+      await user.keyboard("{Escape}");
+      await menuClosed();
+      expect(document.activeElement).toBe(shown);
+    });
+
+    it("give the focus back to the trigger that opened the first menu", async () => {
+      const user = userEvent.setup();
+      render(<View />);
+      await user.click(triggerOf("mode"));
+      await screen.findByRole("menu", { name: "Mode" });
+
+      pressPickerKey("E");
+      await focusedInMenu("Effort", "High");
+      await user.keyboard("{Escape}");
+
+      await menuClosed();
+      expect(document.activeElement).toBe(triggerOf("mode"));
+    });
+
+    it.each([
+      ["absent", [{ category: "mode" }] as const, []],
+      ["loading", [{ category: "mode" }, { category: "thought_level", option: null }] as const, ["Effort is loading"]],
+      ["waiting", [{ category: "mode" }, { category: "thought_level", waiting: true }] as const, []],
+    ])("keep the menu and its focus at the key of a picker that is %s", async (_case, pickers, words) => {
+      render(<View pickers={pickers} />);
+      fromField();
+      pressPickerKey("M");
+      const menu = await focusedInMenu("Mode", "Accept edits");
+      const item = document.activeElement;
+
+      expect(pressPickerKey("E")).toBe(true);
+      await frame();
+
+      expect(screen.getAllByRole("menu")).toEqual([menu]);
+      expect(document.activeElement).toBe(item);
+      expect(spoken()).toEqual(words);
+    });
+
+    it("do not close the menu again at a repeat of the held key", async () => {
+      render(<View />);
+      fromField();
+      pressPickerKey("M");
+      const menu = await focusedInMenu("Mode", "Accept edits");
+
+      expect(pressPickerKey("M", { repeat: true })).toBe(true);
+      await frame();
+
+      expect(menu.isConnected).toBe(true);
+    });
+  });
+
+  describe("at a key that opens nothing", () => {
+    it.each([
+      ["absent", [{ category: "mode" }, { category: "model" }] as const, []],
+      ["loading", [{ category: "mode" }, { category: "thought_level", option: null }] as const, ["Effort is loading"]],
+      ["waiting", [{ category: "thought_level", waiting: true }] as const, []],
+    ])("leave the press of a picker that is %s to the page, and the focus in place", async (_case, pickers, words) => {
+      render(<View pickers={pickers} />);
+      const shown = fromField();
+
+      expect(pressPickerKey("E")).toBe(true);
+      await frame();
+
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(document.activeElement).toBe(shown);
+      expect(spoken()).toEqual(words);
+    });
+
+    it.each([
+      ["Option", { altKey: true }],
+      ["Control", { ctrlKey: true }],
+      ["no Shift", { shiftKey: false }],
+      ["a repeat", { repeat: true }],
+    ])("leave a press with %s to the page", async (_case, init) => {
+      render(<View />);
+      fromField();
+
+      expect(pressPickerKey("M", init)).toBe(true);
+      await frame();
+
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+
+    it("leave the press to the page in a view with no picker line", async () => {
+      render(<View noLine />);
+      fromField();
+
+      expect(pressPickerKey("M")).toBe(true);
+      await frame();
+
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+
+    it("leave the press to a dialog of the view", async () => {
+      render(<View dialog />);
+      focusOn(screen.getByRole("button", { name: "Close preview" }));
+
+      expect(pressPickerKey("M")).toBe(true);
+      await frame();
+
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+  });
+
+  it("reads a layout with no Latin letters by the place of the key", async () => {
+    render(<View />);
+    fromField();
+
+    expect(pressPickerKey("M", { key: "Ь" })).toBe(false);
+
+    await focusedInMenu("Mode", "Accept edits");
+  });
+
+  describe("while a menu that closed stays in the page for its close motion", () => {
+    function item(menu: HTMLElement, name: string): HTMLElement {
+      return within(menu).getByRole("menuitemradio", { name });
+    }
+
+    it("open it again at the key, with the focus on the checked item, and give the focus back to the field after", async () => {
+      const user = userEvent.setup();
+      render(<View />);
+      const shown = fromField();
+      pressPickerKey("M");
+      const menu = await focusedInMenu("Mode", "Accept edits");
+      const finish = holdClosingPopup(menu);
+      await user.keyboard("{ArrowDown}");
+      expect(document.activeElement).toBe(item(menu, "Plan"));
+      pressPickerKey("M");
+      await frame();
+      expect(menu.isConnected).toBe(true);
+      expect(document.activeElement).toBe(item(menu, "Plan"));
+
+      expect(pressPickerKey("M")).toBe(false);
+
+      await waitFor(() => {
+        expect(document.activeElement).toBe(item(menu, "Accept edits"));
+      });
+      expect(item(menu, "Accept edits").hasAttribute("data-highlighted")).toBe(true);
+      await user.keyboard("{Escape}");
+      await finish();
+      await menuClosed();
+      expect(document.activeElement).toBe(shown);
+      expect([shown.selectionStart, shown.selectionEnd]).toEqual([5, 8]);
+    });
+
+    it("open it again at the key with the focus on its checked item, which the arrows move on from", async () => {
+      const user = userEvent.setup();
+      render(<View />);
+      fromField();
+      pressPickerKey("M");
+      const menu = await focusedInMenu("Mode", "Accept edits");
+      holdClosingPopup(menu);
+      pressPickerKey("M");
+      await frame();
+      expect(menu.isConnected).toBe(true);
+
+      expect(pressPickerKey("M")).toBe(false);
+
+      await waitFor(() => {
+        expect(item(menu, "Accept edits").hasAttribute("data-highlighted")).toBe(true);
+      });
+      expect(document.activeElement).toBe(item(menu, "Accept edits"));
+      await user.keyboard("{ArrowDown}");
+      expect(document.activeElement).toBe(item(menu, "Plan"));
+    });
+
+    it("move to the menu of another key, which keeps the focus when the first menu leaves", async () => {
+      const user = userEvent.setup();
+      render(<View />);
+      const shown = fromField();
+      pressPickerKey("M");
+      const mode = await focusedInMenu("Mode", "Accept edits");
+      const finish = holdClosingPopup(mode);
+      await user.keyboard("{Escape}");
+      await frame();
+      expect(mode.isConnected).toBe(true);
+
+      expect(pressPickerKey("I")).toBe(false);
+
+      const model = await screen.findByRole("menu", { name: "Model" });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(item(model, "Model B"));
+      });
+      await finish();
+      expect(mode.isConnected).toBe(false);
+      expect(document.activeElement).toBe(item(model, "Model B"));
+      await user.keyboard("{Escape}");
+      await menuClosed();
+      expect(document.activeElement).toBe(shown);
+    });
+
+    it("leave the focus where a pointer press puts it", async () => {
+      const user = userEvent.setup();
+      render(<View />);
+      fromField();
+      pressPickerKey("M");
+      const menu = await focusedInMenu("Mode", "Accept edits");
+      const finish = holdClosingPopup(menu);
+      await user.keyboard("{Escape}");
+      await frame();
+      const message = screen.getByRole("button", { name: "Copy message" });
+
+      await user.click(message);
+      await finish();
+
+      expect(menu.isConnected).toBe(false);
+      expect(document.activeElement).toBe(message);
+    });
+
+    it.each([
+      ["a key", async () => {
+        fromField();
+        pressPickerKey("M");
+      }],
+      ["its trigger", async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(triggerOf("mode"));
+      }],
+    ])("leave the focus where a pointer press outside puts it, in a menu that %s opened", async (_case, open) => {
+      stubFocusOptions();
+      const user = userEvent.setup();
+      render(<View />);
+      await open(user);
+      const menu = await screen.findByRole("menu", { name: "Mode" });
+      const finish = holdClosingPopup(menu);
+      const message = screen.getByRole("button", { name: "Copy message" });
+
+      await user.click(message);
+      await finish();
+
+      expect(menu.isConnected).toBe(false);
+      expect(document.activeElement).toBe(message);
+    });
+
+    it("give the focus back to the field at a pointer press outside on no control", async () => {
+      stubFocusOptions();
+      const user = userEvent.setup();
+      render(<View />);
+      const shown = fromField();
+      pressPickerKey("M");
+      const menu = await focusedInMenu("Mode", "Accept edits");
+      const finish = holdClosingPopup(menu);
+
+      await user.click(shown.closest("form")!);
+      await finish();
+
+      expect(menu.isConnected).toBe(false);
+      expect(document.activeElement).toBe(shown);
+    });
+
+    it("leave the focus where Tab puts it", async () => {
+      const user = userEvent.setup();
+      render(<View />);
+      fromField();
+      pressPickerKey("M");
+      const menu = await focusedInMenu("Mode", "Accept edits");
+      const finish = holdClosingPopup(menu);
+
+      await user.tab();
+      const tabbed = document.activeElement;
+      await finish();
+
+      expect(menu.isConnected).toBe(false);
+      expect(tabbed).not.toBe(field());
+      expect(menu.contains(tabbed)).toBe(false);
+      expect(document.activeElement).toBe(tabbed);
+    });
+  });
+
+  describe("a pick that removes the trigger that the key started from", () => {
+    async function pickModelA(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+      await user.click(within(await focusedInMenu("Model", "Model B")).getByRole("menuitemradio", { name: "Model A" }));
+      await menuClosed();
+    }
+
+    it("gives the focus to the picker in its place", async () => {
+      const user = userEvent.setup();
+      render(<View removes={["mode"]} />);
+      focusOn(triggerOf("mode"));
+
+      pressPickerKey("I");
+      await pickModelA(user);
+
+      await waitFor(() => {
+        expect(document.activeElement).toBe(triggerOf("model"));
+      });
+      expect(triggerOf("model").textContent).toBe("Model B");
+    });
+
+    it("gives the focus to the picker before it when it was the last", async () => {
+      const user = userEvent.setup();
+      render(<View removes={["thought_level"]} />);
+      focusOn(triggerOf("thought_level"));
+
+      pressPickerKey("I");
+      await pickModelA(user);
+
+      await waitFor(() => {
+        expect(document.activeElement).toBe(triggerOf("model"));
+      });
+      expect(screen.queryByRole("button", { name: / effort$/ })).toBeNull();
+    });
+
+    it("gives the focus to the message field when no picker stays", async () => {
+      const user = userEvent.setup();
+      render(<View pickers={[{ category: "model" }, { category: "thought_level" }]} removes={["model", "thought_level"]} />);
+      focusOn(triggerOf("thought_level"));
+
+      pressPickerKey("I");
+      await pickModelA(user);
+
+      await waitFor(() => {
+        expect(document.activeElement).toBe(field());
+      });
+    });
+
+    it("keeps the place of the first trigger across a move to another menu", async () => {
+      const user = userEvent.setup();
+      render(<View removes={["thought_level"]} />);
+      focusOn(triggerOf("thought_level"));
+      pressPickerKey("M");
+      await focusedInMenu("Mode", "Accept edits");
+
+      pressPickerKey("I");
+      await pickModelA(user);
+
+      await waitFor(() => {
+        expect(document.activeElement).toBe(triggerOf("model"));
+      });
+    });
   });
 });
