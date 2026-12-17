@@ -26,7 +26,7 @@ import {
   type DashboardStub,
 } from "../dashboard-fixtures";
 import { codexEffortOption, modelOption, modeOption } from "../chat-fixtures";
-import { attach, BUILD_BASE64, pasteFiles, textFile, tiles, waitingRead } from "../composer-files";
+import { attach, BUILD_BASE64, pasteFiles, textFile, rowItems, waitingRead } from "../composer-files";
 import { heldBack, refusalReply, setupStatus, startOf, stubHitTest, stubThreadDom, successReply } from "../helpers";
 import { focusedInMenu, menuClosed, pressPickerKey } from "../picker-keys";
 import { stubWindowWidth } from "../setup/match-media";
@@ -1983,7 +1983,7 @@ describe("files", () => {
     });
   });
 
-  it("sends nothing while a file is preparing", async () => {
+  it("sends nothing on a press or Enter while a file is preparing, says Waiting for attachments, and sends once it is ready", async () => {
     const stub = startDaemon();
     const { user } = await open(WITH_PROJECT, stub);
     const slow = waitingRead(textFile("notes.txt"), "whole");
@@ -1991,15 +1991,63 @@ describe("files", () => {
     await user.type(field(), "Plan the release");
     pasteFiles(field(), [slow.file]);
     await waitFor(() => {
-      expect(sendButton().disabled).toBe(true);
+      expect(sendButton().getAttribute("aria-disabled")).toBe("true");
     });
+    expect(sendButton().disabled).toBe(false);
+    expect(screen.getByRole("button", { name: "Send message", description: "Waiting for attachments" })).toBe(sendButton());
+    await user.click(sendButton());
+    await frame();
     await user.type(field(), "{Enter}");
+    await frame();
 
+    expect(words("Waiting for attachments")).toHaveLength(2);
     expect(posts(stub)).toEqual([]);
     slow.release();
     await waitFor(() => {
-      expect(sendButton().disabled).toBe(false);
+      expect(sendButton().hasAttribute("aria-disabled")).toBe(false);
     });
+    await user.type(field(), "{Enter}");
+    await waitFor(() => {
+      expect(startBody(stub)).toEqual({ text: "Plan the release", client: CHAT_CLIENT, files: [{ name: "notes.txt", data: BUILD_BASE64 }] });
+    });
+  });
+
+  it("keeps Send disabled with no project and a file that prepares, and Enter says only why", async () => {
+    const stub = startDaemon();
+    const { user } = await open("/?new=1", stub);
+    const slow = waitingRead(textFile("notes.txt"), "whole");
+
+    await user.type(field(), "Plan the release");
+    pasteFiles(field(), [slow.file]);
+    await waitFor(() => {
+      expect(rowItems()).toEqual(["notes.txt Text · 6 bytes, preparing"]);
+    });
+    await user.type(field(), "{Enter}");
+    await frame();
+
+    expect(sendButton().disabled).toBe(true);
+    expect(sendButton().hasAttribute("aria-disabled")).toBe(false);
+    expect(words("Select a project to send the message.")).toHaveLength(1);
+    expect(words("Waiting for attachments")).toEqual([]);
+    expect(posts(stub)).toEqual([]);
+  });
+
+  it("adds a line break on the steer key while a file is preparing", async () => {
+    const stub = startDaemon();
+    const { user } = await open(WITH_PROJECT, stub);
+    const slow = waitingRead(textFile("notes.txt"), "whole");
+    await user.type(field(), "One");
+    pasteFiles(field(), [slow.file]);
+    await waitFor(() => {
+      expect(sendButton().getAttribute("aria-disabled")).toBe("true");
+    });
+
+    await user.keyboard("{Meta>}{Shift>}{Enter}{/Shift}{/Meta}");
+    await frame();
+
+    expect(field().value).toBe("One\n");
+    expect(words("Waiting for attachments")).toEqual([]);
+    expect(posts(stub)).toEqual([]);
   });
 
   it("puts the text and the files of a refused start back in the view", async () => {
@@ -2015,7 +2063,7 @@ describe("files", () => {
       expect(field().value).toBe("Plan the release");
     });
     await waitFor(() => {
-      expect(tiles()).toEqual(["Document attachment notes.txt"]);
+      expect(rowItems()).toEqual(["notes.txt Text · 6 bytes"]);
     });
   });
 
@@ -2037,7 +2085,7 @@ describe("files", () => {
     await answerLog(stub);
 
     await waitFor(() => {
-      expect(tiles()).toEqual(["Document attachment notes.txt"]);
+      expect(rowItems()).toEqual(["notes.txt Text · 6 bytes"]);
     });
     expect(heldFiles(NEW_PLACE)).toEqual([notes]);
     expect(heldFiles(NEW_CHAT_DRAFT)).toEqual([]);
@@ -2053,10 +2101,44 @@ describe("files", () => {
     });
 
     await waitFor(() => {
-      expect(tiles()).toEqual([]);
+      expect(rowItems()).toEqual([]);
     });
     expect(heldFiles(NEW_CHAT_DRAFT)).toEqual([]);
     expect(useChatFilesStore.getState().takeReturned(NEW_PLACE)).toEqual([notes]);
+  });
+
+  describe("the focus when the last file leaves from its remove button and the message field is empty", () => {
+    it("goes to the message field after a remove from the keyboard", async () => {
+      const { user } = await open(WITH_PROJECT);
+      await attach(field(), textFile("notes.txt"));
+      act(() => {
+        screen.getByRole("button", { name: "Remove notes.txt" }).focus();
+      });
+
+      await user.keyboard("{Enter}");
+
+      await waitFor(() => {
+        expect(rowItems()).toEqual([]);
+      });
+      expect(document.activeElement).toBe(field());
+    });
+
+    it("goes to the message field when the files move to the new chat", async () => {
+      await open(WITH_PROJECT);
+      await attach(field(), textFile("notes.txt"));
+      act(() => {
+        screen.getByRole("button", { name: "Remove notes.txt" }).focus();
+      });
+
+      act(() => {
+        useChatFilesStore.getState().moveHeld(NEW_CHAT_DRAFT, NEW_PLACE);
+      });
+
+      await waitFor(() => {
+        expect(rowItems()).toEqual([]);
+      });
+      expect(document.activeElement).toBe(field());
+    });
   });
 
   it("clears a file that it adds back when the files move before the file shows", async () => {
@@ -2078,7 +2160,7 @@ describe("files", () => {
     await new Promise((resolve) => {
       setTimeout(resolve, 0);
     });
-    expect(tiles()).toEqual([]);
+    expect(rowItems()).toEqual([]);
     expect(heldFiles(NEW_CHAT_DRAFT)).toEqual([]);
     expect(useChatFilesStore.getState().takeReturned(NEW_PLACE)).toEqual([slow]);
   });

@@ -8,7 +8,12 @@ import {
   type AppendMessage,
   type QueueItemState,
 } from "@assistant-ui/react";
-import { Thread, type ComposerPopoverProps, type ThreadComponents } from "@kit/components/assistant-ui/elements/thread.aui";
+import {
+  Thread,
+  type ComposerFiles,
+  type ComposerPopoverProps,
+  type ThreadComponents,
+} from "@kit/components/assistant-ui/elements/thread.aui";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { chatBusy, turnRuns, type Chat, type ChatStatus, type Client, type ProjectChat } from "@tasma/protocol";
@@ -29,6 +34,7 @@ import {
   messageFiles,
   messageText,
 } from "../lib/chat-messages";
+import { COMPOSER_FILES } from "../lib/composer-files";
 import { ClockCountdownIcon, WarningIcon, XIcon } from "../lib/icons";
 import { CHAT_HEADING_MARK, CHAT_HEADING_SELECTOR, focusInView, KIT_INPUT } from "../lib/focus-in-view";
 import { pickerFocusLost } from "../lib/picker-line";
@@ -46,16 +52,18 @@ import { useMinute } from "../lib/use-minute";
 import { chatDraft, chatDraftKey, subscribeChatDraft, useChatDraftStore, type ChatDraftPlace } from "../store/chat-drafts";
 import { heldFiles, useChatFilesStore } from "../store/chat-files";
 import { useUiStore } from "../store/ui";
+import { AttachmentRow } from "./attachment-row";
 import { ChatOptionMenu, PickerLine } from "./chat-option-menu";
 import { ChatRequestPanel } from "./chat-request-panel";
 import { ChatDataViews, ChatEmpty, ChatToolGroup, ChatToolView } from "./chat-tool";
 import { ChatWorkingLine } from "./chat-working-line";
+import { ComposerBelow } from "./composer-below";
 import { ContextIndicator } from "./context-indicator";
 import { BUTTON_CLASS, ICON_BUTTON_CLASS } from "./control-classes";
 import { MentionMenu } from "./mention-menu";
 import { SlashCommandMenu, type SlashCommandInput } from "./slash-command-menu";
 import { Tooltip } from "./tooltip";
-import { VoiceActions, VoiceBelow } from "./voice-input";
+import { VoiceActions } from "./voice-input";
 
 type ChatPanelProps = {
   tag: string;
@@ -96,6 +104,7 @@ type ComposerExtras = ChatOptionPicks & {
   onLineLost: () => void;
   requests: RequestPanelInput;
   voice: ComposerVoice;
+  files: ComposerFiles;
   commands: SlashCommandInput;
   mentions: MentionInput;
 };
@@ -145,7 +154,7 @@ function ChatComposerBelow(): ReactNode {
 
   return (
     <>
-      <VoiceBelow />
+      <ComposerBelow />
       {isComposerExtras(extras) && <ChatPickerLine {...extras} />}
     </>
   );
@@ -196,6 +205,7 @@ const THREAD_COMPONENTS: ThreadComponents = {
   ComposerActionEnd: VoiceActions,
   ComposerBelow: ChatComposerBelow,
   ComposerPopover: ChatComposerPopover,
+  ComposerAttachmentRow: AttachmentRow,
 };
 
 const NO_MESSAGES: readonly ChatMessage[] = [];
@@ -456,7 +466,6 @@ function ChatTranscript(
   const place = { tag, task, chat };
   const writes = useChatWrites(place);
   const attachments = useAttachmentAdapter(place);
-  const [filesWaiting, setFilesWaiting] = useState(false);
   // The message shows from its `user` event; a failed send puts its text and its files back.
   const sendQueued = (message: AppendMessage) => {
     writes.send(messageText(message), messageFiles(message)).catch(() => undefined);
@@ -483,6 +492,7 @@ function ChatTranscript(
           },
         },
         voice,
+        files: COMPOSER_FILES,
         commands: { agent, commands: view.commands, running },
         mentions,
       };
@@ -508,9 +518,6 @@ function ChatTranscript(
     onCancel: () => writes.cancel(),
     // The kit form of the request panel shows its controls only while the runtime has this handler.
     onRespondToToolApproval: (options) => writes.answer(chatRequestOf(view, options.approvalId), options),
-    // It follows the composer after a render, so a Send in the moment between the first preparing file and that
-    // render becomes a kit submission.
-    isSendDisabled: filesWaiting,
     adapters: { attachments },
     extras,
   });
@@ -546,7 +553,7 @@ function ChatTranscript(
     <AssistantRuntimeProvider runtime={runtime}>
       <ChatDataViews />
       <ChatDraft place={place} />
-      <ChatFiles place={place} adapter={attachments} onWaiting={setFilesWaiting} />
+      <ChatFiles place={place} adapter={attachments} />
       {ready && opening !== null && runtimeReady && (
         <ChatThreadGate
           lastId={opening.lastId}
@@ -585,8 +592,6 @@ type ChatFilesProps = {
   place: ChatDraftPlace;
   /** The adapter of the composer, which marks the files that this component adds. */
   adapter: ChatAttachmentAdapter;
-  /** Gets whether a file of the composer is not ready, after each render that changes it. */
-  onWaiting: (waiting: boolean) => void;
 };
 
 /**
@@ -594,19 +599,13 @@ type ChatFilesProps = {
  * both ways, from the mount on, and adds the files that go back to the place.
  * A file that failed while it was prepared leaves the composer.
  */
-export function ChatFiles({ place, adapter, onWaiting }: ChatFilesProps): null {
+export function ChatFiles({ place, adapter }: ChatFilesProps): null {
   const aui = useAui();
   // The files that this component adds, until each add ends, and whether each showed.
   // StrictMode runs the mount effect twice.
   const addingRef = useRef(new Map<File, boolean>());
   // The `writeHeld` of the effect that runs now: an add that ends after the unmount writes nothing.
   const writeHeldRef = useRef<(() => void) | undefined>(undefined);
-  const waiting = useAuiState((s) => s.composer.attachments.some(({ status }) => status.type !== "complete"));
-  const reportWaiting = useEffectEvent(onWaiting);
-
-  useEffect(() => {
-    reportWaiting(waiting);
-  }, [waiting]);
 
   useEffect(() => {
     const adding = addingRef.current;

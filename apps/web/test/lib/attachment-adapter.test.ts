@@ -215,6 +215,31 @@ describe("ChatAttachmentAdapter", () => {
     });
   });
 
+  describe("a file that is ready", () => {
+    it("removes the refusals of the earlier adds, and not those of its own add", async () => {
+      const fake = fakeCodec();
+      const { add } = setup({ codec: fake.codec });
+      await add(fileOf("report.pdf", PDF_BYTES));
+
+      await add(fileOf("slides.pdf", PDF_BYTES), fake.image("a.png", PNG_BYTES, { width: 10, height: 10 }), textFile("notes.txt"));
+
+      expect(refused()).toEqual([["slides.pdf", "kind", PDF_BYTES.length]]);
+    });
+
+    it("removes no refusal of a later add", async () => {
+      const { add } = setup();
+      const { file, release } = waitingRead(textFile("notes.txt"), "whole");
+      const adding = add(file);
+      await flush();
+      await add(fileOf("report.pdf", PDF_BYTES));
+
+      release();
+      await adding;
+
+      expect(refused()).toEqual([["report.pdf", "kind", PDF_BYTES.length]]);
+    });
+  });
+
   describe("refusals after the row", () => {
     it("refuses an image that cannot be decoded, after it shows", async () => {
       const { add, attachments, shownNames } = setup();
@@ -459,6 +484,17 @@ describe("ChatAttachmentAdapter", () => {
 
       expect(useChatFilesStore.getState().restored.size).toBe(0);
       expect(adapter.restoredId(file)).toBeUndefined();
+    });
+
+    it("removes no refusal when it is ready", async () => {
+      const { adapter, add } = setup();
+      const file = textFile("notes.txt");
+      await add(fileOf("report.pdf", PDF_BYTES));
+      adapter.markRestored(file);
+
+      await add(file);
+
+      expect(refused()).toEqual([["report.pdf", "kind", PDF_BYTES.length]]);
     });
 
     it("marks nothing for a file that the adapter of another composer marked", async () => {

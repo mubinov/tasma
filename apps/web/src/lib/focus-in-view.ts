@@ -25,6 +25,13 @@ export const NEW_CHAT_SELECTOR = `[${NEW_CHAT}]`;
 
 export const KIT_INPUT = 'textarea[aria-label="Message input"]';
 
+const ATTACHMENT_REMOVE = "data-attachment-remove";
+
+/** The attribute of a remove button of the row of attachments, which moves its own focus when it leaves. */
+export const ATTACHMENT_REMOVE_MARK = { [ATTACHMENT_REMOVE]: "" };
+
+export const ATTACHMENT_REMOVE_SELECTOR = `[${ATTACHMENT_REMOVE}]`;
+
 export function focusNewChatField(): void {
   focusInView(document.querySelector<HTMLElement>(`${NEW_CHAT_SELECTOR} ${KIT_INPUT}`));
 }

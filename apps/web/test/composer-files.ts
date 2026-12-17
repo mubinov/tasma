@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import type userEvent from "@testing-library/user-event";
 import { expect, vi } from "vitest";
+import { fileSize } from "../src/lib/file-size";
 import { heldFiles } from "../src/store/chat-files";
 import type { ChatDraftPlace } from "../src/store/chat-drafts";
 
@@ -40,10 +41,31 @@ export function waitingRead(file: File, part: "head" | "whole") {
   return { file, release };
 }
 
-/** The labels of the tiles in the row of the composer, as the kit names them. */
-export function tiles(): string[] {
-  return [...document.querySelectorAll(".aui-composer-attachments .aui-attachment-tile")]
-    .map((tile) => tile.getAttribute("aria-label")!);
+/** The words of an item of the row as a screen reader reads them: an image by its text alternative, and no button. */
+export function itemWords(item: Element): string {
+  const words: string[] = [];
+  const walk = (node: Node): void => {
+    if (node instanceof HTMLImageElement) {
+      words.push(node.alt);
+    } else if (node instanceof Text) {
+      words.push(node.data);
+    } else if (!(node instanceof HTMLButtonElement)) {
+      node.childNodes.forEach(walk);
+    }
+  };
+  walk(item);
+  return words.join(" ").replace(/\s+/g, " ").replaceAll(" ,", ",").trim();
+}
+
+/** The list of attachments of the composer, or null with no file. */
+export function attachmentList(): HTMLElement | null {
+  return screen.queryByRole("list", { name: "Attachments" });
+}
+
+/** The words of each item in the row of the composer. */
+export function rowItems(): string[] {
+  const list = attachmentList();
+  return list === null ? [] : [...list.querySelectorAll(":scope > li")].map(itemWords);
 }
 
 export function heldNames(place: ChatDraftPlace): string[] {
@@ -54,11 +76,16 @@ export function pasteFiles(field: HTMLElement, files: readonly File[]): void {
   fireEvent.paste(field, { clipboardData: { files, types: ["Files"] } });
 }
 
+/** The words of a ready text file in the row. */
+export function chipWords(file: File): string {
+  return `${file.name} Text · ${fileSize(file.size)}`;
+}
+
 /** Pastes a text file into an empty row, and waits until the row shows it ready. */
 export async function attach(field: HTMLElement, file: File): Promise<void> {
   pasteFiles(field, [file]);
   await waitFor(() => {
-    expect(tiles()).toEqual([`Document attachment ${file.name}`]);
+    expect(rowItems()).toEqual([chipWords(file)]);
   });
 }
 

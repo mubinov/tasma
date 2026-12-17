@@ -99,7 +99,7 @@ Rules in this chapter are for the `apps/web` application alone.
 - The theme class lives on `<html>`. Moving it breaks tokens inside portals.
 - Text sizes in `rem`. Smallest text is `0.6875rem`.
 - Text holding one unbroken token — a path, a URL, an id — takes `wrap-anywhere`, and its panel pairs `w-full` with `max-w-*`. Without both, a narrow window clips it off the left edge.
-- The exception: a one-line row of the `/` and `@` popover of the composer cuts its text with "…" and keeps the full text in its accessible name.
+- The exceptions: a one-line row of the `/` and `@` popover of the composer, and the name in the chip of a text file, cut their text with "…" and keep the full text in their accessible name. The chip also shows the full name in a tooltip.
 - Animate `transform` and `opacity` only.
 - Routing uses hash history, coupled to `base: "./"`. Changing either alone 404s assets on nested routes.
 - Share state through `src/store/`, never through React Context.

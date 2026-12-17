@@ -95,6 +95,52 @@ describe("restored and refusals", () => {
     expect(files().refusals.get("SAGA/SAGA-3/2")).toEqual([refusal("report.pdf"), refusal("big.txt")]);
     expect(files().refusals.get("SAGA/SAGA-3/3")).toBeUndefined();
   });
+
+  describe("the removal of refusals", () => {
+    const FIRST = { ...refusal("report.pdf"), id: "a1", batch: 1 };
+
+    const SECOND = { ...refusal("slides.pdf"), id: "a2", batch: 2 };
+
+    const THIRD = { ...refusal("big.txt"), id: "a3", batch: 3 };
+
+    beforeEach(() => {
+      for (const one of [FIRST, SECOND, THIRD]) {
+        files().addRefusal(PLACE, one);
+      }
+      files().addRefusal(OTHER, FIRST);
+    });
+
+    it("removes the refusals with the ids of one line, of one place only", () => {
+      files().removeRefusals(PLACE, ["a1", "a3"]);
+
+      expect(files().refusals.get("SAGA/SAGA-3/2")).toEqual([SECOND]);
+      expect(files().refusals.get("SAGA/SAGA-3/3")).toEqual([FIRST]);
+    });
+
+    it("removes the refusals of the adds before a given add", () => {
+      files().removeRefusalsBefore(PLACE, 3);
+
+      expect(files().refusals.get("SAGA/SAGA-3/2")).toEqual([THIRD]);
+      expect(files().refusals.get("SAGA/SAGA-3/3")).toEqual([FIRST]);
+    });
+
+    it("removes all refusals of a place", () => {
+      files().clearRefusals(PLACE);
+
+      expect(files().refusals.has("SAGA/SAGA-3/2")).toBe(false);
+      expect(files().refusals.get("SAGA/SAGA-3/3")).toEqual([FIRST]);
+    });
+
+    it("changes nothing when no refusal leaves", () => {
+      const before = files().refusals;
+
+      files().removeRefusals(PLACE, ["b1"]);
+      files().removeRefusalsBefore(PLACE, 1);
+      files().clearRefusals(NEW_CHAT_DRAFT);
+
+      expect(files().refusals).toBe(before);
+    });
+  });
 });
 
 it("writes nothing to storage", () => {

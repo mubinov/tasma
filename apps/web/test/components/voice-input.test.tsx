@@ -10,17 +10,22 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { useLayoutEffect, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ComposerBelow } from "../../src/components/composer-below";
 import { SlashCommandMenu } from "../../src/components/slash-command-menu";
-import { VoiceActions, VoiceBelow } from "../../src/components/voice-input";
+import { VoiceActions } from "../../src/components/voice-input";
 import type { ChatCommand } from "../../src/lib/chat-fold";
 import { messageText } from "../../src/lib/chat-messages";
 import { useComposerVoice } from "../../src/lib/use-composer-voice";
 import { NEW_CHAT_DRAFT } from "../../src/store/chat-drafts";
+import { useChatFilesStore } from "../../src/store/chat-files";
+import { useNoticeStore } from "../../src/store/notices";
 import { useVoiceStore } from "../../src/store/voice-input";
+import { pasteFiles, textFile, rowItems, waitingRead } from "../composer-files";
+import { onFirstShow, renderComposer } from "../composer-host";
 import { stubThreadDom } from "../helpers";
 import { FakeRecognition, installSpeech, removeSpeech } from "../voice-fixtures";
 
-const COMPONENTS: ThreadComponents = { ComposerActionEnd: VoiceActions, ComposerBelow: VoiceBelow };
+const COMPONENTS: ThreadComponents = { ComposerActionEnd: VoiceActions, ComposerBelow };
 
 const COMMANDS: readonly ChatCommand[] = [{ name: "review", description: "Review the changes of the current branch" }];
 
@@ -427,6 +432,58 @@ describe("Send during a recording", () => {
     await waitFor(() => {
       expect(sent).toEqual([{ text: "Check the page.", steer: true }, { text: "Then stop.", steer: false }]);
     });
+  });
+
+  it("sends nothing after the last words while a file is not ready, and says Waiting for attachments", async () => {
+    useChatFilesStore.setState({ held: new Map(), returned: new Map(), restored: new Map(), refusals: new Map() });
+    const host = await renderComposer();
+    const slow = waitingRead(textFile("notes.txt"), "whole");
+    await host.user.type(host.field, "Check the page.");
+    pasteFiles(host.field, [slow.file]);
+    await waitFor(() => {
+      expect(rowItems()).toEqual(["notes.txt Text · 6 bytes, preparing"]);
+    });
+    record();
+
+    fireEvent.click(sendButton());
+    expect(host.sent).toEqual([]);
+    act(() => {
+      engine().results([{ text: "And the totals", final: true }]);
+      engine().end();
+    });
+
+    await waitFor(() => {
+      expect(useNoticeStore.getState().announced.map(({ words }) => words)).toEqual(["Waiting for attachments"]);
+    });
+    expect(host.sent).toEqual([]);
+    expect(field().value).toBe("Check the page. And the totals");
+  });
+
+  it("sends nothing when the last words come in the same task as the first file that shows, and says Waiting for attachments", async () => {
+    useChatFilesStore.setState({ held: new Map(), returned: new Map(), restored: new Map(), refusals: new Map() });
+    const host = await renderComposer();
+    const slow = waitingRead(textFile("notes.txt"), "whole");
+    await host.user.type(host.field, "Check the page.");
+    record();
+    fireEvent.click(sendButton());
+
+    const shown = onFirstShow(host.runtime, () => {
+      act(() => {
+        engine().end();
+      });
+    });
+    pasteFiles(host.field, [slow.file]);
+    await shown;
+
+    await waitFor(() => {
+      expect(useNoticeStore.getState().announced.map(({ words }) => words)).toEqual(["Waiting for attachments"]);
+    });
+    expect(field().value).toBe("Check the page.");
+    slow.release();
+    await waitFor(() => {
+      expect(rowItems()).toEqual(["notes.txt Text · 6 bytes"]);
+    });
+    expect(host.sent).toEqual([]);
   });
 
   it("leaves the recording on when the composer cannot send", async () => {

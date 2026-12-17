@@ -86,6 +86,10 @@ import { useCallback, useMemo, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { isCompositionKey } from "../../../../lib/composition-key";
 // tasma-edit end
+// tasma-edit: Send that waits for the files that are not ready
+import { useAui, type AssistantClient } from "@assistant-ui/react";
+import { useId } from "react";
+// tasma-edit end
 
 export type ThreadGroupPart = MessagePrimitive.GroupedParts.GroupPart;
 
@@ -128,6 +132,9 @@ export type ThreadComponents = {
   // tasma-edit: a popover above the card, which the message field controls
   ComposerPopover?: ComponentType<ComposerPopoverProps> | undefined;
   // tasma-edit end
+  // tasma-edit: a slot for the row of attachments, in place of the row of the kit
+  ComposerAttachmentRow?: ComponentType | undefined;
+  // tasma-edit end
 };
 // tasma-edit: a popover above the card, which the message field controls
 /** The open popover of the `ComposerPopover` slot. */
@@ -166,6 +173,35 @@ const composerVoice =(s: AssistantState): ComposerVoice | undefined => {
   return typeof extras === "object" && extras !== null && "voice" in extras
     ? (extras as { voice: ComposerVoice }).voice
     : undefined;
+};
+// tasma-edit end
+// tasma-edit: a send waits for the files that are not ready, when the host gives `files` through the runtime extras
+export type ComposerFiles = {
+  /** The tooltip and the description of Send while the composer waits for its files. */
+  waitingText: string;
+  /** A send was asked while the composer waits for its files, and nothing was sent. */
+  onHeld: () => void;
+};
+const filesOf = (extras: unknown): ComposerFiles | undefined =>
+  typeof extras === "object" && extras !== null && "files" in extras
+    ? (extras as { files: ComposerFiles }).files
+    : undefined;
+/** The composer would send now, and one of its files is not ready. */
+const waitsForFiles = ({ canSend, attachments }: Pick<AssistantState["composer"], "canSend" | "attachments">): boolean =>
+  canSend && attachments.some(({ status }) => status.type !== "complete");
+const composerWaitingText = (s: AssistantState): string | undefined => {
+  const files = filesOf(s.thread.extras);
+  return files !== undefined && waitsForFiles(s.composer) ? files.waitingText : undefined;
+};
+/** At a send: true when the composer waits for its files. Then the host is told, and nothing must send. */
+export const holdForFiles = (aui: AssistantClient): boolean => {
+  const files = filesOf(aui.thread.getState().extras);
+  // `send` reads the runtime. The state of the store follows it in a later task.
+  if (files === undefined || !waitsForFiles(aui.composer.__internal_getRuntime!().getState())) {
+    return false;
+  }
+  files.onHeld();
+  return true;
 };
 // tasma-edit end
 
@@ -637,19 +673,23 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
   const hasQueue = useAuiState((s) => s.thread.capabilities.queue);
   const { ComposerBelow } = useContext(ThreadComponentsContext);
   // tasma-edit end
+  // tasma-edit: a send with a file that is not ready waits for it, and a slot for the row of attachments
+  const aui = useAui();
+  const { ComposerAttachmentRow } = useContext(ThreadComponentsContext);
+  // tasma-edit end
   return (
-    // tasma-edit: a send during a recording waits for its last words
+    // tasma-edit: a send during a recording waits for its last words, and a send with a file that is not ready waits for it
     <ComposerPrimitive.Root
       className="aui-composer-root relative flex w-full flex-col"
       onSubmit={(event) => {
-        if (voice?.onSend(false) === true) {
+        if (voice?.onSend(false) === true || holdForFiles(aui)) {
           event.preventDefault();
         }
       }}
     >
     {/* tasma-edit end */}
-      {/* tasma-edit: the card is the anchor of the popover */}
-      <ComposerPrimitive.AttachmentDropzone render={<div ref={card} data-slot="aui_composer-shell" className="border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-ring flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color] data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]" />}><ComposerAttachments /><ComposerPrimitive.Input
+      {/* tasma-edit: the card is the anchor of the popover, the drop state in Tasma tokens hides the content and keeps its size, and a slot for the row of attachments */}
+      <ComposerPrimitive.AttachmentDropzone render={<div ref={card} data-slot="aui_composer-shell" className="group/drop relative border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-text flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color] data-[dragging=true]:border-dashed data-[dragging=true]:bg-surface-2 data-[dragging=true]:[&>:not([data-drop-text])]:opacity-0" />}>{ComposerAttachmentRow ? <ComposerAttachmentRow /> : <ComposerAttachments />}<ComposerPrimitive.Input
                       // tasma-edit end
                       // tasma-edit: the field controls the open popover, which has no aria-expanded
                       aria-autocomplete={popover === null ? undefined : "list"}
@@ -668,7 +708,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
                       autoFocus={autoFocus}
                       enterKeyHint="send"
                       aria-label="Message input"
-                      // tasma-edit: Enter, Tab, Up and Down in an open popover with no row, the steer key during a recording waits for its last words, Escape stops a recording, and the slot under the card
+                      // tasma-edit: Enter, Tab, Up and Down in an open popover with no row, the steer key during a recording waits for its last words and with a file that is not ready waits for it, Escape stops a recording, the drop text, and the slot under the card
                       onKeyDown={(event) => {
                         const { key, shiftKey, metaKey, ctrlKey, defaultPrevented, nativeEvent } = event;
                         if (defaultPrevented || nativeEvent.isComposing) return;
@@ -679,7 +719,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
                           event.currentTarget.form?.requestSubmit();
                         } else if (emptyPopoverKey && ((!shiftKey && key === "Tab") || key === "ArrowUp" || key === "ArrowDown")) {
                           flushSync(emptyPopover.release);
-                        } else if (key === "Enter" && shiftKey && (metaKey || ctrlKey) && hasQueue && voice?.onSend(true) === true) {
+                        } else if (key === "Enter" && shiftKey && (metaKey || ctrlKey) && hasQueue && (voice?.onSend(true) === true || holdForFiles(aui))) {
                           event.preventDefault();
                         } else if (key === "Escape" && voice?.onEscape() === true) {
                           event.preventDefault();
@@ -688,6 +728,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
                       }}
                     />
                     <ComposerAction />
+                    <span data-drop-text className="pointer-events-none absolute inset-0 hidden items-center justify-center text-sm text-text group-data-[dragging=true]/drop:flex">Drop images or text files to attach them</span>
                   </ComposerPrimitive.AttachmentDropzone>
                   {ComposerBelow && <ComposerBelow />}
                   {/* tasma-edit end */}
@@ -702,6 +743,11 @@ const ComposerAction: FC = () => {
   // tasma-edit: a slot before Send or Stop, and Send that waits for the last words of a recording
   const { ComposerActionEnd } = useContext(ThreadComponentsContext);
   const voice = useAuiState(composerVoice);
+  // tasma-edit end
+  // tasma-edit: Send that waits for the files that are not ready
+  const aui = useAui();
+  const waitingText = useAuiState(composerWaitingText);
+  const waitingId = useId();
   // tasma-edit end
   // The stop control only cancels the send while no run it could stop is going.
   const isSending = useAuiState(
@@ -727,7 +773,7 @@ const ComposerAction: FC = () => {
         {/* tasma-edit: a slot before Send or Stop */}
         {ComposerActionEnd && <ComposerActionEnd />}
         {/* tasma-edit end */}
-        {/* tasma-edit: one button, Stop while a run goes and the field is empty, else Send, which waits for the last words of a recording */}
+        {/* tasma-edit: one button, Stop while a run goes and the field is empty, else Send, which waits for the last words of a recording and for the files that are not ready */}
         <AuiIf
           condition={(s) =>
             s.composer.canCancel &&
@@ -747,10 +793,12 @@ const ComposerAction: FC = () => {
           }
         >
           <ComposerPrimitive.Send
-            render={<TooltipIconButton tooltip="Send message" side="bottom" type="button" variant="default" size="icon" className="aui-composer-send size-7 rounded-full" aria-label="Send message" />}
+            render={<TooltipIconButton tooltip={waitingText ?? "Send message"} side="bottom" type="button" variant="default" size="icon" className="aui-composer-send size-7 rounded-full aria-disabled:opacity-50 aria-disabled:hover:bg-primary aria-disabled:active:scale-100 aria-disabled:active:not-aria-[haspopup]:translate-y-0" aria-label="Send message" />}
             aria-busy={voice?.sendBusy === true || undefined}
+            aria-disabled={waitingText !== undefined || undefined}
+            aria-describedby={waitingText === undefined ? undefined : waitingId}
             onClick={(event) => {
-              if (voice?.onSend(false) === true) {
+              if (voice?.onSend(false) === true || holdForFiles(aui)) {
                 event.preventDefault();
               }
             }}
@@ -759,6 +807,7 @@ const ComposerAction: FC = () => {
               ? <CircleNotchIcon className="aui-composer-send-icon size-4 animate-spin motion-reduce:animate-none" />
               : <ArrowUpIcon className="aui-composer-send-icon size-4" />}
           </ComposerPrimitive.Send>
+          {waitingText !== undefined && <span id={waitingId} hidden>{waitingText}</span>}
         </AuiIf>
         {/* tasma-edit end */}
       </div>

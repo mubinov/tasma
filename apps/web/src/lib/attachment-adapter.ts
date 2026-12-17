@@ -161,6 +161,7 @@ export class ChatAttachmentAdapter implements AttachmentAdapter {
         if (attachmentKind(bytes)?.kind !== "text") {
           throw refuse("kind");
         }
+        this.endEarlierRefusals(file, batch);
         yield this.ready(id, file, "text/plain", "document");
       } else if (kind?.kind === "image" || file.type.startsWith("image/")) {
         yield this.preparing(id, file, "image");
@@ -177,6 +178,7 @@ export class ChatAttachmentAdapter implements AttachmentAdapter {
           throw refuse("total");
         }
         this.ledger.set(id, { size: image.file.size, name: undefined });
+        this.endEarlierRefusals(file, batch);
         yield this.ready(id, image.file, image.mediaType, "image");
       } else {
         throw refuse("kind");
@@ -202,13 +204,20 @@ export class ChatAttachmentAdapter implements AttachmentAdapter {
     return Promise.resolve();
   }
 
-  /** The kit sends only a file that is not ready, and Send is off while one is in the composer. */
+  /** The kit sends only a file that is not ready, and each way to send holds while one is in the composer. */
   send(): Promise<CompleteAttachment> {
     return Promise.reject(new Error("A file that is not ready is not sent."));
   }
 
   private gone(id: string): boolean {
     return !this.live || !this.ledger.has(id);
+  }
+
+  /** A file of an add that becomes ready ends the lines of the adds before it. A file that goes back does not. */
+  private endEarlierRefusals(file: File, batch: number): void {
+    if (!this.restoring.has(file)) {
+      useChatFilesStore.getState().removeRefusalsBefore(this.place, batch);
+    }
   }
 
   private count(): number {

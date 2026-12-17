@@ -98,7 +98,7 @@ import { focusedInMenu, focusOn, menuClosed, pressPickerKey } from "../picker-ke
 import { colouredTokens, SHIKI_LOAD } from "../kit/shiki";
 import { frame } from "../setup/notice-store";
 import { FakeRecognition, installSpeech, removeSpeech } from "../voice-fixtures";
-import { attach, BUILD_BASE64, dropFiles, heldNames, pasteFiles, pickFiles, stubObjectUrls, textFile, tiles, waitingRead } from "../composer-files";
+import { attach, BUILD_BASE64, dropFiles, heldNames, pasteFiles, pickFiles, stubObjectUrls, textFile, rowItems, waitingRead } from "../composer-files";
 
 vi.mock(import("../../src/api/app"), () => ({ appAvailable: vi.fn(() => false) }));
 
@@ -4876,7 +4876,7 @@ describe("files in the composer", () => {
     await waitFor(() => {
       expect(heldNames(PLACE)).toEqual(["picked.txt", "pasted.txt", "dropped.txt"]);
     });
-    expect(tiles()).toEqual(["Document attachment picked.txt", "Document attachment pasted.txt", "Document attachment dropped.txt"]);
+    expect(rowItems()).toEqual(["picked.txt Text · 6 bytes", "pasted.txt Text · 6 bytes", "dropped.txt Text · 6 bytes"]);
   });
 
   it("posts the files with the message, and clears the row", async () => {
@@ -4895,7 +4895,7 @@ describe("files in the composer", () => {
         body: { text: "Read this.", client: CHAT_CLIENT, files: [{ name: "notes.txt", data: BUILD_BASE64 }] },
       }]);
     });
-    expect(tiles()).toEqual([]);
+    expect(rowItems()).toEqual([]);
     expect(heldNames(PLACE)).toEqual([]);
   });
 
@@ -4906,7 +4906,7 @@ describe("files in the composer", () => {
 
     pasteFiles(await findComposer(), [textFile("notes.txt")]);
     await waitFor(() => {
-      expect(button("Send message").disabled).toBe(false);
+      expect(rowItems()).toEqual(["notes.txt Text · 6 bytes"]);
     });
     await user.click(button("Send message"));
 
@@ -4939,7 +4939,7 @@ describe("files in the composer", () => {
     await user.type(await findComposer(), "Read this.");
     pasteFiles(composer(), [slow.file]);
     await waitFor(() => {
-      expect(button("Send message").disabled).toBe(true);
+      expect(button("Send message").getAttribute("aria-disabled")).toBe("true");
     });
     await user.type(composer(), "{Enter}");
     await user.click(button("Send message"));
@@ -4948,7 +4948,7 @@ describe("files in the composer", () => {
     expect(composer().value).toBe("Read this.");
     slow.release();
     await waitFor(() => {
-      expect(button("Send message").disabled).toBe(false);
+      expect(button("Send message").hasAttribute("aria-disabled")).toBe(false);
     });
     await user.type(composer(), "{Enter}");
     await waitFor(() => {
@@ -4970,7 +4970,7 @@ describe("files in the composer", () => {
       expect(composer().value).toBe("Split the lexer.");
     });
     await waitFor(() => {
-      expect(tiles()).toEqual(["Document attachment notes.txt"]);
+      expect(rowItems()).toEqual(["notes.txt Text · 6 bytes"]);
     });
     expect(within(screen.getByRole("log")).queryByText("Split the lexer.")).toBeNull();
 
@@ -4994,11 +4994,11 @@ describe("files in the composer", () => {
 
     await attach(await findComposer(), notes);
     await showOtherChat(user, "Review the parser.");
-    expect(tiles()).toEqual([]);
+    expect(rowItems()).toEqual([]);
 
     await showOtherChat(user, "Rename the parser module.");
     await waitFor(() => {
-      expect(tiles()).toEqual(["Document attachment notes.txt"]);
+      expect(rowItems()).toEqual(["notes.txt Text · 6 bytes"]);
     });
     expect(heldFiles(PLACE)).toEqual([notes]);
     expect(useChatFilesStore.getState().restored.get(PLACE_KEY)).toHaveLength(1);
@@ -5019,7 +5019,7 @@ describe("files in the composer", () => {
       expect(heldFiles(PLACE)).toEqual([notes]);
       await showOtherChat(user, "Rename the parser module.");
       await waitFor(() => {
-        expect(tiles()).toEqual(["Document attachment notes.txt"]);
+        expect(rowItems()).toEqual(["notes.txt Text · 6 bytes"]);
       });
     });
 
@@ -5034,11 +5034,11 @@ describe("files in the composer", () => {
       await showOtherChat(user, "Rename the parser module.");
       release();
       await waitFor(() => {
-        expect(tiles()).toEqual(["Document attachment notes.txt"]);
+        expect(rowItems()).toEqual(["notes.txt Text · 6 bytes"]);
       });
       await settle();
 
-      expect(tiles()).toEqual(["Document attachment notes.txt"]);
+      expect(rowItems()).toEqual(["notes.txt Text · 6 bytes"]);
       expect(heldFiles(PLACE)).toEqual([notes]);
     });
   });
@@ -5050,7 +5050,7 @@ describe("files in the composer", () => {
     await renderTwoChats(logOf(TEXT_LOG));
     await findComposer();
     await waitFor(() => {
-      expect(tiles()).toEqual(["Document attachment notes.txt, uploading"]);
+      expect(rowItems()).toEqual(["notes.txt Text · 6 bytes, preparing"]);
     });
 
     await user.click(button("Remove notes.txt"));
@@ -5060,7 +5060,7 @@ describe("files in the composer", () => {
     await showOtherChat(user, "Rename the parser module.");
     await settle();
 
-    expect(tiles()).toEqual([]);
+    expect(rowItems()).toEqual([]);
     expect(heldFiles(PLACE)).toEqual([]);
   });
 
@@ -5072,7 +5072,7 @@ describe("files in the composer", () => {
     await renderPanel(logOf(TEXT_LOG));
     const field = await findComposer();
     await waitFor(() => {
-      expect(tiles()).toEqual(["Document attachment notes.txt, uploading"]);
+      expect(rowItems()).toEqual(["notes.txt Text · 6 bytes, preparing"]);
     });
 
     pasteFiles(field, [plan]);
@@ -5081,7 +5081,7 @@ describe("files in the composer", () => {
     releaseNotes();
 
     await waitFor(() => {
-      expect(tiles()).toEqual(["Document attachment plan.txt"]);
+      expect(rowItems()).toEqual(["plan.txt Text · 6 bytes"]);
     });
     expect(heldNames(PLACE)).toEqual(["plan.txt"]);
   });
@@ -5094,7 +5094,7 @@ describe("files in the composer", () => {
     await waitFor(() => {
       expect(useChatFilesStore.getState().refusals.get(PLACE_KEY)).toEqual([expect.objectContaining({ name: "report.pdf", reason: "kind" })]);
     });
-    expect(tiles()).toEqual([]);
+    expect(rowItems()).toEqual([]);
   });
 
   it("takes a file that fails while it is prepared out of the row", async () => {
@@ -5107,8 +5107,164 @@ describe("files in the composer", () => {
       expect(useChatFilesStore.getState().refusals.get(PLACE_KEY)).toEqual([expect.objectContaining({ name: "broken.jpg", reason: "unreadable" })]);
     });
     await waitFor(() => {
-      expect(tiles()).toEqual([]);
+      expect(rowItems()).toEqual([]);
     });
     expect(heldFiles(PLACE)).toEqual([]);
+  });
+
+  describe("the focus when the last file leaves from its remove button and the message field is empty", () => {
+    it("goes to the message field after a remove from the keyboard", async () => {
+      const user = userEvent.setup();
+      await renderPanel(logOf(TEXT_LOG));
+      await attach(await findComposer(), textFile("notes.txt"));
+      act(() => {
+        button("Remove notes.txt").focus();
+      });
+
+      await user.keyboard("{Enter}");
+
+      await waitFor(() => {
+        expect(rowItems()).toEqual([]);
+      });
+      expect(document.activeElement).toBe(composer());
+    });
+
+    it("goes to the message field when the file fails while it prepares", async () => {
+      stubObjectUrls();
+      let fail!: (error: Error) => void;
+      const decode = new Promise<never>((_, reject) => {
+        fail = reject;
+      });
+      vi.stubGlobal("createImageBitmap", () => decode);
+      await renderPanel(logOf(TEXT_LOG));
+      pasteFiles(await findComposer(), [new File([new Uint8Array([0xff, 0xd8, 0xff, 0x00])], "broken.jpg")]);
+      await waitFor(() => {
+        expect(rowItems()).toEqual(["broken.jpg, preparing"]);
+      });
+      act(() => {
+        button("Remove broken.jpg").focus();
+      });
+
+      fail(new Error("The image cannot be decoded."));
+
+      await waitFor(() => {
+        expect(rowItems()).toEqual([]);
+      });
+      expect(document.activeElement).toBe(composer());
+    });
+  });
+
+  it("shows the line of a refused file under the card, and the row and the lines in the tab order", async () => {
+    const user = userEvent.setup();
+    await renderPanel(logOf(TEXT_LOG));
+    const field = await findComposer();
+    pasteFiles(field, [textFile("notes.txt"), textFile("plan.txt"), new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00])], "report.pdf")]);
+    await waitFor(() => {
+      expect(rowItems()).toEqual(["notes.txt Text · 6 bytes", "plan.txt Text · 6 bytes"]);
+    });
+    expect(screen.getByRole("alert").textContent).toContain("report.pdf was not added. Tasma accepts images and text files.");
+
+    act(() => {
+      button("Remove notes.txt").focus();
+    });
+    const order: string[] = [];
+    for (let step = 0; step < 6; step += 1) {
+      const active = document.activeElement!;
+      order.push(active.getAttribute("aria-label") ?? active.textContent);
+      await user.tab();
+    }
+
+    expect(order).toEqual(["Remove notes.txt", "Remove plan.txt", "Message input", "Attach files", "Send message", "Dismiss"]);
+  });
+
+  describe("Send while a file is not ready", () => {
+    async function preparing() {
+      const user = userEvent.setup();
+      const log = writableLogOf(TEXT_LOG, MESSAGES_PATH);
+      const slow = waitingRead(textFile("notes.txt"), "whole");
+      await renderPanel(log);
+      await user.type(await findComposer(), "Read this.");
+      pasteFiles(composer(), [slow.file]);
+      await waitFor(() => {
+        expect(button("Send message").getAttribute("aria-disabled")).toBe("true");
+      });
+      return { user, log, slow };
+    }
+
+    it("looks disabled, stays focusable, and has the description and the tooltip Waiting for attachments", async () => {
+      const { user } = await preparing();
+      const send = button("Send message");
+
+      expect(send.disabled).toBe(false);
+      expect(screen.getByRole("button", { name: "Send message", description: "Waiting for attachments" })).toBe(send);
+      expect(send.className.split(" ")).toEqual(expect.arrayContaining([
+        "aria-disabled:opacity-50",
+        "aria-disabled:hover:bg-primary",
+        "aria-disabled:active:scale-100",
+        "aria-disabled:active:not-aria-[haspopup]:translate-y-0",
+      ]));
+      await user.hover(send);
+      expect(await screen.findByText("Waiting for attachments", { ignore: "[hidden], .sr-only" })).toBeTruthy();
+    });
+
+    it("sends nothing on a press, Enter or the steer key, says Waiting for attachments, and keeps the text and the file", async () => {
+      const { user, log } = await preparing();
+
+      await user.click(button("Send message"));
+      await frame();
+      await user.click(composer());
+      await user.keyboard("{Enter}");
+      await frame();
+      await user.keyboard("{Meta>}{Shift>}{Enter}{/Shift}{/Meta}");
+      await frame();
+
+      expect(spoken().filter((words) => words === "Waiting for attachments")).toHaveLength(3);
+      expect(posts(log)).toEqual([]);
+      expect(composer().value).toBe("Read this.");
+      expect(rowItems()).toEqual(["notes.txt Text · 6 bytes, preparing"]);
+    });
+
+    it("keeps the focus on Send when the file is ready, and sends then", async () => {
+      const { user, log, slow } = await preparing();
+      act(() => {
+        button("Send message").focus();
+      });
+      const send = document.activeElement;
+
+      slow.release();
+      await waitFor(() => {
+        expect(button("Send message").hasAttribute("aria-disabled")).toBe(false);
+      });
+      expect(document.activeElement).toBe(send);
+      expect(screen.getByRole("button", { name: "Send message", description: "" })).toBe(send);
+
+      await user.keyboard("{Enter}");
+      await waitFor(() => {
+        expect(filesOf(log)).toEqual([[{ name: "notes.txt", data: BUILD_BASE64 }]]);
+      });
+    });
+  });
+
+  it("shows the drop text while files are dragged over the card, and keeps the focus in the message field through the drop", async () => {
+    const user = userEvent.setup();
+    await renderPanel(logOf(TEXT_LOG));
+    await user.click(await findComposer());
+    const card = document.querySelector<HTMLElement>('[data-slot="aui_composer-shell"]')!;
+    const text = card.querySelector("[data-drop-text]")!;
+    expect(text.textContent).toBe("Drop images or text files to attach them");
+    expect(text.classList.contains("hidden")).toBe(true);
+    expect(card.hasAttribute("data-dragging")).toBe(false);
+
+    fireEvent.dragEnter(card, { dataTransfer: { files: [], types: ["Files"] } });
+    expect(card.getAttribute("data-dragging")).toBe("true");
+    expect(text.classList.contains("group-data-[dragging=true]/drop:flex")).toBe(true);
+    expect(document.activeElement).toBe(composer());
+
+    dropFiles([textFile("dropped.txt")]);
+    await waitFor(() => {
+      expect(rowItems()).toEqual(["dropped.txt Text · 6 bytes"]);
+    });
+    expect(card.hasAttribute("data-dragging")).toBe(false);
+    expect(document.activeElement).toBe(composer());
   });
 });

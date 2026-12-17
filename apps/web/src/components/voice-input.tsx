@@ -1,26 +1,19 @@
 import { Button } from "@base-ui/react/button";
+import { holdForFiles } from "@kit/components/assistant-ui/elements/thread.aui";
 import { useAui, useAuiState } from "@assistant-ui/react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { KIT_INPUT } from "../lib/focus-in-view";
 import { CircleNotchIcon, MicrophoneIcon, StopIcon } from "../lib/icons";
-import type { ComposerVoice } from "../lib/use-composer-voice";
+import { useComposerPlace } from "../lib/use-composer-voice";
 import { useNow } from "../lib/use-minute";
 import { listeningTime, voiceInputSupported } from "../lib/voice-input";
 import { chatDraftKey } from "../store/chat-drafts";
 import { useVoiceStore, voiceFieldShown, type VoiceTarget } from "../store/voice-input";
-import { ComposerNote } from "./composer-note";
 import { Tooltip } from "./tooltip";
 
-const FAILURE_ID = "voice-input-failure";
-
-/** The key of the place of the composer. Null until the runtime has the extras: an empty thread mounts first. */
-function usePlaceKey(): string | null {
-  return useAuiState((s) => {
-    const voice = (s.thread.extras as { voice: ComposerVoice } | undefined)?.voice;
-    return voice === undefined ? null : chatDraftKey(voice.place);
-  });
-}
+/** The id of the text of the voice line under the card, which describes the voice button. */
+export const VOICE_FAILURE_ID = "voice-input-failure";
 
 function Listening({ startedAt }: { startedAt: number }): ReactNode {
   const now = useNow(1000);
@@ -57,7 +50,9 @@ function VoiceButton({ placeKey }: { placeKey: string }): ReactNode {
     },
     canSend: () => aui.composer.getState().canSend,
     send: (steer) => {
-      aui.composer.send(steer ? { steer: true } : undefined);
+      if (!holdForFiles(aui)) {
+        aui.composer.send(steer ? { steer: true } : undefined);
+      }
     },
   };
 
@@ -80,7 +75,7 @@ function VoiceButton({ placeKey }: { placeKey: string }): ReactNode {
           type="button"
           aria-label="Voice input"
           aria-pressed={starting || recording}
-          aria-describedby={failed ? FAILURE_ID : undefined}
+          aria-describedby={failed ? VOICE_FAILURE_ID : undefined}
           onClick={() => {
             useVoiceStore.getState().press(target);
           }}
@@ -113,31 +108,7 @@ function VoiceButton({ placeKey }: { placeKey: string }): ReactNode {
 /** The `Listening` status and the voice button, in the action row before Send. Only where the page has the API. */
 export function VoiceActions(): ReactNode {
   const [supported] = useState(voiceInputSupported);
-  const placeKey = usePlaceKey();
+  const place = useComposerPlace();
 
-  return supported && placeKey !== null && <VoiceButton placeKey={placeKey} />;
-}
-
-/** The failure line under the card, and the live region of the recording. */
-export function VoiceBelow(): ReactNode {
-  const placeKey = usePlaceKey();
-  const live = useVoiceStore((s) => (s.placeKey === placeKey ? s.live : ""));
-  const failure = useVoiceStore((s) => (s.placeKey === placeKey ? s.failure?.text : undefined));
-  const count = useVoiceStore((s) => s.failure?.count);
-
-  return (
-    <>
-      {failure !== undefined && (
-        <ComposerNote
-          key={count}
-          textId={FAILURE_ID}
-          text={failure}
-          onDismiss={() => {
-            useVoiceStore.getState().dismiss();
-          }}
-        />
-      )}
-      <p role="status" className="sr-only">{live}</p>
-    </>
-  );
+  return supported && place !== null && <VoiceButton placeKey={chatDraftKey(place)} />;
 }

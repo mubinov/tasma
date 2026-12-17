@@ -6,7 +6,12 @@ import {
   type ThreadMessageLike,
 } from "@assistant-ui/react";
 import { Menu } from "@base-ui/react/menu";
-import { Thread, type ComposerPopoverProps, type ThreadComponents } from "@kit/components/assistant-ui/elements/thread.aui";
+import {
+  Thread,
+  type ComposerFiles,
+  type ComposerPopoverProps,
+  type ThreadComponents,
+} from "@kit/components/assistant-ui/elements/thread.aui";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import type { ChatAgent, ProjectSummary } from "@tasma/protocol";
@@ -25,6 +30,7 @@ import {
   projectPickerLabel,
   SELECT_PROJECT,
 } from "../lib/chat-messages";
+import { COMPOSER_FILES } from "../lib/composer-files";
 import { CHAT_HEADING_MARK, focusInView, KIT_INPUT, NEW_CHAT_MARK } from "../lib/focus-in-view";
 import { pickerFocusLost, type PickerFocusLost } from "../lib/picker-line";
 import { pickerShortcutKeyDown } from "../lib/picker-shortcut";
@@ -39,15 +45,17 @@ import { projectChatStartFailure } from "../lib/write-failure";
 import { NEW_CHAT_DRAFT } from "../store/chat-drafts";
 import { useNoticeStore } from "../store/notices";
 import { useUiStore } from "../store/ui";
+import { AttachmentRow } from "./attachment-row";
 import { ChatOptionMenu, PickerControl, PickerLine } from "./chat-option-menu";
 import { ChatDraft, ChatFiles } from "./chat-panel";
 import { ChatsLink } from "./chats-link";
+import { ComposerBelow } from "./composer-below";
 import { CHAT_COLUMN_CLASS, MENU_ITEM_CLASS, MENU_RADIO_ITEM_CLASS } from "./control-classes";
 import { MentionMenu } from "./mention-menu";
 import { ProjectName } from "./project-select";
 import { RadioIndicator } from "./radio-indicator";
 import { SlashCommandMenu, type SlashCommandInput } from "./slash-command-menu";
-import { VoiceActions, VoiceBelow } from "./voice-input";
+import { VoiceActions } from "./voice-input";
 
 const NO_PROJECTS = "No projects yet. Add one on the Projects screen.";
 
@@ -93,6 +101,7 @@ type NewChatExtras = {
   /** The `@` menu of the tasks of the selected project. */
   mentions: MentionInput;
   voice: ComposerVoice;
+  files: ComposerFiles;
 };
 
 type ProjectPickerProps = Pick<NewChatExtras, "projects" | "selected" | "waiting" | "onPick"> & {
@@ -207,7 +216,7 @@ function NewChatComposerBelow(): ReactNode {
 
   return (
     <>
-      <VoiceBelow />
+      <ComposerBelow />
       <PickerLine>
         <ProjectPicker
           projects={projects}
@@ -290,6 +299,7 @@ const NEW_CHAT_COMPONENTS: ThreadComponents = {
   ComposerActionEnd: VoiceActions,
   ComposerBelow: NewChatComposerBelow,
   ComposerPopover: NewChatComposerPopover,
+  ComposerAttachmentRow: AttachmentRow,
 };
 
 type NewChatThreadProps = {
@@ -372,7 +382,6 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
   const pendingFocus = usePendingFocus();
   const voice = useComposerVoice(NEW_CHAT_DRAFT);
   const attachments = useAttachmentAdapter(NEW_CHAT_DRAFT);
-  const [filesWaiting, setFilesWaiting] = useState(false);
 
   function focusHeading(): void {
     pendingFocus(() => {
@@ -406,6 +415,7 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
     },
     mentions,
     voice,
+    files: COMPOSER_FILES,
   };
   const runtime = useExternalStoreRuntime({
     messages: pending === undefined
@@ -413,8 +423,7 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
       : [{ id: "new-chat-first", role: "user", content: [{ type: "text", text: pending.start.text }] }],
     convertMessage: (message: ThreadMessageLike) => message,
     isRunning: waiting,
-    // `filesWaiting` follows the composer after a render, as in an open chat.
-    isSendDisabled: selected === null || waiting || filesWaiting,
+    isSendDisabled: selected === null || waiting,
     // The factory puts the text and the files back, so the failure is not a `MessageNotSentError`, which the kit
     // would put back too.
     onNew: async (message) => {
@@ -463,7 +472,7 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
       </div>
       <AssistantRuntimeProvider runtime={runtime}>
         <ChatDraft place={NEW_CHAT_DRAFT} />
-        <ChatFiles place={NEW_CHAT_DRAFT} adapter={attachments} onWaiting={setFilesWaiting} />
+        <ChatFiles place={NEW_CHAT_DRAFT} adapter={attachments} />
         <NewChatThread headingRef={headingRef} noProjectWords={noProjectWords} />
       </AssistantRuntimeProvider>
     </section>

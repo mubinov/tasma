@@ -32,6 +32,11 @@ type ChatFilesState = {
   moveHeld: (from: ChatDraftPlace, to: ChatDraftPlace) => void;
   addRestored: (place: ChatDraftPlace, id: string) => void;
   addRefusal: (place: ChatDraftPlace, refusal: AttachmentRefusal) => void;
+  /** Removes the refusals with these ids: those of one line. */
+  removeRefusals: (place: ChatDraftPlace, ids: readonly string[]) => void;
+  /** Removes the refusals of the adds before `batch`. */
+  removeRefusalsBefore: (place: ChatDraftPlace, batch: number) => void;
+  clearRefusals: (place: ChatDraftPlace) => void;
 };
 
 export const NO_FILES: readonly File[] = [];
@@ -88,7 +93,26 @@ export const useChatFilesStore = create<ChatFilesState>((set, get) => ({
   addRefusal: (place, refusal) => {
     set({ refusals: added(get().refusals, chatDraftKey(place), [refusal]) });
   },
+  removeRefusals: (place, ids) => {
+    keepRefusals(place, ({ id }) => !ids.includes(id));
+  },
+  removeRefusalsBefore: (place, batch) => {
+    keepRefusals(place, (refusal) => refusal.batch >= batch);
+  },
+  clearRefusals: (place) => {
+    keepRefusals(place, () => false);
+  },
 }));
+
+function keepRefusals(place: ChatDraftPlace, keep: (refusal: AttachmentRefusal) => boolean): void {
+  const { refusals } = useChatFilesStore.getState();
+  const key = chatDraftKey(place);
+  const before = refusals.get(key) ?? [];
+
+  if (!before.every(keep)) {
+    useChatFilesStore.setState({ refusals: withList(refusals, key, before.filter(keep)) });
+  }
+}
 
 export function heldFiles(place: ChatDraftPlace): readonly File[] {
   return useChatFilesStore.getState().held.get(chatDraftKey(place)) ?? NO_FILES;
