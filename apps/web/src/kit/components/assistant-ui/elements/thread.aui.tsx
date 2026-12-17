@@ -90,6 +90,9 @@ import { isCompositionKey } from "../../../../lib/composition-key";
 import { useAui, type AssistantClient } from "@assistant-ui/react";
 import { useId } from "react";
 // tasma-edit end
+// tasma-edit: the card offers a copy for a file drag
+import { offerCopy } from "../../../../lib/file-drag";
+// tasma-edit end
 
 export type ThreadGroupPart = MessagePrimitive.GroupedParts.GroupPart;
 
@@ -688,8 +691,8 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
       }}
     >
     {/* tasma-edit end */}
-      {/* tasma-edit: the card is the anchor of the popover, the drop state in Tasma tokens hides the content and keeps its size, and a slot for the row of attachments */}
-      <ComposerPrimitive.AttachmentDropzone render={<div ref={card} data-slot="aui_composer-shell" className="group/drop relative border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-text flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color] data-[dragging=true]:border-dashed data-[dragging=true]:bg-surface-2 data-[dragging=true]:[&>:not([data-drop-text])]:opacity-0" />}>{ComposerAttachmentRow ? <ComposerAttachmentRow /> : <ComposerAttachments />}<ComposerPrimitive.Input
+      {/* tasma-edit: the card is the anchor of the popover, the drop state in Tasma tokens hides the content and keeps its size, a slot for the row of attachments, and the card offers a copy for a file drag */}
+      <ComposerPrimitive.AttachmentDropzone onDragEnterCapture={offerCopy} onDragOverCapture={offerCopy} render={<div ref={card} data-slot="aui_composer-shell" className="group/drop relative border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-text flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color] data-[dragging=true]:border-dashed data-[dragging=true]:bg-surface-2 data-[dragging=true]:[&>:not([data-drop-text])]:opacity-0" />}>{ComposerAttachmentRow ? <ComposerAttachmentRow /> : <ComposerAttachments />}<ComposerPrimitive.Input
                       // tasma-edit end
                       // tasma-edit: the field controls the open popover, which has no aria-expanded
                       aria-autocomplete={popover === null ? undefined : "list"}

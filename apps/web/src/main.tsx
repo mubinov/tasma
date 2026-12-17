@@ -7,6 +7,7 @@ import { dockAvailable } from "./api/dock";
 import { windowThemeAvailable } from "./api/window-theme";
 import { ContextSelectGuard } from "./components/context-select-guard";
 import { DockSync } from "./components/dock-sync";
+import { DropGuard } from "./components/drop-guard";
 import { ErrorBoundary } from "./components/error-boundary";
 import { FeedSubscriber } from "./components/feed-subscriber";
 import { FindShortcut } from "./components/find-shortcut";
@@ -55,6 +56,7 @@ createRoot(container).render(
     <KeyWatch />
     <InputModeSync />
     <ContextSelectGuard />
+    <DropGuard />
     <LinkMenuKeys />
     <ErrorBoundary>
       <QueryClientProvider client={router.options.context.queryClient}>

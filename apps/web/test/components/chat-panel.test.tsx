@@ -8,7 +8,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import type { AcpObject, Chat, ChatEntry, ChatEvent, Diagnostic, TransportRequest } from "@tasma/protocol";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -17,6 +17,7 @@ import { FEED_MAPPINGS, filtersOf } from "../../src/api/feed-events";
 import { CHAT_CLIENT } from "../../src/api/mutations";
 import { daemonKeys } from "../../src/api/queries";
 import { ChatBody, ChatPanel } from "../../src/components/chat-panel";
+import { DropGuard } from "../../src/components/drop-guard";
 import type { RouterContext } from "../../src/routes";
 import { useChatDraftStore } from "../../src/store/chat-drafts";
 import { heldFiles, useChatFilesStore } from "../../src/store/chat-files";
@@ -5266,5 +5267,33 @@ describe("files in the composer", () => {
     });
     expect(card.hasAttribute("data-dragging")).toBe(false);
     expect(document.activeElement).toBe(composer());
+  });
+
+  it("takes a drag of files over the card with a copy, and leaves a drag of text over the message field, under the drop guard", async () => {
+    render(<DropGuard />);
+    await renderPanel(logOf(TEXT_LOG));
+    await findComposer();
+    const card = document.querySelector<HTMLElement>('[data-slot="aui_composer-shell"]')!;
+
+    for (const drag of ["dragEnter", "dragOver"] as const) {
+      const dataTransfer = { files: [], types: ["Files"], dropEffect: "move" };
+      const event = createEvent[drag](card, { dataTransfer });
+      fireEvent(card, event);
+      expect(event.defaultPrevented).toBe(true);
+      expect(dataTransfer.dropEffect).toBe("copy");
+    }
+
+    for (const drag of ["dragEnter", "dragOver"] as const) {
+      const dataTransfer = { files: [], types: ["text/plain"], dropEffect: "move" };
+      const event = createEvent[drag](composer(), { dataTransfer });
+      fireEvent(composer(), event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(dataTransfer.dropEffect).toBe("move");
+    }
+
+    dropFiles([textFile("dropped.txt")]);
+    await waitFor(() => {
+      expect(rowItems()).toEqual(["dropped.txt Text · 6 bytes"]);
+    });
   });
 });

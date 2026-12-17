@@ -20,6 +20,7 @@ mod daemon;
 mod daemon_stop;
 mod deeplink;
 mod dock;
+mod drag;
 mod editors;
 mod elevate;
 mod external;
@@ -385,6 +386,9 @@ fn main() {
                 .title_bar_style(TitleBarStyle::Overlay)
                 .hidden_title(true)
                 .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
+                // With the handler on, Tauri takes every drag and the page gets
+                // no drag event.
+                .disable_drag_drop_handler()
                 .initialization_script(titlebar::first_script(zoom::scale(
                     app.state::<zoom::Level>().get(),
                 )))
@@ -445,6 +449,7 @@ fn main() {
             );
             backspace::install(&window);
             context_menu::install(&window);
+            drag::install(&window);
             window.on_window_event({
                 let window = window.clone();
                 move |event| match event {

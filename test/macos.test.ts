@@ -277,6 +277,13 @@ describe("the macOS shell", () => {
 
     expect(config.build.devUrl).toBe(`http://127.0.0.1:${web.server.port}`);
   });
+
+  it("turns off the drag-and-drop handler of Tauri in the window", () => {
+    const source = readFileSync(join(CRATE, "src", "main.rs"), "utf8");
+    const [builder] = /WebviewWindowBuilder::new\(app, WINDOW, url\)[\s\S]*?\.build\(\)\?/.exec(source) ?? [];
+
+    expect(builder).toMatch(/^\s*\.disable_drag_drop_handler\(\)$/m);
+  });
 });
 
 /** A link's route, as `route()` in `deeplink.rs` writes it. */
