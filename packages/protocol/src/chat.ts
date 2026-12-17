@@ -250,10 +250,31 @@ export function isChatAgent(name: string): name is ChatAgent {
 
 /**
  * The config options that the agent sent when it opened its last new session,
- * with each current value replaced by the value that a new chat starts with.
- * `updated` is the time of the write, absent with no stored list.
+ * with each current value replaced by the value that a new chat starts with,
+ * and the effort option of the model that a new chat starts with, or none when
+ * that model is not known. `updated` is the time of the write, absent with no
+ * stored list.
  */
-export type AgentOptions = { agent: ChatAgent; options: AcpObject[]; updated?: string };
+export type AgentOptions = {
+  agent: ChatAgent;
+  options: AcpObject[];
+  updated?: string;
+  /**
+   * The effort option that the agent sent with each model as the current
+   * model. The current value of an option is the default effort of the agent
+   * when the option offers it, else the value of the last session with that
+   * model. Absent when no model is known.
+   */
+  efforts?: AgentEffort[];
+};
+
+/**
+ * The effort option of one model, or `null` for a model that sent none. A
+ * list, not an object by model id: a model id is data of the agent, and a
+ * client that copies or compares objects deeply can lose a key such as
+ * `__proto__` or fail on `constructor`.
+ */
+export type AgentEffort = { model: string; option: AcpObject | null };
 
 /**
  * The `availableCommands` items of the last `available_commands_update` that a

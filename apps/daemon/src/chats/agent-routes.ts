@@ -2,15 +2,31 @@
 
 import type { AgentCommandsStore, AgentDefaultsStore, AgentOptionsEntry, AgentOptionsStore } from "@tasma/engine";
 import { isChatAgent, routes } from "@tasma/protocol";
-import type { AgentCommands, AgentOptions, ChatAgent, Success } from "@tasma/protocol";
+import type { AcpObject, AgentCommands, AgentOptions, ChatAgent, Success } from "@tasma/protocol";
 import { DaemonError } from "../http/failure.js";
 import type { RouteEntry } from "../http/router.js";
 import { assertNoQuery } from "../tasks/filter.js";
-import { startDefaults, startOptions } from "./options.js";
+import { isEffort, modelOf, startDefaults, startOptions } from "./options.js";
 
 function agentOf(name: string): ChatAgent {
   if (!isChatAgent(name)) throw new DaemonError("agent-unknown", `Tasma knows no agent "${name}"`);
   return name;
+}
+
+/**
+ * `options`, which hold the start model, with the effort option of that model:
+ * the one of the stored list when it is the model of that list, else the
+ * learned one, in the place of the stored one. A model id is data of the
+ * agent, so a name of an `Object.prototype` member is a plain key.
+ */
+function withStartEffort(options: AcpObject[], entry: AgentOptionsEntry): AcpObject[] {
+  const start = modelOf(options);
+  if (start === undefined || start === modelOf(entry.options)) return options;
+  const { efforts = {} } = entry;
+  const learned = Object.hasOwn(efforts, start) ? efforts[start] ?? null : null;
+  const place = options.findIndex(isEffort);
+  if (place === -1) return learned === null ? options : [...options, learned];
+  return learned === null ? options.toSpliced(place, 1) : options.with(place, learned);
 }
 
 /**
@@ -36,8 +52,14 @@ export function agentRoutes(parts: {
         parts.refresh(agent, entry);
         if (entry === undefined) return { data: { agent, options: [] }, diagnostics };
         const { defaults } = startDefaults(agent, entry.options, defaultsRead);
-        const options = startOptions(agent, entry.options, defaults);
-        return { data: { agent, options, updated: entry.updated }, diagnostics };
+        const started = withStartEffort(startOptions(agent, entry.options, defaults), entry);
+        const options = startOptions(agent, started, defaults);
+        const data: AgentOptions = { agent, options, updated: entry.updated };
+        if (entry.efforts !== undefined) {
+          data.efforts = Object.entries(entry.efforts).map(([model, option]) =>
+            ({ model, option: option === null ? null : startOptions(agent, [option], defaults)[0]! }));
+        }
+        return { data, diagnostics };
       },
     },
     {

@@ -32,6 +32,7 @@ export {
 export type {
   AcpObject,
   AgentCommands,
+  AgentEffort,
   AgentFallback,
   AgentOptions,
   AgentState,

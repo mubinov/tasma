@@ -52,6 +52,17 @@ export function offering<O extends AcpObject>(options: readonly O[], configId: s
   return valuesOf(option.options).includes(value) ? option : undefined;
 }
 
+/** The model of a list: the current value of its first select of category `model`. */
+export function modelOf(options: readonly AcpObject[]): string | undefined {
+  const value = options.find((option) => option.category === "model" && option.type === "select")?.currentValue;
+  return typeof value === "string" ? value : undefined;
+}
+
+/** Whether the option is an effort option. The first one of a list is the effort of its model. */
+export function isEffort(option: AcpObject): boolean {
+  return option.category === "thought_level";
+}
+
 /** Whether a default or a pick of the chat goes to the session: it is offered, not hidden, and not current. */
 export function wanted(agent: ChatAgent, options: readonly AcpObject[], configId: string, value: string): boolean {
   const option = offering(options, configId, value);
@@ -160,9 +171,17 @@ export type OptionFiles = {
   /**
    * Stores the options that a new session of the agent opened with, and
    * publishes `agent-options`. A failed write gives a line on stderr and
-   * publishes nothing. Resolves whether the write is done. Never rejects.
+   * publishes nothing. Then it runs `learn` over the options. Resolves whether
+   * the write of the options is done. Never rejects.
    */
   keep(agent: ChatAgent, options: SessionConfigOption[]): Promise<boolean>;
+  /**
+   * Stores the effort option of the model of a list of a session, or `null`
+   * with no effort option, and publishes `agent-options`, when it differs from
+   * the last value that this daemon wrote for that model. A list with no model
+   * stores nothing. A failed write gives a line on stderr. Never rejects.
+   */
+  learn(agent: ChatAgent, options: readonly AcpObject[]): Promise<void>;
   /**
    * Stores the command list of the agent for the project, and publishes
    * `agent-commands` when the list changed. A failed write gives a line on
@@ -205,7 +224,32 @@ export function optionFiles(options: {
     };
   }
 
+  /** The JSON of the effort that a write of this daemon holds or held, by the JSON of the agent and the model. */
+  const learned = new Map<string, string>();
+
+  async function learn(agent: ChatAgent, options: readonly AcpObject[]): Promise<void> {
+    const model = modelOf(options);
+    if (model === undefined) return;
+    const effort = options.find(isEffort) ?? null;
+    const key = JSON.stringify([agent, model]);
+    const value = JSON.stringify(effort);
+    if (learned.get(key) === value) return;
+    learned.set(key, value);
+    let wrote = false;
+    try {
+      wrote = await agentOptions.saveEffort(agent, model, effort);
+    } catch (error) {
+      fileLine(agentOptions.path, `the effort of ${agent} for the model ${model} is not saved: ${causeOf(error)}`);
+    }
+    if (wrote) {
+      publish?.({ kind: "agent-options", agent });
+    } else if (learned.get(key) === value) {
+      learned.delete(key);
+    }
+  }
+
   return {
+    learn,
     async defaultsOf(agent, options) {
       const read = await defaults.read();
       for (const diagnostic of read.diagnostics) fileLine(defaults.path, diagnostic.message);
@@ -217,14 +261,16 @@ export function optionFiles(options: {
     },
 
     async keep(agent, options) {
+      let kept = true;
       try {
         await agentOptions.save(agent, options);
       } catch (error) {
         fileLine(agentOptions.path, `the options of ${agent} are not saved: ${causeOf(error)}`);
-        return false;
+        kept = false;
       }
-      publish?.({ kind: "agent-options", agent });
-      return true;
+      if (kept) publish?.({ kind: "agent-options", agent });
+      await learn(agent, options);
+      return kept;
     },
 
     async keepCommands(tag, agent, commands) {

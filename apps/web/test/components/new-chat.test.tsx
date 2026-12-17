@@ -764,7 +764,7 @@ describe("a refused start", () => {
   });
 });
 
-describe("the Mode and Model pickers", () => {
+describe("the Mode, Model and Effort pickers", () => {
   const OPTIONS_PATH = "/agents/claude/options";
 
   const MODE = {
@@ -798,8 +798,10 @@ describe("the Mode and Model pickers", () => {
 
   const REFUSED = refusalReply(409, { kind: "daemon", code: "project-has-no-folder", message: "SAGA has no folder" });
 
-  function listReply(options: readonly object[] = [MODEL, MODE]) {
-    return successReply({ agent: "claude", options, updated: "2026-01-01T00:00:00.000Z" });
+  /** `efforts` gives the effort option of each model by model id. */
+  function listReply(options: readonly object[] = [MODEL, MODE], efforts?: Record<string, object | null>) {
+    const learned = efforts && { efforts: Object.entries(efforts).map(([model, option]) => ({ model, option })) };
+    return successReply({ agent: "claude", options, updated: "2026-01-01T00:00:00.000Z", ...learned });
   }
 
   function noOptionTriggers(): boolean {
@@ -1022,7 +1024,7 @@ describe("the Mode and Model pickers", () => {
       expect(trigger().hasAttribute("aria-keyshortcuts")).toBe(false);
     });
 
-    it("open Mode and Model from the message field and give the field back, and leave the Effort key to the page", async () => {
+    it("open Mode and Model from the message field and give the field back, and leave the Effort key to the page with no Effort picker", async () => {
       const { user } = await withList();
       expect(document.activeElement).toBe(field());
 
@@ -1074,6 +1076,212 @@ describe("the Mode and Model pickers", () => {
 
       await waitFor(() => {
         expect(document.activeElement).toBe(trigger("Model: Large"));
+      });
+    });
+  });
+
+  describe("the Effort picker", () => {
+    /** The models of the effort tests: Tiny sends no effort option. */
+    const MODELS = {
+      ...MODEL,
+      options: [{ value: "small", name: "Small" }, { value: "large", name: "Large" }, { value: "tiny", name: "Tiny" }],
+    };
+
+    function effort(current: string, values: readonly string[]) {
+      const names: Record<string, string> = { low: "Low", high: "High", max: "Max" };
+      return {
+        id: "effort",
+        name: "Effort",
+        category: "thought_level",
+        type: "select",
+        currentValue: current,
+        options: values.map((value) => ({ value, name: names[value] })),
+      };
+    }
+
+    const SMALL = effort("low", ["low", "high"]);
+
+    const EFFORTS = { small: SMALL, large: effort("high", ["low", "high", "max"]), tiny: null };
+
+    function effortReply(start = SMALL, efforts: Record<string, object | null> = EFFORTS) {
+      return listReply([MODELS, MODE, start], efforts);
+    }
+
+    async function withEffort(replies: Record<string, TransportReply | Promise<TransportReply>> = {}) {
+      const opened = await open(WITH_PROJECT, startDaemon({ [OPTIONS_PATH]: effortReply(), ...replies }));
+      await findTrigger("Low effort");
+      return opened;
+    }
+
+    function noEffortTrigger(): boolean {
+      return within(region()).queryByRole("button", { name: / effort$/ }) === null;
+    }
+
+    it("shows Effort after Model with the effort of the start model, and offers its values", async () => {
+      const { user } = await withEffort();
+
+      const effortTrigger = trigger("Low effort");
+      expect(trigger("Model: Small").compareDocumentPosition(effortTrigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(effortTrigger.getAttribute("aria-keyshortcuts")).toBe("Meta+Shift+E");
+      await user.click(effortTrigger);
+      const menu = await screen.findByRole("menu", { name: "Effort" });
+      expect(within(menu).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Low", "High"]);
+    });
+
+    it("changes the Effort picker at a model pick and says the effort, and the start sends the model alone", async () => {
+      const { user, stub } = await withEffort();
+
+      await pickValue(user, /^Model: /, "Large");
+      await frame();
+
+      expect(trigger("High effort")).toBeTruthy();
+      expect(words("Effort: High.")).toHaveLength(1);
+      await user.click(trigger("High effort"));
+      const menu = await screen.findByRole("menu", { name: "Effort" });
+      expect(within(menu).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Low", "High", "Max"]);
+      await user.keyboard("{Escape}");
+      await user.type(field(), "Plan the release{Enter}");
+      await waitFor(() => {
+        expect(startBody(stub)).toEqual({ text: "Plan the release", client: CHAT_CLIENT, options: { model: "large" } });
+      });
+    });
+
+    it("removes the Effort picker at a pick of a model with no effort, says it one time, and the chat starts", async () => {
+      const { user, stub } = await withEffort();
+
+      await pickValue(user, /^Model: /, "Tiny");
+      await frame();
+
+      expect(noEffortTrigger()).toBe(true);
+      expect(words("Effort is not offered anymore.")).toHaveLength(1);
+      await user.type(field(), "Plan the release{Enter}");
+      await waitFor(() => {
+        expect(startBody(stub)).toEqual({ text: "Plan the release", client: CHAT_CLIENT, options: { model: "tiny" } });
+      });
+    });
+
+    it("sends a picked effort, also when it is the shown value", async () => {
+      const { user, stub } = await withEffort();
+
+      await pickValue(user, / effort$/, "Low");
+      await user.type(field(), "Plan the release{Enter}");
+
+      await waitFor(() => {
+        expect(startBody(stub)).toEqual({ text: "Plan the release", client: CHAT_CLIENT, options: { effort: "low" } });
+      });
+    });
+
+    it("drops a picked effort that the picked model does not offer, and says it", async () => {
+      const { user, stub } = await withEffort();
+      await pickValue(user, /^Model: /, "Large");
+      await pickValue(user, / effort$/, "Max");
+
+      await pickValue(user, /^Model: /, "Small");
+      await frame();
+
+      expect(trigger("Low effort")).toBeTruthy();
+      expect(words("Max is not offered anymore. Effort: Low.")).toHaveLength(1);
+      await user.type(field(), "Plan the release{Enter}");
+      await waitFor(() => {
+        expect(startBody(stub)).toEqual({ text: "Plan the release", client: CHAT_CLIENT });
+      });
+    });
+
+    it("gives the focus of an Effort trigger that a new list removes to the Model trigger before it", async () => {
+      const { stub } = await withEffort();
+      act(() => {
+        trigger("Low effort").focus();
+      });
+
+      await changeList(stub, listReply([MODELS, MODE], { ...EFFORTS, small: null }));
+
+      await waitFor(() => {
+        expect(noEffortTrigger()).toBe(true);
+      });
+      expect(document.activeElement).toBe(trigger("Model: Small"));
+    });
+
+    it("gives the focus of an open Effort menu that a new list removes to the Model trigger before it", async () => {
+      const { user, stub } = await withEffort();
+      await user.click(trigger("Low effort"));
+      await screen.findByRole("menu", { name: "Effort" });
+
+      await changeList(stub, listReply([MODELS, MODE], { ...EFFORTS, small: null }));
+
+      await menuClosed();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(trigger("Model: Small"));
+      });
+    });
+
+    it("keeps an open Effort menu open when a new list changes only the current value", async () => {
+      const { user, stub } = await withEffort();
+      await user.click(trigger("Low effort"));
+      const menu = await screen.findByRole("menu", { name: "Effort" });
+
+      await changeList(stub, effortReply(effort("high", ["low", "high"])));
+      await findTrigger("High effort");
+
+      expect(screen.getByRole("menu", { name: "Effort" })).toBe(menu);
+      expect(menu.contains(document.activeElement)).toBe(true);
+    });
+
+    it("updates the pickers after a new list whose efforts have the model ids constructor and __proto__", async () => {
+      const models = {
+        ...MODELS,
+        options: [...MODELS.options, { value: "constructor", name: "Odd" }, { value: "__proto__", name: "Proto" }],
+      };
+      // `Object.fromEntries` gives an own key `__proto__`; an object literal sets the prototype.
+      const oddReply = (start: object) => listReply([models, MODE, start], Object.fromEntries([
+        ["small", start],
+        ["constructor", null],
+        ["__proto__", effort("max", ["low", "max"])],
+      ]));
+      const { user, stub } = await open(WITH_PROJECT, startDaemon({ [OPTIONS_PATH]: oddReply(SMALL) }));
+      await findTrigger("Low effort");
+
+      await changeList(stub, oddReply(effort("high", ["low", "high"])));
+      await findTrigger("High effort");
+      await pickValue(user, /^Model: /, "Proto");
+      expect(trigger("Max effort")).toBeTruthy();
+      await pickValue(user, /^Model: /, "Odd");
+
+      expect(noEffortTrigger()).toBe(true);
+    });
+
+    describe("and their keys", () => {
+      beforeEach(() => {
+        stubHitTest(() => null);
+      });
+
+      it("open Effort from the message field and give the field back", async () => {
+        const { user } = await withEffort();
+        expect(document.activeElement).toBe(field());
+
+        expect(pressPickerKey("E")).toBe(false);
+        await focusedInMenu("Effort", "Low");
+        await user.keyboard("{ArrowDown}{Enter}");
+        await menuClosed();
+
+        expect(document.activeElement).toBe(field());
+        expect(trigger("High effort")).toBeTruthy();
+      });
+
+      it("give the focus to the Model trigger after a pick in the Model menu that the key opened from Effort removes Effort", async () => {
+        const { user } = await withEffort();
+        act(() => {
+          trigger("Low effort").focus();
+        });
+
+        expect(pressPickerKey("I")).toBe(false);
+        await focusedInMenu("Model", "Small");
+        await user.click(screen.getByRole("menuitemradio", { name: "Tiny" }));
+        await menuClosed();
+
+        expect(noEffortTrigger()).toBe(true);
+        await waitFor(() => {
+          expect(document.activeElement).toBe(trigger("Model: Tiny"));
+        });
       });
     });
   });
@@ -1316,20 +1524,30 @@ describe("the Agent picker", () => {
     expect(document.activeElement).toBe(trigger("Agent: Codex"));
   });
 
-  it("shows no Effort picker for a list with an effort option", async () => {
-    const { stub } = await open(WITH_PROJECT, agentDaemon([CLAUDE, CODEX], fullReply([CLAUDE, CODEX])));
-    await findTrigger("Model: Default");
-    stub.replies["/agents/codex/options"] = successReply({
-      agent: "codex",
-      options: [modelOption("model-b"), codexEffortOption("high")],
-      updated: UPDATED,
+  it("shows the Effort picker of Codex last, and takes Project, Agent, Mode, Model and Effort in this order after Send", async () => {
+    const { user } = await open(WITH_PROJECT, startDaemon({
+      "/setup?mode=start": successReply(startOf(setupStatus({ agents: [CLAUDE, CODEX] }))),
+      [FULL]: fullReply([CLAUDE, CODEX], "codex"),
+      "/agents/codex/options": successReply({
+        agent: "codex",
+        options: [codexEffortOption("high"), modeOption("agent", CODEX_MODES), modelOption("model-b")],
+        updated: UPDATED,
+        efforts: [{ model: "model-b", option: codexEffortOption("high") }],
+      }),
+    }));
+    await findTrigger("High effort");
+    await user.type(field(), "Plan");
+    act(() => {
+      sendButton().focus();
     });
 
-    stub.replies[FULL] = fullReply([CLAUDE, CODEX], "codex");
-    await stub.send([{ kind: "config" }]);
+    const reached: (string | null)[] = [];
+    for (let step = 0; step < 5; step += 1) {
+      await user.tab();
+      reached.push(document.activeElement!.getAttribute("aria-label"));
+    }
 
-    await findTrigger("Model: Model B");
-    expect(queryTrigger(/effort/i)).toBeNull();
+    expect(reached).toEqual(["Project: Saga SAGA", "Agent: Codex", "Auto review mode", "Model: Model B", "High effort"]);
   });
 
   it("shows the lists of Codex at a pick of Codex, and sends codex and no pick of Claude", async () => {

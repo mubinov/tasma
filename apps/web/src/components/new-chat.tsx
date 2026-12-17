@@ -39,7 +39,7 @@ import { useComposerVoice, type ComposerVoice } from "../lib/use-composer-voice"
 import { useFocusLost } from "../lib/use-focus-lost";
 import { useMentionInput, type MentionInput } from "../lib/use-mention-input";
 import { useNewChatAgent } from "../lib/use-new-chat-agent";
-import { useNewChatOptionPicks, type DroppedPicks, type NewChatOption } from "../lib/use-new-chat-option-picks";
+import { useNewChatOptionPicks, type NewChatOption, type SpokenWords } from "../lib/use-new-chat-option-picks";
 import { usePendingFocus } from "../lib/use-pending-focus";
 import { projectChatStartFailure } from "../lib/write-failure";
 import { NEW_CHAT_DRAFT } from "../store/chat-drafts";
@@ -86,16 +86,17 @@ type NewChatExtras = {
   /** The agents of the Agent picker. Empty when the picker does not show. */
   agentChoices: readonly ChatAgent[];
   onAgentPick: (agent: ChatAgent) => void;
-  /** The words for the last change of the agent that the user did not make. The slot says them as it says `dropped`. */
+  /** The words for the last change of the agent that the user did not make. The slot says them as it says `spoken`. */
   moved: { words: string } | null;
   options: readonly NewChatOption[];
   onOptionPick: (option: NewChatOption, value: string) => void;
   /**
-   * The picks that the last change of the list dropped. The slot says them
-   * after it renders the line, so after the focus leaves a menu that the
-   * change removed.
+   * The words of the option pickers: the picks that the last change of the
+   * list dropped, or the effort after a model pick. The slot says them after
+   * it renders the line, so after the focus leaves a menu that the change
+   * removed.
    */
-  dropped: DroppedPicks | null;
+  spoken: SpokenWords | null;
   /** The `/` menu of the agent of the lists in the selected project. `available` is false while there is no list. */
   commands: SlashCommandInput & { available: boolean };
   /** The `@` menu of the tasks of the selected project. */
@@ -198,7 +199,7 @@ function NewChatComposerBelow(): ReactNode {
     moved,
     options,
     onOptionPick,
-    dropped,
+    spoken,
   } = useAuiState((s) => s.thread.extras) as NewChatExtras;
   const pickerLost = pickerFocusLost(onLineLost);
 
@@ -209,10 +210,10 @@ function NewChatComposerBelow(): ReactNode {
   }, [moved]);
 
   useEffect(() => {
-    for (const one of dropped?.words ?? []) {
+    for (const one of spoken?.words ?? []) {
       useNoticeStore.getState().announce(one);
     }
-  }, [dropped]);
+  }, [spoken]);
 
   return (
     <>
@@ -251,6 +252,7 @@ function NewChatComposerBelow(): ReactNode {
               option={option.shown}
               hidden={option.hidden}
               waiting={waiting}
+              pickShown={option.pickShown}
               onPick={(value) => {
                 onOptionPick(option, value);
               }}
@@ -364,9 +366,10 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
     { ...agentOptionsQuery(client, agent ?? "claude"), enabled: agent !== undefined },
     queryClient,
   );
-  const { options, dropped, changed, pick } = useNewChatOptionPicks({
+  const { options, spoken, changed, pick } = useNewChatOptionPicks({
     agent,
     configOptions: agent === undefined ? undefined : agentOptions?.data.options,
+    efforts: agent === undefined ? undefined : agentOptions?.data.efforts,
     sent: pending === undefined ? null : (pending.start.options ?? {}),
   });
   const listsKnown = selected !== null && agent !== undefined;
@@ -405,7 +408,7 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
     moved,
     options,
     onOptionPick: pick,
-    dropped,
+    spoken,
     commands: {
       agent: commandsAgent,
       commands: chatCommands(commandList ?? []),

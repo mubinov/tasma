@@ -23,9 +23,16 @@ const DEFAULTS_PATH = "/home/alice/.tasma/agent-defaults.json";
 
 const OPTIONS_PATH = "/home/alice/.tasma/agent-options.json";
 
-/** A store of the options that keeps each saved list in `kept`, or rejects each save with `failure`. */
-function optionsStore(failure?: Error) {
+type EffortWrite = { agent: string; model: string; option: Record<string, unknown> | null };
+
+/**
+ * A store of the options that keeps each saved list in `kept`, or rejects each
+ * save with `failure`, and keeps each effort write in `learned`, which
+ * `saveEffort` answers.
+ */
+function optionsStore(failure?: Error, saveEffort: (write: EffortWrite) => Promise<boolean> = async () => true) {
   const kept: { agent: string; options: readonly Record<string, unknown>[] }[] = [];
+  const learned: EffortWrite[] = [];
   const store: AgentOptionsStore = {
     path: OPTIONS_PATH,
     read: async () => ({ lists: {}, diagnostics: [] }),
@@ -33,8 +40,24 @@ function optionsStore(failure?: Error) {
       if (failure !== undefined) throw failure;
       kept.push({ agent, options });
     },
+    saveEffort: (agent, model, option) => {
+      learned.push({ agent, model, option });
+      return saveEffort({ agent, model, option });
+    },
   };
-  return { store, kept };
+  return { store, kept, learned };
+}
+
+/** The effort option as Claude sends it. */
+function effortOption(current = "high"): SessionConfigOption {
+  return {
+    id: "effort",
+    name: "Effort",
+    category: "thought_level",
+    type: "select",
+    currentValue: current,
+    options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }],
+  };
 }
 
 const COMMANDS = [{ name: "review", description: "Review the changes" }];
@@ -62,7 +85,7 @@ function filesOver(
 ) {
   const lines: string[] = [];
   const published: FeedEvent[] = [];
-  const { store, kept } = optionsStore();
+  const { store, kept, learned } = optionsStore();
   const files = optionFiles({
     defaults: { path: DEFAULTS_PATH, read: async () => read, save: async () => undefined, ...stores.defaults },
     agentOptions: stores.agentOptions ?? store,
@@ -70,7 +93,7 @@ function filesOver(
     stderr: { write: (line: string) => lines.push(line) },
     publish: (event) => published.push(event),
   });
-  return { files, lines, published, kept };
+  return { files, lines, published, kept, learned };
 }
 
 /** A chat of claude whose record takes every write. */
@@ -297,8 +320,17 @@ describe("keep", () => {
     await expect(files.keep("claude", OPTIONS)).resolves.toBe(true);
 
     expect(kept).toEqual([{ agent: "claude", options: OPTIONS }]);
-    expect(published).toEqual([{ kind: "agent-options", agent: "claude" }]);
+    expect(published).toEqual([{ kind: "agent-options", agent: "claude" }, { kind: "agent-options", agent: "claude" }]);
     expect(lines).toEqual([]);
+  });
+
+  it("learns the effort of the model of the options after it saves them", async () => {
+    const { files, kept, learned } = filesOver(saved({}));
+
+    await files.keep("claude", [...OPTIONS, effortOption()]);
+
+    expect(kept).toHaveLength(1);
+    expect(learned).toEqual([{ agent: "claude", model: "small", option: effortOption() }]);
   });
 
   it("writes one line on stderr for a write that fails, publishes nothing, and resolves false", async () => {
@@ -309,6 +341,120 @@ describe("keep", () => {
 
     expect(lines).toEqual([`tasma-daemon: ${OPTIONS_PATH}: the options of codex are not saved: EACCES: permission denied\n`]);
     expect(published).toEqual([]);
+  });
+});
+
+describe("learn", () => {
+  /** The files over a store of the options whose effort writes `saveEffort` answers. */
+  function learning(saveEffort?: (write: EffortWrite) => Promise<boolean>) {
+    const { store, learned } = optionsStore(undefined, saveEffort);
+    return { ...filesOver(saved({}), { agentOptions: store }), learned };
+  }
+
+  it("writes the effort option of the current model and publishes agent-options", async () => {
+    const { files, learned, published, lines } = learning();
+
+    await files.learn("claude", [modeOption(), modelOption("large"), effortOption("low")]);
+
+    expect(learned).toEqual([{ agent: "claude", model: "large", option: effortOption("low") }]);
+    expect(published).toEqual([{ kind: "agent-options", agent: "claude" }]);
+    expect(lines).toEqual([]);
+  });
+
+  it("takes the first select of category model and the first option of category thought_level", async () => {
+    const { files, learned } = learning();
+    const other = { ...effortOption(), id: "effort-2" };
+
+    await files.learn("codex", [
+      { id: "speed", name: "Speed", category: "model", type: "boolean", currentValue: false },
+      modelOption("large"),
+      { ...modelOption("small"), id: "model-2" },
+      effortOption(),
+      other,
+    ]);
+
+    expect(learned).toEqual([{ agent: "codex", model: "large", option: effortOption() }]);
+  });
+
+  it("writes null for a model with no effort option", async () => {
+    const { files, learned } = learning();
+
+    await files.learn("claude", OPTIONS);
+
+    expect(learned).toEqual([{ agent: "claude", model: "small", option: null }]);
+  });
+
+  it("learns nothing from a list with no model option", async () => {
+    const { files, learned, published } = learning();
+
+    await files.learn("claude", [modeOption(), effortOption()]);
+
+    expect(learned).toEqual([]);
+    expect(published).toEqual([]);
+  });
+
+  it("writes only a value that differs from the last value that it wrote for the agent and the model", async () => {
+    const { files, learned, published } = learning();
+
+    await files.learn("claude", [modelOption("large"), effortOption("high")]);
+    await files.learn("claude", [modeOption("plan"), modelOption("large"), effortOption("high")]);
+    await files.learn("claude", [modelOption("large"), effortOption("low")]);
+    await files.learn("codex", [modelOption("large"), effortOption("low")]);
+    await files.learn("claude", [modelOption("small"), effortOption("low")]);
+
+    expect(learned.map(({ agent, model, option }) => [agent, model, option?.currentValue])).toEqual([
+      ["claude", "large", "high"],
+      ["claude", "large", "low"],
+      ["codex", "large", "low"],
+      ["claude", "small", "low"],
+    ]);
+    expect(published).toHaveLength(4);
+  });
+
+  it("tries again at the next list after a write that wrote nothing, and publishes nothing for it", async () => {
+    const answers = [false, true];
+    const { files, learned, published } = learning(async () => answers.shift()!);
+
+    await files.learn("claude", [modelOption("large"), effortOption()]);
+    expect(published).toEqual([]);
+
+    await files.learn("claude", [modelOption("large"), effortOption()]);
+    expect(learned).toHaveLength(2);
+    expect(published).toEqual([{ kind: "agent-options", agent: "claude" }]);
+  });
+
+  it("writes one line on stderr for a write that fails, publishes nothing, resolves, and tries again at the next list", async () => {
+    let fail = true;
+    const { files, learned, published, lines } = learning(async () => {
+      if (fail) throw new Error("EACCES: permission denied");
+      return true;
+    });
+
+    await expect(files.learn("claude", [modelOption("large"), effortOption()])).resolves.toBeUndefined();
+    expect(lines).toEqual([`tasma-daemon: ${OPTIONS_PATH}: the effort of claude for the model large is not saved: EACCES: permission denied\n`]);
+    expect(published).toEqual([]);
+
+    fail = false;
+    await files.learn("claude", [modelOption("large"), effortOption()]);
+    expect(learned).toHaveLength(2);
+    expect(published).toEqual([{ kind: "agent-options", agent: "claude" }]);
+  });
+
+  it("compares a list that comes during a write with the value of that write", async () => {
+    const writes: ((wrote: boolean) => void)[] = [];
+    const { files, learned } = learning(() => new Promise((resolve) => writes.push(resolve)));
+
+    const first = files.learn("claude", [modelOption("large"), effortOption("high")]);
+    const same = files.learn("claude", [modelOption("large"), effortOption("high")]);
+    const other = files.learn("claude", [modelOption("large"), effortOption("low")]);
+    expect(learned.map(({ option }) => option?.currentValue)).toEqual(["high", "low"]);
+
+    writes[0]!(false);
+    writes[1]!(true);
+    await Promise.all([first, same, other]);
+    await files.learn("claude", [modelOption("large"), effortOption("low")]);
+
+    expect(learned).toHaveLength(2);
   });
 });
 

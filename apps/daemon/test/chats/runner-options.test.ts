@@ -1546,6 +1546,10 @@ describe("the stored options of an agent", () => {
     return JSON.parse(await readFile(optionsFile(root), "utf8"));
   }
 
+  async function storedEfforts(root: string): Promise<unknown> {
+    return (await storedOptions(root) as { claude: { efforts: unknown } }).claude.efforts;
+  }
+
   it("are the list of a new session as it opened, before the defaults apply, and their write publishes agent-options", async () => {
     const { script, seen } = recording();
     const { runner, root, feed, errors } = await world({ script });
@@ -1553,12 +1557,81 @@ describe("the stored options of an agent", () => {
 
     const live = await runner.start(START);
     await logUntil(live, "turn-end");
-    await until(() => optionEvents(feed).length === 1, "the options are stored");
+    await runner.close();
 
     expect(seen).toEqual(["model=large", "mode=auto", `prompt ${START.text}`]);
-    expect(await storedOptions(root)).toEqual({ claude: { options: OPTIONS, updated: expect.any(String) as string } });
-    expect(optionEvents(feed)).toEqual([{ kind: "agent-options", agent: "claude" }]);
+    expect(await storedOptions(root)).toEqual({
+      claude: { options: OPTIONS, updated: expect.any(String) as string, efforts: { small: null, large: null } },
+    });
+    // The list, the model of the list, and the model of the default.
+    expect(optionEvents(feed)).toEqual(Array(3).fill({ kind: "agent-options", agent: "claude" }));
     expect(errors).toEqual([]);
+  });
+
+  it("teach the effort of the model at the open of a new session", async () => {
+    const { runner, root } = await world({ script: { configOptions: [modeOption(), modelOption(), EFFORT] } });
+    await plantDefaults(root, SAVED_MANUAL);
+
+    const live = await runner.start(START);
+    await logUntil(live, "turn-end");
+    await runner.close();
+
+    expect(await storedEfforts(root)).toEqual({ small: EFFORT });
+  });
+
+  it("teach the effort of the model at the open of a resumed session", async () => {
+    const resumed = [modeOption(), modelOption("large"), { ...EFFORT, currentValue: "high" }];
+    const { runner, root, live } = await stopped({
+      script: { configOptions: OPTIONS, resume: async () => ({ configOptions: resumed }) },
+    });
+
+    await runner.message(live, NEXT);
+    await logUntil(live, "turn-end");
+    await runner.close();
+
+    expect(await storedEfforts(root)).toEqual({ small: null, large: resumed[2] });
+  });
+
+  it("teach the effort of the model after the answer of a set", async () => {
+    const { runner, root, live } = await stopped({ script: { configOptions: [modeOption(), modelOption(), EFFORT] } });
+
+    await runner.setOption(live, { configId: "model", value: "large", client: "web" });
+    await runner.close();
+
+    expect(await storedEfforts(root)).toEqual({ small: EFFORT, large: EFFORT });
+  });
+
+  it("teach the effort of the model after an update of the agent, and close() waits for the write", async () => {
+    const held = gate();
+    const learned: unknown[] = [];
+    const sent = [modeOption(), modelOption("large"), EFFORT];
+    const { runner } = await world({
+      script: {
+        configOptions: OPTIONS,
+        async prompt(_params, agent) {
+          await agent.update({ sessionUpdate: "config_option_update", configOptions: sent });
+          return { stopReason: "end_turn" };
+        },
+      },
+      agentOptions: {
+        path: "/srv/tree/agent-options.json",
+        read: async () => ({ lists: {}, diagnostics: [] }),
+        save: async () => undefined,
+        async saveEffort(...args) {
+          if (args[1] === "large") await held.opened;
+          learned.push(args);
+          return true;
+        },
+      },
+    });
+    const live = await runner.start(START);
+    await logUntil(live, "turn-end");
+
+    const closed = runner.close().then(() => learned.push("closed"));
+    setTimeout(held.open, 50);
+    await closed;
+
+    expect(learned).toEqual([["claude", "small", null], ["claude", "large", EFFORT], "closed"]);
   });
 
   it("are an empty list for a new session with no options", async () => {
@@ -1571,11 +1644,11 @@ describe("the stored options of an agent", () => {
     expect(await storedOptions(root)).toEqual({ claude: { options: [], updated: expect.any(String) as string } });
   });
 
-  it("are not written by a resumed session", async () => {
+  it("are not written by a resumed session, nor is the effort that this daemon wrote for its model", async () => {
     const { runner, root, feed, processes } = await world({ script: { configOptions: OPTIONS } });
     const live = await runner.start(START);
     await logUntil(live, "turn-end");
-    await until(() => optionEvents(feed).length === 1, "the options are stored");
+    await until(() => optionEvents(feed).length === 2, "the options and the effort of the model are stored");
     const before = await readFile(optionsFile(root), "utf8");
     await runner.stop(live);
 
@@ -1584,7 +1657,7 @@ describe("the stored options of an agent", () => {
     await runner.close();
 
     expect(processes[1]?.resumes).toHaveLength(1);
-    expect(optionEvents(feed)).toHaveLength(1);
+    expect(optionEvents(feed)).toHaveLength(2);
     await expect(readFile(optionsFile(root), "utf8")).resolves.toBe(before);
   });
 
@@ -1616,6 +1689,7 @@ describe("the stored options of an agent", () => {
           await held.opened;
           order.push("written");
         },
+        saveEffort: async () => true,
       },
     });
     const live = await runner.start(START);
@@ -1632,11 +1706,13 @@ describe("the stored options of an agent", () => {
     const { runner, root, feed, processes, workParent, errors } = await world({ script: { configOptions: OPTIONS } });
 
     runner.refreshOptions("claude", undefined);
-    await until(() => optionEvents(feed).length === 1, "the options are stored");
+    await until(() => optionEvents(feed).length === 2, "the options and the effort of the model are stored");
 
     const folder = join(await realpath(workParent), "tasma-options-claude");
     expect(processes[0]?.newSession).toEqual({ cwd: folder, mcpServers: [], _meta: OPTIONS_META });
-    expect(await storedOptions(root)).toEqual({ claude: { options: OPTIONS, updated: expect.any(String) as string } });
+    expect(await storedOptions(root)).toEqual({
+      claude: { options: OPTIONS, updated: expect.any(String) as string, efforts: { small: null } },
+    });
     await until(() => !existsSync(folder), "the work folder is removed");
     expect(errors).toEqual([]);
   });
@@ -1663,15 +1739,15 @@ describe("the stored options of an agent", () => {
     await plantDefaults(root, SAVED_MANUAL);
     const live = await runner.start(START);
     await logUntil(live, "turn-end");
-    await until(() => optionEvents(feed).length === 1, "the options are stored");
+    await until(() => optionEvents(feed).length === 2, "the options and the effort of the model are stored");
 
     await runner.setOption(live, { ...PICK, value: "bypassPermissions" });
 
-    expect(optionEvents(feed)).toHaveLength(1);
+    expect(optionEvents(feed)).toHaveLength(2);
 
     await runner.setOption(live, PICK);
 
-    expect(optionEvents(feed)).toHaveLength(2);
+    expect(optionEvents(feed)).toHaveLength(3);
   });
 });
 

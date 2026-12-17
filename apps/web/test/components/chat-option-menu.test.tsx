@@ -591,6 +591,16 @@ describe("picking a value", () => {
     });
   });
 
+  it("calls back once with the checked value when a pick of the shown value counts", async () => {
+    const onPick = vi.fn();
+    renderMenu({ onPick, pickShown: true });
+    const { user, menu } = await openMenu();
+
+    await user.click(within(menu).getByRole("menuitemradio", { name: "Accept edits" }));
+
+    expect(onPick.mock.calls).toEqual([["acceptEdits"]]);
+  });
+
   it("opens, moves and picks from the keyboard, and gives focus back to the trigger", async () => {
     const onPick = vi.fn();
     renderMenu({ onPick });

@@ -36,7 +36,6 @@ import {
   chatToolStatus,
   isChatMissing,
   messageFiles,
-  newChatPickerOptions,
   pickerGoneWords,
   pickerLabel,
   pickerText,
@@ -879,14 +878,6 @@ describe("chatPickerOptions", () => {
       expect.objectContaining({ id: "model", current: "default" }),
       expect.objectContaining({ id: "effort", current: "low" }),
     ]);
-  });
-});
-
-describe("newChatPickerOptions", () => {
-  it("gives the mode, then the model, and no effort", () => {
-    const view = fold(chatEntries([optionsUpdate(effortOption("low"), modelOption("default"), modeOption("auto"))]));
-
-    expect(newChatPickerOptions(view).map(({ id }) => id)).toEqual(["mode", "model"]);
   });
 });
 

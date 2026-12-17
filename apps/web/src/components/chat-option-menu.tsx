@@ -145,6 +145,8 @@ type ChatOptionMenuProps = {
   pending?: string | undefined;
   /** While true, the trigger is `aria-disabled` and the menu does not open. */
   waiting?: boolean;
+  /** While true, a pick of the shown value also reaches `onPick`. */
+  pickShown?: boolean;
   onPick: (value: string) => void;
   onFocusLost: PickerFocusLost;
 };
@@ -155,7 +157,7 @@ type ChatOptionMenuProps = {
  * The wait for a pick stands in the trigger's own name, as in `PropertyMenu`.
  */
 export function ChatOptionMenu(
-  { picker, option, hidden, pending, waiting = false, onPick, onFocusLost }: ChatOptionMenuProps,
+  { picker, option, hidden, pending, waiting = false, pickShown = false, onPick, onFocusLost }: ChatOptionMenuProps,
 ): ReactNode {
   const itemId = useId();
   const loading = option === null;
@@ -178,7 +180,7 @@ export function ChatOptionMenu(
       <Menu.RadioGroup
         value={shown}
         onValueChange={(next: string) => {
-          if (next !== shown) {
+          if (pickShown || next !== shown) {
             onPick(next);
           }
         }}

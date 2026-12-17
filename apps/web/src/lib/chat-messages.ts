@@ -410,19 +410,12 @@ export const AGENT_PICKER: Picker = { name: "Agent" };
 
 export const SELECT_PROJECT = "Select a project";
 
-function pickerOptions(view: Pick<ChatView, "options">, categories: readonly PickerCategory[]): PickerOption[] {
-  return categories.flatMap((category) =>
-    view.options.find((option): option is PickerOption => option.category === category) ?? []);
-}
+const PICKER_CATEGORIES: readonly PickerCategory[] = ["mode", "model", "thought_level"];
 
-/** The options of the picker line of an open chat: the first of each category, in the order mode, model, effort. */
+/** The options of the picker line: the first of each category, in the order mode, model, effort. */
 export function chatPickerOptions(view: Pick<ChatView, "options">): PickerOption[] {
-  return pickerOptions(view, ["mode", "model", "thought_level"]);
-}
-
-/** The options of the picker line of New chat: the first mode, then the first model. */
-export function newChatPickerOptions(view: Pick<ChatView, "options">): PickerOption[] {
-  return pickerOptions(view, ["mode", "model"]);
+  return PICKER_CATEGORIES.flatMap((category) =>
+    view.options.find((option): option is PickerOption => option.category === category) ?? []);
 }
 
 export function chatPicker(category: PickerCategory): Picker {

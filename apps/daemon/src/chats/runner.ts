@@ -565,7 +565,7 @@ export function createChatRunner(options: {
   const promptBudget = options.promptBudget ?? PROMPT_BUDGET;
   const readStored = options.readAttachment ?? readAttachment;
   const files = optionFiles({ root, defaults, agentOptions, agentCommands, stderr, publish });
-  /** The writes of the options of a new session and of the commands of a chat that have not ended. */
+  /** The writes of the options of a new session, of an effort and of the commands of a chat that have not ended. */
   const keeping = new Set<Promise<unknown>>();
   const runs = new Map<AnyLiveChat, Run>();
   /** Every agent process that has not exited, also of a chat that no longer runs, with its run. */
@@ -978,7 +978,9 @@ export function createChatRunner(options: {
         run.idle?.touch();
         run.background?.note(update);
         const signal = run.limitWatch?.update?.(update);
-        run.options = foldOptions(run.options, update);
+        const folded = foldOptions(run.options, update);
+        if (folded !== run.options) learn(run.live.chat.agent, folded);
+        run.options = folded;
         const ownTurnPossible = !run.turning && run.background?.ownTurnEnded !== undefined;
         if (ownTurnPossible && !run.settingOption && OWN_TURN_OUTPUT.has(update.sessionUpdate)) {
           run.outputs += 1;
@@ -1073,7 +1075,9 @@ export function createChatRunner(options: {
     } finally {
       run.settingOption = false;
     }
-    if (!run.quiet) await append(run, optionsEvent(run.options));
+    if (run.quiet) return undefined;
+    learn(run.live.chat.agent, run.options);
+    await append(run, optionsEvent(run.options));
     return undefined;
   }
 
@@ -1116,23 +1120,25 @@ export function createChatRunner(options: {
     return true;
   }
 
-  /** Stores the options of a new session. The chat does not wait for the write; `close()` does. */
-  function keep(agent: ChatAgent, configOptions: SessionConfigOption[]): void {
-    const write: Promise<unknown> = files.keep(agent, configOptions).finally(() => keeping.delete(write));
-    keeping.add(write);
+  /** The chat does not wait for a write of a file of the options or the commands; `close()` does. */
+  function track(write: Promise<unknown>): void {
+    const tracked: Promise<unknown> = write.finally(() => keeping.delete(tracked));
+    keeping.add(tracked);
   }
 
-  /**
-   * Stores the command list of the agent for the project of the chat, in the
-   * turns of the chat. The chat does not wait for the write; `close()` does.
-   */
+  /** Stores the options of a new session, and learns the effort of its model. */
+  function keep(agent: ChatAgent, configOptions: SessionConfigOption[]): void {
+    track(files.keep(agent, configOptions));
+  }
+
+  function learn(agent: ChatAgent, configOptions: SessionConfigOption[]): void {
+    track(files.learn(agent, configOptions));
+  }
+
+  /** Stores the command list of the agent for the project of the chat, in the turns of the chat. */
   function keepCommands(run: Run, commands: Record<string, unknown>[]): void {
     const { live } = run;
-    const write: Promise<unknown> = live
-      .inTurns((tag) => files.keepCommands(tag, live.chat.agent, commands))
-      .catch(() => undefined)
-      .finally(() => keeping.delete(write));
-    keeping.add(write);
+    track(live.inTurns((tag) => files.keepCommands(tag, live.chat.agent, commands)).catch(() => undefined));
   }
 
   /**
@@ -1149,7 +1155,11 @@ export function createChatRunner(options: {
     const { live } = run;
     const { agent } = live.chat;
     run.options = session.configOptions;
-    if (created) keep(agent, run.options);
+    if (created) {
+      keep(agent, run.options);
+    } else {
+      learn(agent, run.options);
+    }
     if (run.options.length > 0) await append(run, optionsEvent(run.options));
     const defaults = created && run.options.length > 0 ? await files.defaultsOf(agent, run.options) : {};
     const plan = applyPlan(run.options, { defaults, chosen: live.chat.options ?? {}, waiting: run.waiting });

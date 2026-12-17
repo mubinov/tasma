@@ -163,6 +163,151 @@ describe("GET /agents/{agent}/options", () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
+  describe("the effort of the start model", () => {
+    function effortOption(current: string, values = ["low", "high"]) {
+      return {
+        id: "effort",
+        name: "Effort",
+        category: "thought_level",
+        type: "select",
+        currentValue: current,
+        options: values.map((value) => ({ value, name: value })),
+      };
+    }
+
+    const LARGE = effortOption("medium", ["low", "medium", "high"]);
+
+    async function answered(server: Awaited<ReturnType<typeof serving>>["server"]) {
+      return (await success<AgentOptions>(await get(server, "/agents/claude/options"))).data;
+    }
+
+    /** The `efforts` of an answer for the efforts of the file. */
+    function learned(efforts: Record<string, unknown>) {
+      return Object.entries(efforts).map(([model, option]) => ({ model, option }));
+    }
+
+    it("is the effort of the stored list when the start model is the model of that list, with the default effort as current", async () => {
+      const { root, server } = await serving();
+      await plantOptions(root, {
+        claude: { options: [...OPENED, effortOption("low")], updated: WHEN, efforts: { small: effortOption("low"), large: LARGE } },
+      });
+      await plantDefaults(root, { claude: { effort: "high" } });
+
+      await expect(answered(server)).resolves.toEqual({
+        agent: "claude",
+        options: [modeOption("auto"), modelOption(), effortOption("high")],
+        updated: WHEN,
+        efforts: learned({ small: effortOption("high"), large: { ...LARGE, currentValue: "high" } }),
+      });
+    });
+
+    it("is the learned effort of the start model when it is not the model of the stored list, in the place of the stored effort", async () => {
+      const { root, server } = await serving();
+      await plantOptions(root, {
+        claude: { options: [effortOption("low"), ...OPENED], updated: WHEN, efforts: { large: LARGE } },
+      });
+      await plantDefaults(root, { claude: { model: "large", mode: "default" } });
+
+      await expect(answered(server)).resolves.toEqual({
+        agent: "claude",
+        options: [LARGE, modeOption(), modelOption("large")],
+        updated: WHEN,
+        efforts: learned({ large: LARGE }),
+      });
+    });
+
+    it("comes after the other options when the stored list has no effort option", async () => {
+      const { root, server } = await serving();
+      await plantOptions(root, { claude: { options: OPENED, updated: WHEN, efforts: { large: LARGE } } });
+      await plantDefaults(root, { claude: { model: "large", mode: "default", effort: "low" } });
+
+      const { options } = await answered(server);
+
+      expect(options).toEqual([modeOption(), modelOption("large"), { ...LARGE, currentValue: "low" }]);
+    });
+
+    it("keeps the learned value of an option that does not offer the default effort", async () => {
+      const { root, server } = await serving();
+      await plantOptions(root, { claude: { options: OPENED, updated: WHEN, efforts: { large: LARGE } } });
+      await plantDefaults(root, { claude: { model: "large", mode: "default", effort: "max" } });
+
+      await expect(answered(server)).resolves.toMatchObject({
+        options: [modeOption(), modelOption("large"), LARGE],
+        efforts: learned({ large: LARGE }),
+      });
+    });
+
+    it.each([
+      ["null", { large: null }],
+      ["no entry", { small: effortOption("low") }],
+    ])("is no effort option for a start model with %s", async (_name, efforts) => {
+      const { root, server } = await serving();
+      await plantOptions(root, { claude: { options: [...OPENED, effortOption("low")], updated: WHEN, efforts } });
+      await plantDefaults(root, { claude: { model: "large", mode: "default" } });
+
+      await expect(answered(server)).resolves.toEqual({
+        agent: "claude",
+        options: [modeOption(), modelOption("large")],
+        updated: WHEN,
+        efforts: learned(efforts),
+      });
+    });
+
+    it("is no effort option for another start model in a file with no efforts, and the answer has no efforts", async () => {
+      const { root, server } = await serving();
+      await plantOptions(root, { claude: { options: [...OPENED, effortOption("low")], updated: WHEN } });
+      await plantDefaults(root, { claude: { model: "large", mode: "default" } });
+
+      await expect(answered(server)).resolves.toEqual({
+        agent: "claude",
+        options: [modeOption(), modelOption("large")],
+        updated: WHEN,
+      });
+    });
+
+    it("is the effort of the stored list in a file with no efforts, with the default as current", async () => {
+      const { root, server } = await serving();
+      await plantOptions(root, { claude: { options: [...OPENED, effortOption("low")], updated: WHEN } });
+      await plantDefaults(root, { claude: { mode: "default", effort: "high" } });
+
+      await expect(answered(server)).resolves.toEqual({
+        agent: "claude",
+        options: [modeOption(), modelOption(), effortOption("high")],
+        updated: WHEN,
+      });
+    });
+
+    it("leaves the effort of a stored list with no model option as it is", async () => {
+      const { root, server } = await serving();
+      await plantOptions(root, {
+        claude: { options: [modeOption(), effortOption("low")], updated: WHEN, efforts: { large: LARGE } },
+      });
+      await plantDefaults(root, { claude: { model: "large", mode: "default", effort: "high" } });
+
+      await expect(answered(server)).resolves.toMatchObject({ options: [modeOption(), effortOption("high")] });
+    });
+
+    it("finds a model whose id names a member of the prototype of an object as a model of its own", async () => {
+      const { root, server } = await serving();
+      const models = [{ value: "small", name: "Small" }, { value: "__proto__", name: "Odd" }, { value: "constructor", name: "Odder" }];
+      const model = (current: string) => ({ ...modelOption(current), options: models });
+      const options = JSON.stringify([model("small")]);
+      await writeFile(
+        optionsFile(root),
+        `{ "claude": { "options": ${options}, "updated": "${WHEN}", "efforts": { "__proto__": ${JSON.stringify(LARGE)} } } }`,
+      );
+      await plantDefaults(root, { claude: { model: "__proto__", mode: "default" } });
+
+      const odd = await answered(server);
+      expect(odd.options).toEqual([model("__proto__"), LARGE]);
+      expect(odd.efforts).toEqual([{ model: "__proto__", option: LARGE }]);
+
+      await plantDefaults(root, { claude: { model: "constructor", mode: "default" } });
+
+      await expect(answered(server)).resolves.toMatchObject({ options: [model("constructor")] });
+    });
+  });
+
   it("writes nothing on stderr for the faults of the files", async () => {
     const { root, server } = await serving();
     await plantOptions(root, { claude: { options: OPENED, updated: WHEN }, codex: "x" });

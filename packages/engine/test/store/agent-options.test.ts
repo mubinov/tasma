@@ -210,3 +210,153 @@ describe("openAgentOptions", () => {
     expect(Object.keys(await stored(root))).toEqual(["codex"]);
   });
 });
+
+describe("the efforts of an agent", () => {
+  const EFFORT = { id: "effort", category: "thought_level", type: "select", currentValue: "high", options: [] };
+
+  const LEARNED = { claude: { options: [MODEL], updated: WHEN, efforts: { large: EFFORT } } };
+
+  it("reads the effort option or null of each model", async () => {
+    const root = await bareRoot();
+    await writeFile(fileOf(root), JSON.stringify({
+      claude: { options: [MODEL], updated: WHEN, efforts: { large: EFFORT, small: null } },
+    }));
+
+    await expect(openAgentOptions(root).read()).resolves.toEqual({
+      lists: { claude: { options: [MODEL], updated: WHEN, efforts: { large: EFFORT, small: null } } },
+      diagnostics: [],
+    });
+  });
+
+  it.each([
+    ["is not an object", [EFFORT]],
+    ["is null", null],
+  ])("leaves out efforts that %s, with one diagnostic, and keeps the options", async (_name, efforts) => {
+    const root = await bareRoot();
+    await writeFile(fileOf(root), JSON.stringify({ claude: { options: [MODEL], updated: WHEN, efforts } }));
+
+    await expect(openAgentOptions(root).read()).resolves.toEqual({
+      lists: { claude: { options: [MODEL], updated: WHEN } },
+      diagnostics: [{ code: "config-unreadable", message: "the efforts of claude are not usable", path: fileOf(root) }],
+    });
+  });
+
+  it("leaves out each effort that is not an object or null, with one diagnostic for the agent", async () => {
+    const root = await bareRoot();
+    await writeFile(fileOf(root), JSON.stringify({
+      claude: { options: [MODEL], updated: WHEN, efforts: { large: "high", small: [EFFORT], medium: null, tiny: EFFORT } },
+    }));
+
+    await expect(openAgentOptions(root).read()).resolves.toEqual({
+      lists: { claude: { options: [MODEL], updated: WHEN, efforts: { medium: null, tiny: EFFORT } } },
+      diagnostics: [{ code: "config-unreadable", message: "some efforts of claude are not usable", path: fileOf(root) }],
+    });
+  });
+
+  it("reads a model __proto__ as a model of its own", async () => {
+    const root = await bareRoot();
+    await writeFile(fileOf(root), `{ "claude": { "options": [], "updated": "${WHEN}", "efforts": { "__proto__": null } } }`);
+
+    const { lists } = await openAgentOptions(root).read();
+    const efforts = lists.claude!.efforts!;
+
+    expect(Object.getPrototypeOf(efforts)).toBe(Object.prototype);
+    expect(Object.hasOwn(efforts, "__proto__")).toBe(true);
+  });
+
+  it("writes the effort of one model, and keeps the time of the list, the other models and every other key", async () => {
+    const root = await bareRoot();
+    await writeFile(fileOf(root), JSON.stringify({
+      claude: { options: [MODEL], updated: WHEN, efforts: { small: null }, later: 1 },
+      codex: { options: [MODE], updated: WHEN },
+      other: [1],
+    }));
+
+    await expect(openAgentOptions(root).saveEffort("claude", "large", EFFORT)).resolves.toBe(true);
+
+    expect(await stored(root)).toEqual({
+      claude: { options: [MODEL], updated: WHEN, efforts: { small: null, large: EFFORT }, later: 1 },
+      codex: { options: [MODE], updated: WHEN },
+      other: [1],
+    });
+  });
+
+  it("writes null for a model with no effort option, in place of an option", async () => {
+    const root = await bareRoot();
+    await writeFile(fileOf(root), JSON.stringify(LEARNED));
+
+    await openAgentOptions(root).saveEffort("claude", "large", null);
+
+    expect(await stored(root)).toMatchObject({ claude: { efforts: { large: null } } });
+  });
+
+  it("replaces efforts that are not an object", async () => {
+    const root = await bareRoot();
+    await writeFile(fileOf(root), JSON.stringify({ claude: { options: [MODEL], updated: WHEN, efforts: [EFFORT] } }));
+
+    await openAgentOptions(root).saveEffort("claude", "large", EFFORT);
+
+    expect(await stored(root)).toMatchObject({ claude: { efforts: { large: EFFORT } } });
+  });
+
+  it.each([
+    ["no entry", {}],
+    ["no options", { claude: { updated: WHEN } }],
+    ["no time of the list", { claude: { options: [MODEL] } }],
+  ])("writes nothing for an agent with %s", async (_name, file) => {
+    const root = await bareRoot();
+    await writeFile(fileOf(root), JSON.stringify(file));
+
+    await expect(openAgentOptions(root).saveEffort("claude", "large", EFFORT)).resolves.toBe(false);
+
+    expect(await stored(root)).toEqual(file);
+  });
+
+  it("writes nothing with no file and with a file that it cannot use", async () => {
+    const root = await bareRoot();
+    const options = openAgentOptions(root);
+
+    await expect(options.saveEffort("claude", "large", EFFORT)).resolves.toBe(false);
+    expect(await readdir(root)).toEqual([]);
+
+    await writeFile(fileOf(root), "{ claude");
+    await expect(options.saveEffort("claude", "large", EFFORT)).resolves.toBe(false);
+    expect(await read(fileOf(root))).toBe("{ claude");
+  });
+
+  it("writes a model __proto__ as a key of its own", async () => {
+    const root = await bareRoot();
+    await writeFile(fileOf(root), JSON.stringify({ claude: { options: [MODEL], updated: WHEN } }));
+    const options = openAgentOptions(root);
+
+    await options.saveEffort("claude", "__proto__", EFFORT);
+
+    expect(await read(fileOf(root))).toContain("\"__proto__\": {");
+    const efforts = (await options.read()).lists.claude!.efforts!;
+    expect(Object.hasOwn(efforts, "__proto__")).toBe(true);
+    expect(Object.getPrototypeOf(efforts)).toBe(Object.prototype);
+  });
+
+  it("keeps the efforts of the agent when it writes a new list", async () => {
+    const root = await bareRoot();
+    await writeFile(fileOf(root), JSON.stringify(LEARNED));
+
+    await openAgentOptions(root).save("claude", [MODE]);
+
+    expect(await stored(root)).toMatchObject({ claude: { options: [MODE], efforts: { large: EFFORT } } });
+  });
+
+  it("runs an effort write in turn with the list writes", async () => {
+    const root = await bareRoot();
+    const options = openAgentOptions(root);
+
+    const [, wrote] = await Promise.all([
+      options.save("claude", [MODEL]),
+      options.saveEffort("claude", "large", EFFORT),
+      options.save("claude", [MODE]),
+    ]);
+
+    expect(wrote).toBe(true);
+    expect(await stored(root)).toMatchObject({ claude: { options: [MODE], efforts: { large: EFFORT } } });
+  });
+});
