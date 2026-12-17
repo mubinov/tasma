@@ -50,6 +50,7 @@ import type { ShellEnv } from "../agents/shell-env.js";
 import type { Publish } from "../events/feed.js";
 import { causeOf, DaemonError } from "../http/failure.js";
 import { isDirectory, projectFolder } from "../projects/folder.js";
+import { limitReason } from "./agent-limits.js";
 import type { AgentLimits } from "./agent-limits.js";
 import {
   AGENT_STEP_IDLE_MS,
@@ -172,7 +173,8 @@ export type ChatRunner = {
    * Why `agent`, one of the agents of the runner, is not available for a new
    * chat, or `undefined` when it is available. The binary search is the one of
    * a start, and shares its read of the login shell. A login check that cannot
-   * tell counts as available. Never rejects.
+   * tell counts as available. An agent at its usage limit by `agentLimits` is
+   * not available, and no search or login check runs. Never rejects.
    */
   unavailable(agent: ChatAgent): Promise<string | undefined>;
   /**
@@ -546,7 +548,7 @@ export function createChatRunner(options: {
   closeLimitMs?: number;
   /** The folder that holds the work folder of each refresh of the options. */
   optionsWorkParent?: string;
-  /** Where each limit of a chat and each output of its main agent goes. */
+  /** Where each limit of a chat and each output of its main agent goes. `unavailable` reads it. */
   agentLimits?: AgentLimits;
   /** The most bytes of the blocks of one prompt or steer. */
   promptBudget?: number;
@@ -1676,6 +1678,8 @@ export function createChatRunner(options: {
     },
 
     async unavailable(agent) {
+      const limit = agentLimits?.limitOf(agent);
+      if (limit !== undefined) return limitReason(agent, limit);
       const adapter = adapters.find((one) => one.agent === agent)!;
       const searched = await search(adapter);
       if (!("found" in searched)) return searched.failed;

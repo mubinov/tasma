@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { openAgentLimits } from "@tasma/engine";
 import type { AgentLimitEntry, AgentLimitsStore } from "@tasma/engine";
-import { openAgentLimitState } from "../../src/chats/agent-limits.js";
+import { limitReason, openAgentLimitState } from "../../src/chats/agent-limits.js";
 
 const HOUR_MS = 3_600_000;
 
@@ -219,5 +219,35 @@ describe("openAgentLimitState", () => {
     await written();
 
     expect(reads).toBe(1);
+  });
+});
+
+describe("limitReason", () => {
+  const zone = "Asia/Tokyo";
+
+  it("gives the day and the clock time of the zone", () => {
+    expect(limitReason("codex", { resetsAt: "2026-01-15T09:20:00.000Z" }, zone))
+      .toBe("Codex is at its usage limit until 15 Jan 18:20");
+  });
+
+  it.each([
+    ["a later day in the zone than in UTC", "2026-01-15T16:30:00.000Z", "Asia/Tokyo", "16 Jan 01:30"],
+    ["an earlier day in the zone than in UTC", "2026-01-15T02:00:00.000Z", "America/New_York", "14 Jan 21:00"],
+  ])("takes the day from the zone, not from UTC, for %s", (_case, resetsAt, other, time) => {
+    expect(limitReason("claude", { resetsAt }, other)).toBe(`Claude is at its usage limit until ${time}`);
+  });
+
+  it("puts a zero in front of a one-digit hour and minute, and not of a one-digit day", () => {
+    expect(limitReason("claude", { resetsAt: "2026-02-02T22:05:00.000Z" }, zone))
+      .toBe("Claude is at its usage limit until 3 Feb 07:05");
+  });
+
+  it("gives 00 as the hour after midnight", () => {
+    expect(limitReason("claude", { resetsAt: "2026-01-15T15:05:00.000Z" }, zone))
+      .toBe("Claude is at its usage limit until 16 Jan 00:05");
+  });
+
+  it("gives no time for a limit with no reset time", () => {
+    expect(limitReason("codex", {}, zone)).toBe("Codex is at its usage limit");
   });
 });

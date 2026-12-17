@@ -14,7 +14,7 @@ export type WallClock
 type WallParts = Record<"year" | "month" | "day" | "hour" | "minute" | "second", number>;
 
 /** The clock of the zone of `format` at `instant`, as the UTC time with the same digits. */
-function wallTime(format: Intl.DateTimeFormat, instant: number): number {
+export function wallTime(format: Intl.DateTimeFormat, instant: number): number {
   const entries = format.formatToParts(instant).map(({ type, value }) => [type, Number(value)]);
   const parts = Object.fromEntries(entries) as WallParts;
   return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
@@ -33,7 +33,7 @@ function instantsOf(format: Intl.DateTimeFormat, wall: number): number[] {
   return shown.length > 0 ? shown : [before];
 }
 
-function zoneFormat(zone: string): Intl.DateTimeFormat | undefined {
+export function zoneFormat(zone: string): Intl.DateTimeFormat | undefined {
   try {
     return new Intl.DateTimeFormat("en-US", {
       timeZone: zone,

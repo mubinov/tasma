@@ -3,7 +3,7 @@ import { delimiter, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { readDefaultAgent } from "@tasma/engine";
-import type { AgentSetup, ChatAgent, SetupStatus, SkillInstall, SkillInstallRequest } from "@tasma/protocol";
+import type { AgentSetup, ChatAgent, ChatLimit, SetupStatus, SkillInstall, SkillInstallRequest } from "@tasma/protocol";
 import type { AgentAdapter, AgentEnv, AgentLaunch, LaunchResult } from "../../src/agents/adapter.js";
 import type { ShellEnv } from "../../src/agents/shell-env.js";
 import { DaemonError } from "../../src/http/failure.js";
@@ -86,6 +86,7 @@ async function serving(
     env?: AgentEnv;
     shellEnv?: (signal: AbortSignal) => Promise<ShellEnv>;
     installer?: SkillInstaller;
+    limitOf?: (agent: ChatAgent) => ChatLimit | undefined;
   } = {},
 ): Promise<{ server: TestServer; checks: SetupChecks }> {
   const host = createProjectHost({ root });
@@ -96,6 +97,7 @@ async function serving(
     adapters: options.adapters ?? [fakeAdapter().adapter],
     env: options.env ?? DAEMON_ENV,
     shellEnv: options.shellEnv ?? shellGiving({ env: { PATH: AGENT_PATH } }),
+    limitOf: options.limitOf,
   });
   onTestFinished(() => checks.stop());
   const installer = options.installer ?? fakeInstaller().installer;
@@ -541,6 +543,42 @@ describe("the default agent of GET /setup", () => {
 
     expect(await reply).not.toHaveProperty("defaultAgent");
     expect((await statusOf(server, "/setup")).project).toBe("pass");
+  });
+});
+
+describe("the limit of GET /setup", () => {
+  const RESETS_AT = "2026-01-15T19:00:00.000Z";
+
+  /** Claude and Codex, both ready, with the limit of each agent from `limits`. */
+  async function servingLimits(limits: Partial<Record<ChatAgent, ChatLimit>>) {
+    const adapters = [fakeAdapter().adapter, fakeAdapter({ agent: "codex" }).adapter];
+    return serving(await readyRoot(), { adapters, limitOf: (agent) => limits[agent] });
+  }
+
+  it("gives in a full read the limit of an agent at its limit, and no limit key for a free agent", async () => {
+    const { server } = await servingLimits({ codex: { resetsAt: RESETS_AT } });
+
+    const [claude, codex] = (await statusOf(server, "/setup?mode=full")).agents;
+
+    expect(claude).not.toHaveProperty("limit");
+    expect(codex).toEqual({ agent: "codex", installed: "pass", loggedIn: "pass", skill: "pass", limit: { resetsAt: RESETS_AT } });
+  });
+
+  it("gives in a full read a limit with no reset time", async () => {
+    const { server } = await servingLimits({ claude: {} });
+
+    expect((await statusOf(server, "/setup?mode=full")).agents[0]?.limit).toEqual({});
+  });
+
+  it.each([
+    ["start mode", "/setup"],
+    ["start mode with the skill check skipped", "/setup?skipSkill=true"],
+  ])("gives no limit in %s", async (_case, path) => {
+    const { server } = await servingLimits({ claude: {}, codex: { resetsAt: RESETS_AT } });
+
+    const { agents } = await statusOf(server, path);
+
+    expect(agents.filter((entry) => "limit" in entry)).toEqual([]);
   });
 });
 

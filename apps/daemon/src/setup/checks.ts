@@ -8,7 +8,14 @@
 import { stat } from "node:fs/promises";
 import { delimiter, isAbsolute, join } from "node:path";
 import { openProject, readDefaultAgent } from "@tasma/engine";
-import { isAgentReady, type AgentSetup, type ChatAgent, type SetupCheck, type SetupStatus } from "@tasma/protocol";
+import {
+  isAgentReady,
+  type AgentSetup,
+  type ChatAgent,
+  type ChatLimit,
+  type SetupCheck,
+  type SetupStatus,
+} from "@tasma/protocol";
 import type { AgentAdapter, AgentEnv } from "../agents/adapter.js";
 import { effectiveAgent } from "../agents/default-agent.js";
 import { isExecutableFile } from "../agents/process.js";
@@ -175,8 +182,10 @@ export function createSetupChecks(options: {
   /** The environment of the daemon, the one each chat launch starts from. */
   env: AgentEnv;
   shellEnv?: (signal: AbortSignal) => Promise<ShellEnv>;
+  /** The usage limit of each agent that a full read gives. */
+  limitOf?: (agent: ChatAgent) => ChatLimit | undefined;
 }): SetupChecks {
-  const { root, host, adapters, env } = options;
+  const { root, host, adapters, env, limitOf } = options;
   const shellEnv = options.shellEnv ?? ((signal) => readShellEnv(env, { signal }));
   const stopping = new AbortController();
   /** The shell read that the requests of this moment share. Nothing is kept after it ends. */
@@ -218,7 +227,9 @@ export function createSetupChecks(options: {
       installAndLoginChecks(adapter, asked.full, requestShell),
       asked.skipSkill ? ("not-run" as const) : skillCheck(adapter, env, requestShell, stopping.signal),
     ]);
-    return { agent: adapter.agent, ...installAndLogin, skill };
+    const entry: AgentSetup = { agent: adapter.agent, ...installAndLogin, skill };
+    const limit = asked.full ? limitOf?.(adapter.agent) : undefined;
+    return limit === undefined ? entry : { ...entry, limit };
   }
 
   async function startSkills(requestShell: () => Promise<ShellEnv>): Promise<SetupCheck[]> {

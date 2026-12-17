@@ -21,6 +21,7 @@ import type {
   SkillInstall,
 } from "@tasma/protocol";
 import type { AgentEnv } from "../../src/agents/adapter.js";
+import { limitReason } from "../../src/chats/agent-limits.js";
 import { CONTINUE_TEXT } from "../../src/chats/limit-continue.js";
 import { probeDaemon } from "../../src/lifecycle/probe.js";
 import { readRecord, recordPath } from "../../src/lifecycle/record.js";
@@ -513,17 +514,18 @@ async function noAgentEnv(): Promise<AgentEnv> {
   return { SHELL: shell, HOME: home, PATH: "" };
 }
 
+/** The events of chat 1 of task ONE-<digits>. */
+async function eventsOf(root: string, digits: string): Promise<ChatEvent[]> {
+  const lines = (await readFile(logFile(root, "ONE", digits, 1), "utf8")).trimEnd().split("\n");
+  return lines.map((line) => (JSON.parse(line) as ChatEntry).event);
+}
+
 describe("a chat that a usage limit stopped", () => {
   const LIMITED: ChatEvent[] = [
     { kind: "user", text: "Build the parser", client: "app" },
     { kind: "limit", resetsAt: new Date(Date.now() - 2 * 60 * 1000).toISOString() },
     { kind: "turn-end", stopReason: "end_turn" },
   ];
-
-  async function eventsOf(root: string, digits: string): Promise<ChatEvent[]> {
-    const lines = (await readFile(logFile(root, "ONE", digits, 1), "utf8")).trimEnd().split("\n");
-    return lines.map((line) => (JSON.parse(line) as ChatEntry).event);
-  }
 
   async function continued(root: string): Promise<ChatEvent[]> {
     let log: ChatEvent[] = [];
@@ -618,6 +620,86 @@ describe("the start of a chat", () => {
       started: true,
       chat: { task: "ONE-1", agent: "claude" },
       fallback: { wanted: "codex", reason: expect.stringContaining("could not read the environment of your login shell") as string },
+    });
+  });
+
+  describe("of a step that names Codex, while Codex is at its usage limit", () => {
+    const LIMIT = { resetsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString() };
+
+    /** As `noAgentReady`, with a step `build` that names Codex, and the limit of Codex in the file. */
+    async function codexAtLimit(resetsAt: string, required: boolean): Promise<TestServer & { root: string }> {
+      const root = await projectsRoot("ONE");
+      await plant(join(root, "agent-limits.json"), JSON.stringify({ codex: { at: TIMESTAMP, resetsAt } }));
+      await plantSteps(root, "flow", "build");
+      const step = `{name: build, file: steps/build.md, owner: agent, agent: codex, agent_required: ${String(required)}}`;
+      await plantWorkflow(root, "flow", `steps:\n  - ${step}\n`);
+      await plant(projectConfig(root, "ONE"), `path: ${await target()}\nworkflows: [flow]\n`);
+      await plant(taskFile(root, "ONE", "ONE-1"), onWorkflow("ONE-1", "flow"));
+      const start = await daemonOn(root, { env: await noAgentEnv() });
+      return { url: start.url, token: await tokenOf(root), close: start.stop, root };
+    }
+
+    async function eventsUntilFailed(root: string): Promise<ChatEvent[]> {
+      let log: ChatEvent[] = [];
+      await until(() => log.at(-1)?.kind === "failed", "the failure of the chat", async () => {
+        log = await eventsOf(root, "1");
+      });
+      return log;
+    }
+
+    it("starts a step that prefers Codex in the default agent, and gives the limit as the reason of the fallback", async () => {
+      const server = await codexAtLimit(LIMIT.resetsAt, false);
+
+      const response = await send(server, "POST", "/projects/ONE/tasks/ONE-1/chats", { client: "cli" });
+
+      expect((await success<ChatStart>(response)).data).toMatchObject({
+        started: true,
+        chat: { task: "ONE-1", agent: "claude" },
+        fallback: { wanted: "codex", reason: limitReason("codex", LIMIT) },
+      });
+    });
+
+    it("fails a Codex chat of a step that requires Codex, with the limit as the reason", async () => {
+      const server = await codexAtLimit(LIMIT.resetsAt, true);
+
+      const response = await send(server, "POST", "/projects/ONE/tasks/ONE-1/chats", { client: "cli" });
+
+      const { data } = await success<ChatStart>(response);
+      expect(data.chat.agent).toBe("codex");
+      expect(data).not.toHaveProperty("fallback");
+      expect((await eventsUntilFailed(server.root)).at(-1)).toEqual({
+        kind: "failed",
+        reason: limitReason("codex", LIMIT),
+      });
+    });
+
+    it("gives no limit reason after the reset time, and the next check decides", async () => {
+      const server = await codexAtLimit(new Date(Date.now() - 60_000).toISOString(), false);
+
+      const response = await send(server, "POST", "/projects/ONE/tasks/ONE-1/chats", { client: "cli" });
+
+      expect((await success<ChatStart>(response)).data).toMatchObject({
+        chat: { agent: "claude" },
+        fallback: { wanted: "codex", reason: expect.stringContaining("could not read the environment of your login shell") as string },
+      });
+    });
+
+    it("starts a Codex chat for a start that picks Codex, with no check", async () => {
+      const server = await codexAtLimit(LIMIT.resetsAt, false);
+
+      const response = await send(server, "POST", "/projects/ONE/tasks/ONE-1/chats", { client: "cli", agent: "codex" });
+
+      const { data } = await success<ChatStart>(response);
+      expect(data.chat.agent).toBe("codex");
+      expect(data).not.toHaveProperty("fallback");
+    });
+
+    it("gives the limit of Codex in the full setup read", async () => {
+      const server = await codexAtLimit(LIMIT.resetsAt, false);
+
+      const { agents } = (await success<SetupStatus>(await get(server, "/setup?mode=full"))).data;
+
+      expect(agents.map((entry) => entry.limit)).toEqual([undefined, LIMIT]);
     });
   });
 

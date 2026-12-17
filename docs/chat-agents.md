@@ -35,7 +35,7 @@ A step prefers its agent. With `agent_required: true`, the step requires its age
 - The step requires an agent that is not available: the chat fails with the reason. The table in [Errors](#errors) tells what to do.
 - The step requires an agent that Tasma cannot run, for example a name other than `claude` and `codex` from a hand edit of `workflow.yml`: when you pick no agent, Tasma refuses the start and makes no chat. `tasma chat start` exits 1 with the error `daemon/agent-not-supported: the step "<step>" requires the agent "<agent>", which Tasma cannot run`. With an agent that you pick, the chat starts in that agent.
 
-An agent that you pick has no fallback: when it cannot run, the chat fails with the reason.
+An agent that you pick has no fallback: when it cannot run, the chat fails with the reason. Tasma does not check the usage limit of an agent that you pick.
 
 ### When a step agent is not available
 
@@ -46,6 +46,12 @@ A step agent is not available when Tasma cannot run it, or when one of these rea
 - `Claude is not logged in. Run "claude /login" in a terminal.`
 - `Codex is not logged in. Run "codex login" in a terminal.`
 - `Tasma could not read the environment of your login shell (<shell>): <cause>`
+- `<Agent> is at its usage limit until <time>`
+- `<Agent> is at its usage limit`, when the agent gave no reset time
+
+`<Agent>` is `Claude` or `Codex`. `<time>` is the local day and time of the reset, for example `10 Nov 05:00`.
+
+Tasma counts an agent at its usage limit from the last limit that a chat of the agent met, until the reset time, or for 5 hours when the agent gave no reset time. An answer of the agent in a chat ends it earlier. Tasma checks the limit before the install and the login.
 
 A login check that gives no result, for example a check that runs out of time, counts as available.
 
@@ -57,6 +63,8 @@ The app shows an agent choice only when 2 or more agents are ready: installed an
 - **Board.** The card menu and the context menu of a card have the submenu `Start <step> in` under `Start <step>`. The submenu does not show while the step has a chat that continues.
 - **Restart dialog**, from the task view, the card menus and the Chats screen. The field `Agent` selects the agent of the new chat. It starts at the agent with the mark. With no marked agent, it shows `Step agent or default`. A restart with the marked agent or with no selection takes the agent of the step, else the default agent.
 - **Workflow screen.** Under the file of a step with an agent, the screen shows `Agent: <name>`, or `Agent: <name>, required`. The screen cannot change the agent of a step.
+
+While the agent of the step is at its usage limit, the mark is on the default agent, or on no agent when the start fails. The app learns of a limit when it reads the agents again, for example after a start from the app.
 
 The app shows the name of an agent as `Claude` or `Codex`. A name that Tasma does not know shows as it is written. The line of a chat that runs in the default agent can cut a long reason.
 
@@ -133,6 +141,7 @@ When a usage limit of Claude or Codex stops a chat, for example the 5-hour limit
 - Tasma continues a chat only when the agent gives the reset time. A limit with no reset time, for example "You're out of usage credits", does not end at a set time. Send a message when you can continue.
 - If the Mac sleeps or Tasma does not run at the reset time, Tasma continues the chat when it runs again, but only within 24 hours after the reset.
 - Tasma does not continue a chat that you marked as not active, an old chat of a step that you restarted, or a chat of a closed task.
+- While an agent is at its usage limit, a new step chat with no agent that you pick, whose step names that agent, runs in the default agent. It fails when the step requires the agent, or when the default agent is that same agent. See [When a step agent is not available](#when-a-step-agent-is-not-available).
 
 ## Errors
 
@@ -144,6 +153,7 @@ A chat that cannot run its agent, or whose agent Tasma stops after a long job, f
 | `Codex is not installed` | Install the Codex CLI. `codex` must be an executable file on the `PATH` that Tasma reads. To see it, run `<shell> <flags> '/usr/bin/which codex'` with the flags of your shell from the table in [How Tasma finds the agent](#how-tasma-finds-the-agent). |
 | `Claude is not logged in. Run "claude /login" in a terminal.` | Run `claude /login` in a terminal, then send a message in the chat. |
 | `Codex is not logged in. Run "codex login" in a terminal.` | Run `codex login` in a terminal, then send a message in the chat. |
+| `<Agent> is at its usage limit until <time>` | Wait until that time, then send a message in the chat. With no time in the text, send a message when you can use the agent again. As an alternative, restart the step and pick another agent. |
 | `Tasma could not read the environment of your login shell (<shell>): <cause>` | Make sure that `<shell> <flags> true` ends in less than 10 seconds and asks no questions. Use the flags of your shell from the table in [How Tasma finds the agent](#how-tasma-finds-the-agent), for example `zsh -l -i -c true` or `tcsh -i -c true`. Use `TASMA_RESOLVING_ENVIRONMENT` to skip slow parts of your init files. As an alternative, run `tasma daemon stop` and then `tasma daemon start` in a terminal: that daemon has the environment of the terminal. |
 | `Claude no longer has the conversation of this chat. Start a new chat for this step.` | Claude Code deletes old conversations: see the setting `cleanupPeriodDays`, 30 days by default. Start a new chat for the step. |
 | `Codex no longer has the conversation of this chat. Start a new chat for this step.` | Start a new chat for the step. |

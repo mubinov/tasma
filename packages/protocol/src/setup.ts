@@ -1,7 +1,7 @@
 // What the setup routes answer: whether the setup of Tasma on this machine is
 // complete, check by check, and how an install of the tasma skill ended.
 
-import type { ChatAgent } from "./chat.js";
+import type { ChatAgent, ChatLimit } from "./chat.js";
 
 /**
  * `not-run`: the check did not run, because of the mode, the skip flag, or a
@@ -10,7 +10,17 @@ import type { ChatAgent } from "./chat.js";
  */
 export type SetupCheck = "pass" | "fail" | "not-run" | "unknown";
 
-export type AgentSetup = { agent: ChatAgent; installed: SetupCheck; loggedIn: SetupCheck; skill: SetupCheck };
+/**
+ * `limit`: the agent is at its usage limit at the time of the read, and
+ * `resetsAt`, when it is set, is when the limit ends. Only the full read gives it.
+ */
+export type AgentSetup = {
+  agent: ChatAgent;
+  installed: SetupCheck;
+  loggedIn: SetupCheck;
+  skill: SetupCheck;
+  limit?: ChatLimit;
+};
 
 /** An agent is ready when it is installed and logged in. Only the full read runs these checks. */
 export function isAgentReady({ installed, loggedIn }: AgentSetup): boolean {

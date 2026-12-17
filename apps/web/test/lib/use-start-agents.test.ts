@@ -375,6 +375,74 @@ describe("the agent of the main action", () => {
   });
 });
 
+describe("the agent of the main action with a usage limit", () => {
+  const LATER = new Date(NOW + 30 * 60_000).toISOString();
+
+  const EARLIER = new Date(NOW - 60_000).toISOString();
+
+  type LimitCase = { workflowStep: StartAgentsInput["workflowStep"]; answer: SetupStatus; main: StartAgents["main"] };
+
+  it.each<[string, LimitCase]>([
+    ["the default when the preferred step agent is at its limit until a later time", {
+      workflowStep: { agent: "codex" },
+      answer: status([CLAUDE, agentEntry("codex", { limit: { resetsAt: LATER } })], "claude"),
+      main: { agent: "claude", from: "default" },
+    }],
+    ["the default when the preferred step agent is at a limit with no reset time", {
+      workflowStep: { agent: "codex" },
+      answer: status([CLAUDE, agentEntry("codex", { limit: {} })], "claude"),
+      main: { agent: "claude", from: "default" },
+    }],
+    ["the step agent when the reset time of its limit is earlier than the clock", {
+      workflowStep: { agent: "codex" },
+      answer: status([CLAUDE, agentEntry("codex", { limit: { resetsAt: EARLIER } })], "claude"),
+      main: { agent: "codex", from: "step" },
+    }],
+    ["none when the required step agent is at its limit", {
+      workflowStep: { agent: "codex", agent_required: true },
+      answer: status([CLAUDE, agentEntry("codex", { limit: { resetsAt: LATER } })], "claude"),
+      main: undefined,
+    }],
+    ["none when the preferred step agent at its limit is also the default agent", {
+      workflowStep: { agent: "codex" },
+      answer: status([CLAUDE, agentEntry("codex", { limit: { resetsAt: LATER } })], "codex"),
+      main: undefined,
+    }],
+    ["the default when the step names no agent and the default agent is at its limit", {
+      workflowStep: {},
+      answer: status([CLAUDE, agentEntry("codex", { limit: { resetsAt: LATER } })], "codex"),
+      main: { agent: "codex", from: "default" },
+    }],
+  ])("is %s, and the choices keep both agents", async (_case, { workflowStep, answer, main }) => {
+    const target = world([CLAUDE, CODEX], answer);
+
+    const { result } = render(target, { workflowStep, enabled: true });
+
+    await waitFor(() => {
+      expect(result.current.choices).toEqual(["claude", "codex"]);
+    });
+    expect(result.current.main).toEqual(main);
+  });
+
+  it("goes back to the step agent when the clock passes the reset time", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(NOW);
+    const target = world([CLAUDE, CODEX], status([CLAUDE, agentEntry("codex", { limit: { resetsAt: LATER } })], "claude"));
+    const { result } = render(target, { workflowStep: { agent: "codex" }, enabled: true });
+    // The `waitFor` of the library polls with the faked `setInterval`.
+    await vi.waitFor(async () => {
+      await settled();
+      expect(result.current.main).toEqual({ agent: "claude", from: "default" });
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(31 * 60_000);
+    });
+
+    expect(result.current.main).toEqual({ agent: "codex", from: "step" });
+  });
+});
+
 describe("the entry of the agent list", () => {
   function entry({ context }: World): unknown {
     return context.queryClient.getQueryData(agentSetupQuery(context.client).queryKey)?.data;

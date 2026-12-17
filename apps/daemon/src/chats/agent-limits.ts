@@ -5,10 +5,30 @@
 import type { AgentLimitEntry, AgentLimitsStore } from "@tasma/engine";
 import { DAEMON_NAME, printable } from "@tasma/protocol";
 import type { ChatAgent, ChatLimit } from "@tasma/protocol";
+import { MONTHS, wallTime, zoneFormat } from "../agents/reset-time.js";
 import { causeOf } from "../http/failure.js";
 
 /** How long a limit with no reset time keeps the agent at its limit. */
 const NO_TIME_HOLD_MS = 5 * 60 * 60 * 1000;
+
+const AGENT_NAMES: Record<ChatAgent, string> = { claude: "Claude", codex: "Codex" };
+
+/**
+ * Why `agent` is not available while it is at `limit`. `<time>` is the day and
+ * the clock of `zone`, "10 Nov 05:00", also for a reset later today: the chat
+ * log keeps the text, and it is read on later days.
+ */
+export function limitReason(
+  agent: ChatAgent,
+  limit: ChatLimit,
+  zone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+): string {
+  const reason = `${AGENT_NAMES[agent]} is at its usage limit`;
+  if (limit.resetsAt === undefined) return reason;
+  const reset = new Date(wallTime(zoneFormat(zone)!, Date.parse(limit.resetsAt)));
+  const clock = [reset.getUTCHours(), reset.getUTCMinutes()].map((part) => String(part).padStart(2, "0")).join(":");
+  return `${reason} until ${String(reset.getUTCDate())} ${MONTHS[reset.getUTCMonth()]!} ${clock}`;
+}
 
 export type AgentLimits = {
   /** `undefined` for an agent that is free now. */

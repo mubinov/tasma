@@ -314,7 +314,7 @@ export async function startDaemon(options: {
     offered,
     unavailable: (one) => runner.unavailable(one),
   });
-  const setup = createSetupChecks({ root, host, adapters, env });
+  const setup = createSetupChecks({ root, host, adapters, env, limitOf: (one) => agentLimits.limitOf(one) });
   const installer = createSkillInstaller({ adapters, env });
   const lister = createFileLister();
   const entries = [

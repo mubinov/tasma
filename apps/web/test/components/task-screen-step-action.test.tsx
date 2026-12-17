@@ -1,7 +1,7 @@
 import type { Chat, ChatState, Frontmatter, TransportReply } from "@tasma/protocol";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CHAT_CLIENT } from "../../src/api/mutations";
 import { BUTTON_FILLED_CLASS } from "../../src/components/control-classes";
 import { FindShortcut } from "../../src/components/find-shortcut";
@@ -10,6 +10,7 @@ import { useNoticeStore } from "../../src/store/notices";
 import { useUiStore } from "../../src/store/ui";
 import { chatRecord } from "../chat-daemon";
 import {
+  agentEntry,
   countReads,
   FULL_SKIPPED,
   heldBack,
@@ -17,6 +18,7 @@ import {
   readsOf,
   refusalReply,
   renderWithRouter,
+  setupStatus,
   startOf,
   stubThreadDom,
   successReply,
@@ -1430,6 +1432,44 @@ describe("the agent choice", () => {
       expect(noMenuPart()).toBe(true);
     });
     expect(document.activeElement).toBe(shownAction());
+  });
+
+  it("keeps the mark of an open menu when the clock passes the reset time of the limit of the step agent", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const setInterval = vi.spyOn(globalThis, "setInterval");
+    onTestFinished(() => {
+      setInterval.mockRestore();
+      vi.useRealTimers();
+    });
+    const resetsAt = new Date(Date.now() + 30 * 60_000).toISOString();
+    const codexAtLimit = setupStatus({
+      agents: [agentEntry("claude"), agentEntry("codex", { limit: { resetsAt } })],
+      defaultAgent: "claude",
+    });
+    const user = userEvent.setup();
+    await openWithAgents(agents([], codexAtLimit));
+    const menu = await openMenu(user);
+    const atLimit = ["Start research in Claude, default", "Start research in Codex"];
+
+    expect(itemNames(menu)).toEqual(atLimit);
+
+    vi.setSystemTime(Date.now() + 31 * 60_000);
+    act(() => {
+      for (const [tick, delay] of setInterval.mock.calls) {
+        if (delay === 60_000) {
+          tick();
+        }
+      }
+    });
+
+    expect(itemNames(menu)).toEqual(atLimit);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+
+    expect(itemNames(await openMenu(user))).toEqual(["Start research in Claude", "Start research in Codex, step agent"]);
   });
 
   it("drops the agents that an open menu kept when Start leaves, so a later Start shows the new answer", async () => {

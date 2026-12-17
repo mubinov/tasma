@@ -1,9 +1,18 @@
 import { useQuery, type QueryClient, type QueryState } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
-import { isAgentReady, type ChatAgent, type Client, type SetupStatus, type Success, type WorkflowStep } from "@tasma/protocol";
+import {
+  isAgentReady,
+  type AgentSetup,
+  type ChatAgent,
+  type Client,
+  type SetupStatus,
+  type Success,
+  type WorkflowStep,
+} from "@tasma/protocol";
 import { useEffect, useEffectEvent, useState } from "react";
 import { agentSetupQuery } from "../api/queries";
 import { newestSetup } from "./setup-steps";
+import { useMinute } from "./use-minute";
 
 export type StartAgents = {
   /** The ready agents in the order of the setup status when two or more are ready; else empty. */
@@ -33,15 +42,26 @@ function oneAgentOffered(queryClient: QueryClient): boolean {
   return newestSetup(queryClient)?.agents.length === 1;
 }
 
+function atLimit(entry: AgentSetup | undefined, now: number): boolean {
+  const limit = entry?.limit;
+
+  return limit !== undefined && (limit.resetsAt === undefined || Date.parse(limit.resetsAt) > now);
+}
+
 /** The mark follows the agent choice of the daemon for a start with no agent. */
-function startAgentsOf(status: SetupStatus | undefined, workflowStep: StartAgentsInput["workflowStep"]): StartAgents {
+function startAgentsOf(
+  status: SetupStatus | undefined,
+  workflowStep: StartAgentsInput["workflowStep"],
+  now: number,
+): StartAgents {
   const choices = status?.agents.filter(isAgentReady).map(({ agent }) => agent) ?? [];
 
   if (status === undefined || choices.length < 2) {
     return NONE;
   }
   const stepAgent = choices.find((agent) => agent === workflowStep?.agent);
-  if (stepAgent !== undefined) {
+  const stepAtLimit = atLimit(status.agents.find(({ agent }) => agent === workflowStep?.agent), now);
+  if (stepAgent !== undefined && !stepAtLimit) {
     return { choices, main: { agent: stepAgent, from: "step" } };
   }
   // The main Start fails, or the daemon refuses it.
@@ -49,6 +69,10 @@ function startAgentsOf(status: SetupStatus | undefined, workflowStep: StartAgent
     return { choices, main: undefined };
   }
   const { defaultAgent } = status;
+  // The fallback to the default agent is the agent at its limit, so the main Start fails.
+  if (stepAtLimit && defaultAgent === workflowStep?.agent) {
+    return { choices, main: undefined };
+  }
 
   return { choices, main: defaultAgent === undefined ? undefined : { agent: defaultAgent, from: "default" } };
 }
@@ -103,7 +127,7 @@ function useAgentSetup(enabled: boolean): SetupStatus | undefined {
 
 /** The agents that a start of the step can pick, and the agent of the main Start action. */
 export function useStartAgents({ workflowStep, enabled }: StartAgentsInput): StartAgents {
-  return startAgentsOf(useAgentSetup(enabled), workflowStep);
+  return startAgentsOf(useAgentSetup(enabled), workflowStep, useMinute());
 }
 
 /** The reads of `useStartAgents` with `enabled`, for a screen whose menus read the cache only. */

@@ -4,10 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 import { RequestError } from "@agentclientprotocol/sdk";
 import type { NewSessionResponse, PromptResponse } from "@agentclientprotocol/sdk";
 import { TaskStoreError } from "@tasma/engine";
+import type { ChatAgent, ChatLimit } from "@tasma/protocol";
 import { spawnAgent } from "../../src/agents/acp.js";
 import type { AgentAdapter, AgentEnv } from "../../src/agents/adapter.js";
 import { claudeAdapter } from "../../src/agents/claude.js";
 import type { ShellEnv } from "../../src/agents/shell-env.js";
+import { limitReason } from "../../src/chats/agent-limits.js";
+import type { AgentLimits } from "../../src/chats/agent-limits.js";
 import { ChatStartRefusal } from "../../src/chats/runner.js";
 import { logOf, logUntil, requestsOf, send, target, until } from "../helpers.js";
 import { forever, line, PERMISSION, QUESTION, SESSION, text, updateLine } from "../agents/fake-agent.js";
@@ -492,14 +495,29 @@ describe("createChatRunner.start with the environment of the login shell", () =>
   /** As `pathAdapter`, with a login check that answers `login` and records the environment it gets. */
   function loginAdapter(login: boolean | undefined, installed = { path: AGENT_PATH }) {
     const checked: { env: AgentEnv; signal: AbortSignal }[] = [];
+    const { adapter: found, envs } = pathAdapter(installed);
     const adapter: AgentAdapter = {
-      ...pathAdapter(installed).adapter,
+      ...found,
       async loggedIn(env, signal) {
         checked.push({ env, signal });
         return login;
       },
     };
-    return { adapter, checked };
+    return { adapter, checked, envs };
+  }
+
+  /** A limit state that gives `limit` for each agent, and records each agent that it is asked for. */
+  function limitState(limit: ChatLimit | undefined) {
+    const asked: ChatAgent[] = [];
+    const agentLimits: AgentLimits = {
+      limitOf(agent) {
+        asked.push(agent);
+        return limit;
+      },
+      noteLimit() {},
+      noteOutput() {},
+    };
+    return { agentLimits, asked };
   }
 
   describe("ready", () => {
@@ -609,6 +627,39 @@ describe("createChatRunner.start with the environment of the login shell", () =>
 
       await expect(runner.unavailable("claude")).resolves.toBe("The agent adapter is not in this build");
       expect(checked).toEqual([]);
+    });
+
+    it("is the limit text for an agent at its limit with a reset time, and runs no search and no login check", async () => {
+      const limit = { resetsAt: "2026-03-02T05:00:00.000Z" };
+      const { adapter, checked, envs } = loginAdapter(true);
+      const { agentLimits, asked } = limitState(limit);
+      const { runner } = await world({ adapter, env: DAEMON_ENV, agentLimits });
+
+      const reason = await runner.unavailable("claude");
+
+      expect(reason).toBe(limitReason("claude", limit));
+      expect(asked).toEqual(["claude"]);
+      expect(envs).toEqual([]);
+      expect(checked).toEqual([]);
+    });
+
+    it("is the limit text with no time for an agent at a limit with no reset time", async () => {
+      const { adapter, checked } = loginAdapter(true);
+      const { agentLimits } = limitState({});
+      const { runner } = await world({ adapter, env: DAEMON_ENV, agentLimits });
+
+      await expect(runner.unavailable("claude")).resolves.toBe("Claude is at its usage limit");
+      expect(checked).toEqual([]);
+    });
+
+    it("runs the search and the login check for an agent that the limit state gives as free", async () => {
+      const { adapter, checked } = loginAdapter(false, { path: DAEMON_ENV.PATH! });
+      const { agentLimits, asked } = limitState(undefined);
+      const { runner } = await world({ adapter, env: DAEMON_ENV, agentLimits });
+
+      await expect(runner.unavailable("claude")).resolves.toBe("Log in to the agent first");
+      expect(asked).toEqual(["claude"]);
+      expect(checked.map((check) => check.env)).toEqual([DAEMON_ENV]);
     });
   });
 });
