@@ -31,6 +31,7 @@ import type {
   ChatLog,
   ChatLogEntry,
   ChatRecord,
+  ProjectChatChange,
   ProjectChatInput,
   ProjectChatLog,
   ProjectChatRecord,
@@ -98,7 +99,7 @@ export function faultLine(chat: { task: string; chat: number }, error: unknown):
  * rename of its project, and refuses with `chat-not-found` after a delete of its
  * project or its task, and once a write finds its chat gone.
  */
-export type LiveChat<C extends Chat | ProjectChat = Chat> = {
+type LiveChatBase<C extends Chat | ProjectChat> = {
   /** The tag of the project of the chat; a rename of the project changes it. */
   readonly tag: string;
   readonly chat: C;
@@ -164,6 +165,11 @@ export type LiveChat<C extends Chat | ProjectChat = Chat> = {
   wait(): Promise<void>;
 };
 
+export type LiveChat<C extends Chat | ProjectChat = Chat> = LiveChatBase<C> & (C extends ProjectChat ? {
+  /** Writes in call order with other chat writes and publishes a project-chat event when the title changes. */
+  setTitle(title: string): Promise<void>;
+} : unknown);
+
 /** The handle of a chat of either kind. `isProjectChat` narrows it in both branches. */
 export type AnyLiveChat = LiveChat | LiveChat<ProjectChat>;
 
@@ -212,17 +218,16 @@ export type ChatRegistry = {
   close(): void;
 };
 
-/** The types of one kind of chat: its record on disk, its chat as a handle gives it, and its log. */
-type ChatKind = { record: ChatRecord | ProjectChatRecord; chat: Chat | ProjectChat; log: ChatLog | ProjectChatLog };
+type ChatKind = TaskKind | ProjectKind;
 
-type TaskKind = { record: ChatRecord; chat: Chat; log: ChatLog };
+type TaskKind = { change: ChatChange; record: ChatRecord; chat: Chat; log: ChatLog };
 
-type ProjectKind = { record: ProjectChatRecord; chat: ProjectChat; log: ProjectChatLog };
+type ProjectKind = { change: ProjectChatChange; record: ProjectChatRecord; chat: ProjectChat; log: ProjectChatLog };
 
 /** The parts of a handle that depend on the kind of its chat. */
 type Place<K extends ChatKind> = {
   open(options: ProjectOptions, record: K["record"], onEntry: (entry: ChatLogEntry) => void): Promise<K["log"]>;
-  write(options: ProjectOptions, record: K["record"], change: ChatChange): Promise<K["record"]>;
+  write(options: ProjectOptions, record: K["record"], change: K["change"]): Promise<K["record"]>;
   /** The task of the chat, `undefined` for a project chat. */
   task(record: K["record"]): string | undefined;
   view(record: K["record"], seq: number, stateSeq: number, status: ChatStatus): K["chat"];
@@ -431,7 +436,7 @@ async function openFolded<K extends ChatKind>(
   return { log, fold, stateSeq, asked, answers };
 }
 
-class Live<K extends ChatKind> implements LiveChat<K["chat"]> {
+class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
   removed = false;
   readonly hold: Hold;
   readonly #context: Context<K>;
@@ -500,6 +505,15 @@ class Live<K extends ChatKind> implements LiveChat<K["chat"]> {
 
   setOptions(options: Record<string, string>): Promise<void> {
     return this.#update({ options });
+  }
+
+  setTitle(this: Live<ProjectKind>, title: string): Promise<void> {
+    return this.#queued(async () => {
+      this.#assertPresent();
+      if (title === this.#record.title) return;
+      await this.#writeRecord({ title });
+      this.#publish();
+    });
   }
 
   setSeen(seq: number): Promise<void> {
@@ -631,7 +645,7 @@ class Live<K extends ChatKind> implements LiveChat<K["chat"]> {
     });
   }
 
-  async #writeRecord(change: ChatChange): Promise<void> {
+  async #writeRecord(change: K["change"]): Promise<void> {
     const { place, root } = this.#context;
     this.#record = await place.write({ project: this.#tag, root }, this.#record, change);
   }
@@ -720,7 +734,7 @@ export function createChatRegistry(options: {
    * Receives the `chat` event of a task chat or the `project-chat` event of a
    * project chat at its create, at each change of its status, at each new
    * permission request or question, at each change of `chatBusy` of its fold,
-   * when its `seen` moves forward, and when its `inactive` changes.
+   * when its `seen` moves forward, or when its `inactive` or project chat title changes.
    */
   publish?: Publish;
   holdMs?: number;

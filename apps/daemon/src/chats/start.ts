@@ -16,8 +16,7 @@ import { ChatStartRefusal } from "./runner.js";
 import type { ChatRunner } from "./runner.js";
 import { chooseStepAgent } from "./step-agent.js";
 import type { StepAgentChoice } from "./step-agent.js";
-
-const TITLE_LENGTH = 200;
+import { titleOf } from "./title.js";
 
 type StepStart = { live: LiveChat; started: boolean; diagnostics: Diagnostic[]; fallback?: AgentFallback };
 
@@ -52,13 +51,6 @@ export type StepChats = {
 
 function firstMessage(task: string): string {
   return `Run the current step of Tasma task ${task}.`;
-}
-
-/** The first line with text, cut at `TITLE_LENGTH` code points so a cut never splits a surrogate pair. */
-function titleOf(text: string): string {
-  const line = text.trimStart().split(/[\r\n]/, 1)[0]!.trimEnd();
-  // A code point takes one or two code units, so the slice holds the first `TITLE_LENGTH` code points.
-  return Array.from(line.slice(0, 2 * TITLE_LENGTH)).slice(0, TITLE_LENGTH).join("");
 }
 
 async function withDaemonRefusal<T>(start: Promise<T>): Promise<T> {

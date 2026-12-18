@@ -1741,6 +1741,23 @@ describe("a project chat", () => {
     expect(errors).toEqual(["tasma-daemon: chat 1 of project ALPHA: the disk is gone\n"]);
   });
 
+  it("stores titles in call order and publishes only changes", async () => {
+    const root = await tree();
+    const { chats, events } = await world(root);
+    const live = await chats.createProjectChat("ALPHA", PROJECT_INPUT, MESSAGE);
+    const title = "Release checklist";
+    await Promise.all([live.setTitle("Draft"), live.setTitle(title)]);
+    const file = join(projectChatFolder(root, "ALPHA", 1), "chat.json");
+    const before = await stat(file);
+    await live.setTitle(title);
+    expect((await stat(file)).ino).toBe(before.ino);
+    expect(live.chat.title).toBe(title);
+    expect(await record(root, 1)).toMatchObject({ title });
+    expect(events).toEqual(Array.from({ length: 3 }, () => projectChatEvent(1, "working")));
+    chats.projectRemoved("ALPHA");
+    await expect(live.setTitle(title)).rejects.toMatchObject({ code: "chat-not-found" });
+  });
+
   it("writes its session, its options and its seen to its record, and publishes project-chat when seen moves", async () => {
     const root = await tree();
     const { chats, events } = await world(root);

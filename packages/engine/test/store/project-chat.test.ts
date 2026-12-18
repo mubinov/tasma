@@ -14,6 +14,7 @@ import {
   readListedProjectChat,
   readProjectChat,
   removeProject,
+  updateChat,
   updateProjectChat,
 } from "@tasma/engine";
 import {
@@ -147,6 +148,28 @@ describe("readProjectChat, listProjectChats and updateProjectChat", () => {
     expect(listed.chats.map((record) => record.title)).toEqual([PROJECT_CHAT_INPUT.title, "Sort the inbox"]);
     expect(listed.diagnostics).toEqual([]);
     await expect(readListedProjectChat(options(root), 2)).resolves.toEqual(listed.chats[1]);
+  });
+
+  it("updates only the title of a project chat and ignores a title on a task chat", async () => {
+    const root = await withTask();
+    const opts = options(root);
+    await createProjectChat(opts, PROJECT_CHAT_INPUT);
+    const before = await updateProjectChat(opts, 1, { session: "session-1", seen: 2 });
+    const change = { title: "Plan the release", seen: 2 };
+    await updateProjectChat(opts, 1, change);
+    await expect(readProjectChat(opts, 1)).resolves.toEqual({ ...before, ...change });
+
+    await createChat(opts, "SAGA-1", CHAT_INPUT);
+    await updateChat(opts, "SAGA-1", 1, change);
+    expect(JSON.parse(await read(join(chatsDir(root), "1", "1", "chat.json")))).not.toHaveProperty("title");
+  });
+
+  it.each(["", 17])("refuses an invalid updated title %s", async (title) => {
+    const opts = options(await tempRoot());
+    await createProjectChat(opts, PROJECT_CHAT_INPUT);
+    await expect(updateProjectChat(opts, 1, { title: title as string })).rejects.toMatchObject({
+      code: "field-required", message: '"title" must be a non-empty string',
+    });
   });
 
   it("list in chat number order", async () => {

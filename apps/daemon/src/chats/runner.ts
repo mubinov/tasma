@@ -69,6 +69,7 @@ import { buildPrompt, PROMPT_BUDGET } from "./prompt.js";
 import type { Prompt, UnsentMessage } from "./prompt.js";
 import { CANCELLED, chatFault, chatName, isProjectChat, resolution, userEvent } from "./registry.js";
 import type { AnyLiveChat, ChatRegistry, LiveChat, RequestKind } from "./registry.js";
+import { agentTitle, isFallbackTitle, normalTitleText, titleOf } from "./title.js";
 
 /** The refusals of a chat write that mean the chat is gone: a delete of its project or of its task. */
 const GONE: ReadonlySet<TaskStoreErrorCode> = new Set(["chat-not-found", "task-not-found", "project-not-found"]);
@@ -370,6 +371,8 @@ type Run = RunningChat & {
   steering: Set<Promise<void>>;
   /** Resolves once the last steer of the run is sent or dropped. The next steer makes its blocks after it. */
   steerSent: Promise<void>;
+  /** The `normalTitleText` of the first text block of each prompt and steer of a project chat, for the title filter. */
+  sentTexts: string[];
   /**
    * Set by a cancel or an `end` of a turn whose first prompt is sent or built,
    * until the next build. A message then sends no steer.
@@ -504,6 +507,7 @@ function newRun(live: AnyLiveChat): Run {
     unsent: [],
     steering: new Set(),
     steerSent: Promise.resolve(),
+    sentTexts: [],
     cancelAsked: false,
     building: false,
     messageAfterCancel: false,
@@ -843,6 +847,11 @@ export function createChatRunner(options: {
     }, promptBudget);
   }
 
+  function rememberPrompt(run: Run, prompt: Prompt): void {
+    const [first] = prompt.blocks;
+    if (isProjectChat(run.live) && first?.type === "text") run.sentTexts.push(normalTitleText(first.text));
+  }
+
   /** Called only for a prompt that is sent or a steer that the agent takes, so a message writes its lines once. */
   function writeFaults(run: Run, { faults }: Prompt): void {
     for (const fault of faults) stderr.write(chatFault(run.live, fault));
@@ -857,7 +866,9 @@ export function createChatRunner(options: {
     // In an object, so the promise of the answer is not awaited with it.
     const sent = run.steerSent.then(async () => {
       const prompt = await promptOf(run, [entry]);
-      return run.cancelAsked || run.quiet ? undefined : { prompt, answer: session.steer(prompt.blocks) };
+      if (run.cancelAsked || run.quiet) return undefined;
+      rememberPrompt(run, prompt);
+      return { prompt, answer: session.steer(prompt.blocks) };
     });
     run.steerSent = sent.then(() => undefined);
     const answered = sent.then((steered) => steered?.answer.then(
@@ -904,7 +915,10 @@ export function createChatRunner(options: {
     const [first] = prompt.blocks;
     run.commandPrompt = first?.type === "text" && isCommand(first.text);
     writeFaults(run, prompt);
-    const result = await send(run, () => session.prompt(prompt.blocks));
+    const result = await send(run, () => {
+      rememberPrompt(run, prompt);
+      return session.prompt(prompt.blocks);
+    });
     if (result === undefined) {
       run.commandPrompt = false;
       return;
@@ -989,6 +1003,13 @@ export function createChatRunner(options: {
           if (!run.ownTurnStopped) void setBackground(run, run.job, true);
         }
         void append(run, { kind: "update", update: adapter.filterUpdate(update) });
+        if (isProjectChat(run.live)) {
+          const raw = agentTitle(update);
+          if (raw !== undefined && !isFallbackTitle(raw, run.sentTexts)) {
+            const title = titleOf(raw);
+            if (title !== "") track(run.live.setTitle(title).catch((error: unknown) => report(run.live, error)));
+          }
+        }
         if (update.sessionUpdate === "available_commands_update") {
           // The ACP connection gives this update only with an array of command objects.
           keepCommands(run, update.availableCommands as Record<string, unknown>[]);
@@ -1122,7 +1143,7 @@ export function createChatRunner(options: {
     return true;
   }
 
-  /** The chat does not wait for a write of a file of the options or the commands; `close()` does. */
+  /** The chat does not wait for a title write or a write of the options or commands; `close()` does. */
   function track(write: Promise<unknown>): void {
     const tracked: Promise<unknown> = write.finally(() => keeping.delete(tracked));
     keeping.add(tracked);

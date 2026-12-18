@@ -6,7 +6,7 @@ import { RequestError } from "@agentclientprotocol/sdk";
 import type { ChatEvent, FeedEvent } from "@tasma/protocol";
 import type { AgentAdapter } from "../../src/agents/adapter.js";
 import { ChatStartRefusal } from "../../src/chats/runner.js";
-import { logOf, logUntil, projectChatFolder, send, target, until } from "../helpers.js";
+import { chatFolder, logOf, logUntil, projectChatFolder, send, target, until } from "../helpers.js";
 import { actAsAdapter, forever, modelOption, modeOption, PERMISSION, QUESTION, SESSION, text } from "../agents/fake-agent.js";
 import type { Script } from "../agents/fake-agent.js";
 import {
@@ -534,5 +534,109 @@ describe("a rename of the project of a running project chat", () => {
       { kind: "project-chat", tag: "BETA", chat: 1, state: "working" },
       { kind: "project-chat", tag: "BETA", chat: 1, state: "needs-you" },
     ]);
+  });
+});
+
+describe("agent titles", () => {
+  const request = "Build the parser\n" + "with detailed diagnostics ".repeat(20);
+  const initial = { ...PROJECT_START, text: request, title: "Build the parser" };
+  const echo = request.replace(/\s+/g, " ").slice(0, 255) + "…";
+
+  it.each([
+    [[echo], initial.title],
+    [[echo, "Parser diagnostics"], "Parser diagnostics"],
+    [["First summary", "  Final summary\nsecond line"], "Final summary"],
+    [["😀".repeat(202)], "😀".repeat(200)],
+    [["  "], initial.title],
+  ] as const)("applies title updates %j in order", async (titles, expected) => {
+    const { runner, feed } = await world({ script: {
+      async prompt(_params, agent) {
+        for (const title of titles) await agent.update({ sessionUpdate: "session_info_update", title });
+        await agent.update({ sessionUpdate: "session_info_update", _meta: {} });
+        await agent.update({ sessionUpdate: "session_info_update", title: null });
+        return { stopReason: "end_turn" };
+      },
+    } });
+    const live = await runner.startProjectChat(initial);
+    await logUntil(live, "turn-end");
+    expect(live.chat.title).toBe(expected);
+    if (titles[0] === echo) expect(projectChatEvents(feed)).toHaveLength(expected === initial.title ? 2 : 3);
+  });
+
+  it("keeps a generated title when a later prompt repeats as the title", async () => {
+    const { runner } = await world({ script: {
+      async prompt(params, agent) {
+        const words = promptText(params);
+        await agent.update({ sessionUpdate: "session_info_update", title: words === initial.text ? "Parser" : words });
+        return { stopReason: "end_turn" };
+      },
+    } });
+    const live = await runner.startProjectChat(initial);
+    await logUntil(live, "turn-end");
+    await runner.message(live, NEXT);
+    await logUntil(live, "turn-end");
+    expect(live.chat.title).toBe("Parser");
+  });
+
+  it("filters a steer echoed by the agent", async () => {
+    const { script, finish } = heldTurns();
+    script.steer = async (params, agent) => {
+      await agent.update({ sessionUpdate: "session_info_update", title: promptText(params) });
+      return { outcome: "injected" };
+    };
+    const { runner, processes } = await world({ script });
+    const live = await runner.startProjectChat(initial);
+    await until(() => processes[0]?.prompts.length === 1, "the turn started");
+    await runner.message(live, NEXT);
+    await logUntil(live, "update");
+    finish();
+    await logUntil(live, "turn-end");
+    expect(live.chat.title).toBe(initial.title);
+  });
+
+  it("filters the complete prompt after a stopped service adds a note", async () => {
+    const { runner, processes } = await world({
+      projectIdleMs: 50,
+      adapter: { ...fakeAdapter().adapter, backgroundCommands: () => ({
+        note() {},
+        running: async () => ({ jobsEnded: 0, running: [{ mark: "service", name: "Preview" }] }),
+      }) },
+      script: { async prompt(params, agent) {
+        await agent.update({ sessionUpdate: "session_info_update", title: promptText(params) });
+        return { stopReason: "end_turn" };
+      } },
+    });
+    const live = await runner.startProjectChat(initial);
+    await logUntil(live, "turn-end");
+    await endedByRunner(processes[0]);
+    await until(() => runner.running(live) === undefined, "the chat stopped running");
+    await runner.message(live, NEXT);
+    await logUntil(live, "turn-end");
+    expect(promptText(processes[1]!.prompts[0]!)).toContain("Preview");
+    expect(live.chat.title).toBe(initial.title);
+  });
+
+  it("keeps agent titles out of task chat records", async () => {
+    const { root, runner } = await world({ script: { async prompt(_params, agent) {
+      await agent.update({ sessionUpdate: "session_info_update", title: "Parser" });
+      return { stopReason: "end_turn" };
+    } } });
+    const live = await runner.start(START);
+    await logUntil(live, "turn-end");
+    const file = join(chatFolder(root, live.tag, "1", live.chat.chat), "chat.json");
+    expect(JSON.parse(await readFile(file, "utf8"))).not.toHaveProperty("title");
+  });
+
+  it("reports a failed title write and lets the turn finish", async () => {
+    const { script, finish } = heldTurns();
+    const { runner, processes, errors } = await world({ script });
+    const live = await runner.startProjectChat(initial);
+    await until(() => processes[0]?.prompts.length === 1, "the turn started");
+    vi.spyOn(live, "setTitle").mockRejectedValueOnce(new Error("title write failed"));
+    await processes[0]!.update({ sessionUpdate: "session_info_update", title: "Parser" });
+    await until(() => errors.some((line) => line.includes("title write failed")), "the failure was reported");
+    finish();
+    await logUntil(live, "turn-end");
+    expect(live.chat.title).toBe(initial.title);
   });
 });

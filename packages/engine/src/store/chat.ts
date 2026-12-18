@@ -354,10 +354,11 @@ export function checkChange(change: ChatChange): ChatChange {
 /** Writes a checked change onto the record of one chat, which keeps every field and key the change does not name. */
 export async function applyChange(
   directory: string,
-  change: ChatChange,
+  change: ChatChange & { title?: string },
   inputFault?: InputRule,
 ): Promise<Record<string, unknown>> {
   const stored = await readRecord(directory, inputFault);
+  if (change.title !== undefined) stored.title = change.title;
   if (change.session !== undefined) stored.session = change.session;
   if (change.options !== undefined) stored.options = change.options;
   if (change.seen !== undefined) stored.seen = change.seen;

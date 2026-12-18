@@ -10,8 +10,8 @@ import type { ChatAgent, ChatStatus } from "./chat.js";
  * comes only from a project the daemon holds. `project` with `changed` also
  * comes when `live` changes. A `chat` event never carries the text, and a
  * rename or a delete of its project or task sends none. A `project-chat` event
- * is the `chat` event of a chat of a project. It never carries the text, and a
- * rename or a delete of its project sends none. An `agent-options` event comes
+ * reports the same changes for a project chat, and changes to its title.
+ * It carries no text. A rename or a delete of its project sends none. An `agent-options` event comes
  * at each write of the stored options of the agent and of its saved defaults;
  * a hand edit of either file sends none. An `agent-commands` event comes at each
  * write of the stored command list of an agent in a project. A list equal to

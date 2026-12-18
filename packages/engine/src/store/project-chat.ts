@@ -30,6 +30,8 @@ import type { ProjectOptions, StoreDiagnostic } from "./types.js";
  */
 export type ProjectChatRecord = { chat: number; title: string } & SharedFields;
 
+export type ProjectChatChange = ChatChange & { title?: string };
+
 export type ProjectChatInput = { title: string; agent: ChatAgent; folder: string };
 
 export type ProjectChatList = { chats: ProjectChatRecord[]; diagnostics: StoreDiagnostic[] };
@@ -122,9 +124,11 @@ export async function listProjectChats(options: ProjectOptions): Promise<Project
 export async function updateProjectChat(
   options: ProjectOptions,
   chat: number,
-  change: ChatChange,
+  change: ProjectChatChange,
 ): Promise<ProjectChatRecord> {
   const { projectChats } = await openProjectChats(options);
-  const checked = checkChange(change);
+  const { title } = change;
+  if (title !== undefined && !isText(title)) fail("field-required", '"title" must be a non-empty string');
+  const checked = { ...checkChange(change), title };
   return recordOf(chat, await applyChange(chatDirectory(projectChats, chat), checked, projectInputFault));
 }

@@ -36,8 +36,7 @@ export const FEED_MAPPINGS: FeedMappings = {
     { queryKey: daemonKeys.chats() },
     { queryKey: daemonKeys.taskChats(tag, task), exact: true },
   ],
-  // The changes that send `chat` also send it. The list of all chats and its
-  // items read again.
+  // The list and its items refresh on the same changes as `chat`, and on a project chat title change.
   "project-chat": () => [{ queryKey: daemonKeys.chats() }],
   // The main config gives the statuses of a project that has none, and its
   // `workflows_path` moves every workflow.
