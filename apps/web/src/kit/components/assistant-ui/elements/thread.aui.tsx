@@ -576,15 +576,17 @@ const ThreadWelcome: FC = () => {
   );
 };
 
+// tasma-edit: an empty list of suggestions takes no space, so the first letter in the field does not move the composer
 const ThreadSuggestions: FC = () => {
   return (
-    <div className="aui-thread-welcome-suggestions flex w-full flex-col">
+    <div className="aui-thread-welcome-suggestions flex w-full flex-col empty:hidden">
       <ThreadPrimitive.Suggestions>
         {() => <ThreadSuggestionItem />}
       </ThreadPrimitive.Suggestions>
     </div>
   );
 };
+// tasma-edit end
 
 const ThreadSuggestionItem: FC = () => {
   return (
