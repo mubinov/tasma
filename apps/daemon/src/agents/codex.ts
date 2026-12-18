@@ -16,6 +16,7 @@ import {
   findBinary,
   isRecord,
   jsonOf,
+  SKILL_MARKETPLACE,
   SKILL_PLUGIN,
   thisHost,
 } from "./process.js";
@@ -143,15 +144,17 @@ function skillFiles(env: AgentEnv): string[] {
 
 /**
  * Checks the signal first, so that a cancelled check does not read as a
- * machine with no `codex`. The first run of `plugin list` can take more than
- * 30 s, and gives `undefined` at the time limit.
+ * machine with no `codex`. The full `plugin list` downloads the remote plugin
+ * catalog, which can take minutes on a machine with no Codex cache; the list
+ * of one marketplace does not download it.
  */
 async function skillListed(env: AgentEnv, signal: AbortSignal, timeoutMs: number): Promise<boolean | undefined> {
   if (signal.aborted) return undefined;
   const path = childPath(env.PATH);
   const codex = findBinary(path, "codex");
   if (codex === undefined) return false;
-  const output = await commandOutput(codex, ["plugin", "list", "--json"], childEnv(env, path), signal, timeoutMs);
+  const args = ["plugin", "list", "--marketplace", SKILL_MARKETPLACE, "--json"];
+  const output = await commandOutput(codex, args, childEnv(env, path), signal, timeoutMs);
   if (output?.code !== 0) return undefined;
   return skillPluginOf(output.stdout);
 }

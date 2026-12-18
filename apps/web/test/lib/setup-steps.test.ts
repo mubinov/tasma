@@ -23,6 +23,7 @@ import {
   stepsNowDone,
   type ScreenStepId,
   type SetupStep,
+  type SkillInstallState,
   type StepId,
   type StepInput,
   type StepState,
@@ -552,14 +553,25 @@ describe("setupSteps", () => {
       expect(step.labelIsOwner).toBe(false);
     });
 
+    it.each(["unknown", "not-run"] as const)("follows the write when the check gives %s and the step offers the install", (skill) => {
+      const step = (skillInstall: SkillInstallState | undefined): SetupStep =>
+        stepOf(setupSteps(input({ status: setupStatus({}, { skill }), skillInstall })), "skill");
+
+      expect(step("running").label).toBe("Install in progress");
+      expect(step("cannot-install").label).toBe("Cannot install");
+      expect(step(undefined).label).toBe("Cannot check");
+      expect(step(undefined).labelIsOwner).toBe(false);
+    });
+
     it.each(["running", "cannot-install"] as const)("keeps the labels of the other states with %s", (skillInstall) => {
       const label = (checks: Partial<StepInput>): string =>
         stepOf(setupSteps(input({ ...checks, skillInstall })), "skill").label;
 
       expect(label({ status: FAILS, skillCheckStopped: true })).toBe("Not checked");
       expect(label({ status: setupStatus() })).toBe("Done");
-      expect(label({ status: setupStatus({}, { skill: "unknown" }) })).toBe("Cannot check");
-      expect(label({ status: setupStatus({}, { skill: "not-run" }) })).toBe("Cannot check");
+      expect(label({ status: setupStatus({}, { ...NOT_INSTALLED, skill: "unknown" }) })).toBe("Cannot check");
+      expect(label({ status: setupStatus({}, { ...NOT_INSTALLED, skill: "fail" }) })).toBe("Tasma does this");
+      expect(label({ status: undefined })).toBe("Cannot check");
     });
 
     it.each(["running", "cannot-install"] as const)("changes no other step with %s", (skillInstall) => {
@@ -567,6 +579,48 @@ describe("setupSteps", () => {
       const labels = setupSteps(input({ status: fails, skillInstall })).map(({ label }) => label);
 
       expect(labels.toSpliced(2, 1)).toEqual(["You do this", "Tasma does this", "You do this", "Tasma does this"]);
+    });
+  });
+
+  describe("the install that step 3 offers", () => {
+    const offers = (status: SetupStatus | undefined, checks: Partial<StepInput> = {}): boolean =>
+      stepOf(setupSteps(input({ status, ...checks })), "skill").offersInstall;
+
+    it("is offered while the step is to do", () => {
+      expect(offers(setupStatus({}, { skill: "fail" }))).toBe(true);
+    });
+
+    it.each(["unknown", "not-run"] as const)("is offered when the check gives %s and step 1 is done", (skill) => {
+      expect(offers(setupStatus({}, { skill }))).toBe(true);
+      expect(offers(twoAgents({ skill: "fail" }, { skill }))).toBe(true);
+    });
+
+    it("is not offered when the check gives unknown and step 1 is not done", () => {
+      expect(offers(setupStatus({}, { ...NOT_INSTALLED, skill: "unknown" }))).toBe(false);
+      expect(offers(twoAgents({ loggedIn: "fail", skill: "unknown" }, { installed: "unknown", skill: "unknown" }))).toBe(false);
+    });
+
+    it("is not offered with no status", () => {
+      expect(offers(undefined)).toBe(false);
+    });
+
+    it("is not offered after the check stopped, when the step is done, or while it waits", () => {
+      expect(offers(setupStatus({}, { skill: "fail" }), { skillCheckStopped: true })).toBe(false);
+      expect(offers(setupStatus({}, { skill: "unknown" }), { skillCheckStopped: true })).toBe(false);
+      expect(offers(setupStatus())).toBe(false);
+      expect(offers(setupStatus({}, { ...NOT_INSTALLED, skill: "fail" }))).toBe(false);
+    });
+
+    it("is never offered by another step, in any state", () => {
+      const fails = setupStatus({ cli: "fail", project: "fail", workflow: "fail" }, { loggedIn: "fail", skill: "fail" });
+      const unknowns = setupStatus({ cli: "unknown", project: "unknown", workflow: "unknown" }, { installed: "unknown" });
+      const notRun = setupStatus({ cli: "not-run", workflow: "not-run" });
+
+      for (const status of [fails, unknowns, notRun, setupStatus()]) {
+        const others = setupSteps(input({ status })).filter(({ id }) => id !== "skill");
+
+        expect(others.map(({ offersInstall }) => offersInstall)).toEqual([false, false, false, false]);
+      }
     });
   });
 
@@ -702,6 +756,33 @@ describe("agentSteps", () => {
 
     expect(stopped[2]!.state).toBe("stopped");
     expect(running[2]!.label).toBe("Install in progress");
+  });
+
+  it.each(["unknown", "not-run"] as const)("offers the install in step 3 when its check gives %s and the agent is logged in", (skill) => {
+    const steps = agentSteps("codex", input({ status: twoAgents({}, { skill }), skillInstall: "cannot-install" }));
+
+    expect(steps[2]!.offersInstall).toBe(true);
+    expect(steps[2]!.label).toBe("Cannot install");
+  });
+
+  it("offers the install in step 3 while it is to do", () => {
+    expect(agentSteps("codex", input({ status: twoAgents({}, { skill: "fail" }) }))[2]!.offersInstall).toBe(true);
+  });
+
+  it("does not offer the install in step 3 when its check gives unknown and the agent is not logged in", () => {
+    const steps = agentSteps("codex", input({ status: twoAgents({}, { loggedIn: "fail", skill: "unknown" }), skillInstall: "running" }));
+
+    expect(steps[2]!.state).toBe("cannot-check");
+    expect(steps[2]!.offersInstall).toBe(false);
+    expect(steps[2]!.label).toBe("Cannot check");
+  });
+
+  it("never offers the install in steps 1 and 2", () => {
+    for (const checks of [{ installed: "fail" }, { loggedIn: "fail" }, { installed: "unknown" }, { loggedIn: "unknown" }] as const) {
+      const steps = agentSteps("claude", input({ status: setupStatus({}, { ...checks, skill: "fail" }) }));
+
+      expect(steps.slice(0, 2).map(({ offersInstall }) => offersInstall)).toEqual([false, false]);
+    }
   });
 });
 

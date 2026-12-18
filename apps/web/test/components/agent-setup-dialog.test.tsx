@@ -455,6 +455,110 @@ describe("the install", () => {
   });
 });
 
+describe("a step 3 that cannot be checked", () => {
+  const SKILL = "Install the tasma skill in Codex";
+  const UNKNOWN = withCodex({ skill: "unknown" });
+
+  function skillRow(): HTMLElement {
+    return dialog().querySelector<HTMLElement>("[data-setup-step=\"skill\"]")!;
+  }
+
+  it("shows Check again, and under it the install content, when the agent is logged in", async () => {
+    mount("codex", UNKNOWN);
+
+    const install = await within(dialog()).findByRole("button", { name: "Install in Codex" });
+    const row = within(skillRow());
+    const check = row.getByRole("button", { name: "Check again" });
+
+    expect(trigger(SKILL).getAttribute("aria-label")).toBe(`${SKILL}, Cannot check`);
+    expect(row.getByText("Tasma cannot check this now.")).toBeTruthy();
+    expect(row.getByText("Codex needs this skill to run workflow steps.")).toBeTruthy();
+    expect(check.compareDocumentPosition(install) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(check.className).not.toContain("bg-text");
+    expect(install.className).toContain("bg-text");
+    expect(row.getByRole("link", { name: /^Other ways to install the skill/ })).toBeTruthy();
+    expect(row.getByRole("button", { name: "Stop checking for the skill" })).toBeTruthy();
+  });
+
+  it("shows only Check again when the agent is not logged in", async () => {
+    mount("codex", withCodex({ loggedIn: "fail", skill: "unknown" }));
+
+    await userEvent.click(trigger(SKILL));
+
+    const row = within(skillRow());
+
+    expect(row.getByRole("button", { name: "Check again" }).className).toContain("bg-text");
+    expect(row.queryByRole("button", { name: "Install in Codex" })).toBeNull();
+  });
+
+  it("announces an install that installed nothing", async () => {
+    const result: SkillInstall = { result: "ended", agents: [{ agent: "codex", result: "failed", output: "no network" }] };
+    mount("codex", UNKNOWN, { [INSTALL]: successReply(result) });
+
+    await userEvent.click(await within(dialog()).findByRole("button", { name: "Install in Codex" }));
+
+    await waitFor(() => {
+      expect(said).toContain("Tasma cannot install the skill. The output is in step 3, above the Try again button.");
+    });
+    expect(trigger(SKILL).getAttribute("aria-label")).toBe(`${SKILL}, Cannot install`);
+    expect(within(skillRow()).getByRole("button", { name: "Check again" })).toBeTruthy();
+  });
+
+  it("shows and announces a refused request", async () => {
+    mount("codex", UNKNOWN, { [INSTALL]: REFUSED });
+
+    await userEvent.click(await within(dialog()).findByRole("button", { name: "Install in Codex" }));
+
+    await waitFor(() => {
+      expect(said).toContain("Cannot install the skill. The daemon refused the request.");
+    });
+    expect(within(skillRow()).getByText("Cannot install the skill")).toBeTruthy();
+  });
+
+  it("keeps focus on the install button when a read changes the step from to do to Cannot check, and back", async () => {
+    const stub = mount("codex", withCodex({ skill: "fail" }));
+    const install = await within(dialog()).findByRole("button", { name: "Install in Codex" });
+
+    install.focus();
+    await nextAnswer(stub, successReply(UNKNOWN));
+    await within(dialog()).findByRole("button", { name: "Check again" });
+
+    expect(button("Install in Codex")).toBe(install);
+    expect(document.activeElement).toBe(install);
+
+    await nextAnswer(stub, successReply(withCodex({ skill: "fail" })));
+    await waitFor(() => {
+      expect(within(dialog()).queryByRole("button", { name: "Check again" })).toBeNull();
+    });
+
+    expect(button("Install in Codex")).toBe(install);
+    expect(document.activeElement).toBe(install);
+  });
+
+  it("keeps focus on Check again when a read logs the agent in and the skill check still cannot answer, and back", async () => {
+    const loggedOut = withCodex({ loggedIn: "fail", skill: "unknown" });
+    const stub = mount("codex", loggedOut);
+
+    await userEvent.click(trigger(SKILL));
+    const check = within(skillRow()).getByRole("button", { name: "Check again" });
+
+    check.focus();
+    await nextAnswer(stub, successReply(UNKNOWN));
+    await within(skillRow()).findByRole("button", { name: "Install in Codex" });
+
+    expect(within(skillRow()).getByRole("button", { name: "Check again" })).toBe(check);
+    expect(document.activeElement).toBe(check);
+
+    await nextAnswer(stub, successReply(loggedOut));
+    await waitFor(() => {
+      expect(within(skillRow()).queryByRole("button", { name: "Install in Codex" })).toBeNull();
+    });
+
+    expect(within(skillRow()).getByRole("button", { name: "Check again" })).toBe(check);
+    expect(document.activeElement).toBe(check);
+  });
+});
+
 describe("the hold while its own install runs", () => {
   async function running() {
     const held = heldBack();

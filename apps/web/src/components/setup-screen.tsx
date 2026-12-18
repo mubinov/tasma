@@ -46,6 +46,7 @@ import {
   stepInputNow,
   stepsNowDone,
   STILL_CANNOT_CHECK_WORDS,
+  type SetupStep,
   type StepId,
   type StepState,
   type WorkflowWriteState,
@@ -272,8 +273,8 @@ export function SetupScreen(): ReactNode {
 
     lastRef.current = { steps, fullAnswered };
 
-    // The notice of a failed install sends the user to the install button, which only this state shows.
-    if (skillStep.state !== "to-do") {
+    // The notice of a failed install sends the user to the Install button.
+    if (!skillStep.offersInstall) {
       closeSkillInstallFailure();
     }
     // The result of a write goes when its step is done, also if the check fails again later.
@@ -352,8 +353,12 @@ export function SetupScreen(): ReactNode {
     }
   }, [panels.open, main]);
 
+  function stepNow(step: StepId): SetupStep | undefined {
+    return setupSteps(stepInputNow(queryClient)).find(({ id }) => id === step);
+  }
+
   function stateNow(step: StepId): StepState | undefined {
-    return setupSteps(stepInputNow(queryClient)).find(({ id }) => id === step)?.state;
+    return stepNow(step)?.state;
   }
 
   async function checkAgain(step: StepId): Promise<void> {
@@ -377,7 +382,7 @@ export function SetupScreen(): ReactNode {
       return;
     }
 
-    const offered = (): boolean => stateNow("skill") === "to-do";
+    const offered = (): boolean => stepNow("skill")!.offersInstall;
 
     announce(installStartedWords(targets.length));
     const failure = skillInstallFailure(skillTexts.button);

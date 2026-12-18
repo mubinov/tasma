@@ -70,6 +70,8 @@ export type SetupStep<Id extends StepId = StepId> = {
   labelIsOwner: boolean;
   /** A step that is done or in progress is a plain row. */
   canOpen: boolean;
+  /** The skill step shows the Install button: to do, or cannot be checked while its needed step is done. */
+  offersInstall: boolean;
   /** The step that a step in `waits` needs. */
   waitsFor?: { number: number; name: string };
 };
@@ -180,7 +182,7 @@ const SKILL_INSTALL_LABELS: Record<SkillInstallState, string> = { "running": "In
 
 const WORKFLOW_WRITE_LABELS: Record<WorkflowWriteState, string> = { "running": "In progress", "cannot-add": "Cannot add" };
 
-/** The label of a step to do whose write runs or failed. */
+/** The label of a step whose write runs or failed. */
 function writeLabel(id: StepId, input: StepInput): string | undefined {
   if (id === "skill" && input.skillInstall !== undefined) {
     return SKILL_INSTALL_LABELS[input.skillInstall];
@@ -330,7 +332,8 @@ function stepsOf<Source, Id extends StepId>(
     const needDone = needed === undefined || needed.state === "done";
     const check = definition.id === "project" && input.projectAdded === true ? "pass" : definition.check(source);
     const state = stateOf(definition, check, needDone, input);
-    const stateLabel = state === "to-do" ? writeLabel(definition.id, input) : STATE_LABELS[state];
+    const offersInstall = definition.id === "skill" && needDone && (state === "to-do" || state === "cannot-check" || state === "not-run");
+    const stateLabel = (state === "to-do" || offersInstall ? writeLabel(definition.id, input) : undefined) ?? STATE_LABELS[state];
 
     steps.push({
       id: definition.id,
@@ -341,6 +344,7 @@ function stepsOf<Source, Id extends StepId>(
       label: stateLabel ?? OWNER_LABELS[definition.owner],
       labelIsOwner: stateLabel === undefined,
       canOpen: state !== "done" && state !== "in-progress",
+      offersInstall,
       ...(state === "waits" && needed !== undefined ? { waitsFor: { number: needed.number, name: needed.name } } : {}),
     });
   });

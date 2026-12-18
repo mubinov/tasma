@@ -1513,6 +1513,116 @@ describe("installing the skill", () => {
     useNoticeStore.setState({ notices: [], dismissed: new Map() });
   });
 
+  describe("a step 3 that cannot be checked", () => {
+    const UNKNOWN_AND_PROJECT = setupStatus({ project: "fail", workflow: "fail" }, { skill: "unknown" });
+
+    function skillRow(): HTMLElement {
+      return document.querySelector<HTMLElement>("[data-setup-step=\"skill\"]")!;
+    }
+
+    it("shows Check again, and under it the install content, when an agent is ready", async () => {
+      await openAnswered(UNKNOWN_AND_PROJECT);
+
+      expect(isOpen(SKILL)).toBe(true);
+      expect(screen.getByRole("button", { name: `${SKILL}, Cannot check` })).toBeTruthy();
+
+      const row = within(skillRow());
+      const check = row.getByRole("button", { name: "Check again" });
+      const install = row.getByRole("button", { name: INSTALL_WORDS });
+
+      expect(row.getByText("Tasma cannot check this now.")).toBeTruthy();
+      expect(row.getByText("The skill lets Claude run workflow steps.")).toBeTruthy();
+      expect(check.compareDocumentPosition(install) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(check.className).not.toContain("bg-text");
+      expect(install.className).toContain("bg-text");
+      expect(row.getByRole("link", { name: /^Other ways to install the skill/ })).toBeTruthy();
+      expect(row.getByRole("button", { name: "Stop checking for the skill" })).toBeTruthy();
+    });
+
+    it("shows only Check again, filled, when no agent is ready", async () => {
+      await openAnswered(setupStatus({ project: "fail", workflow: "fail" }, { loggedIn: "fail", skill: "unknown" }));
+
+      await userEvent.click(trigger(SKILL));
+
+      const row = within(skillRow());
+
+      expect(screen.getByRole("button", { name: `${SKILL}, Cannot check` })).toBeTruthy();
+      expect(row.getByText("Tasma cannot check this now.")).toBeTruthy();
+      expect(row.getByRole("button", { name: "Check again" }).className).toContain("bg-text");
+      expect(row.queryByRole("button", { name: INSTALL_WORDS })).toBeNull();
+      expect(row.queryByRole("link", { name: /^Other ways to install the skill/ })).toBeNull();
+      expect(row.queryByRole("button", { name: "Stop checking for the skill" })).toBeNull();
+    });
+
+    it("shows the result of an install that installed nothing, with the label and the announcement of step 3", async () => {
+      const { stub } = await openAnswered(UNKNOWN_AND_PROJECT);
+
+      said = [];
+      await press(stub, successReply(CLAUDE_FAILED));
+      await screen.findByRole("button", { name: AGAIN_WORDS });
+
+      expect(screen.getByRole("button", { name: `${SKILL}, Cannot install` })).toBeTruthy();
+      expect(screen.getByRole("group", { name: CLAUDE_OUTPUT_LINE }).textContent).toBe(OUTPUT);
+      expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+      expect(words()).toEqual(expect.arrayContaining([STARTED, FAILED]));
+    });
+
+    it("keeps focus on the install button when a read changes the step from to do to Cannot check, and back", async () => {
+      const { stub } = await openAnswered(SKILL_AND_PROJECT);
+      const button = installButton();
+
+      button.focus();
+      await nextAnswer(stub, successReply(UNKNOWN_AND_PROJECT));
+      await screen.findByRole("button", { name: "Check again" });
+
+      expect(installButton()).toBe(button);
+      expect(document.activeElement).toBe(button);
+
+      await nextAnswer(stub, successReply(SKILL_AND_PROJECT));
+      await waitFor(() => {
+        expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+      });
+
+      expect(installButton()).toBe(button);
+      expect(document.activeElement).toBe(button);
+    });
+
+    it("keeps focus on Check again when a read makes an agent ready and the skill check still cannot answer, and back", async () => {
+      const noAgent = setupStatus({ project: "fail", workflow: "fail" }, { loggedIn: "fail", skill: "unknown" });
+      const { stub } = await openAnswered(noAgent);
+
+      await userEvent.click(trigger(SKILL));
+      const check = within(skillRow()).getByRole("button", { name: "Check again" });
+
+      check.focus();
+      await nextAnswer(stub, successReply(UNKNOWN_AND_PROJECT));
+      await within(skillRow()).findByRole("button", { name: INSTALL_WORDS });
+
+      expect(within(skillRow()).getByRole("button", { name: "Check again" })).toBe(check);
+      expect(document.activeElement).toBe(check);
+
+      await nextAnswer(stub, successReply(noAgent));
+      await waitFor(() => {
+        expect(within(skillRow()).queryByRole("button", { name: INSTALL_WORDS })).toBeNull();
+      });
+
+      expect(within(skillRow()).getByRole("button", { name: "Check again" })).toBe(check);
+      expect(document.activeElement).toBe(check);
+    });
+
+    it("moves focus from Check again to the trigger of step 3 when a read changes the step to to do", async () => {
+      const { stub } = await openAnswered(UNKNOWN_AND_PROJECT);
+
+      screen.getByRole("button", { name: "Check again" }).focus();
+      await nextAnswer(stub, successReply(SKILL_AND_PROJECT));
+
+      await waitFor(() => {
+        expect(document.activeElement).toBe(trigger(SKILL));
+      });
+      expect(installButton()).toBeTruthy();
+    });
+  });
+
   describe("the notice of a failed write", () => {
     const SKIPPED_ANSWER = successReply(setupStatus({ project: "fail", workflow: "fail" }, { skill: "not-run" }));
 
@@ -1554,6 +1664,32 @@ describe("installing the skill", () => {
         expect(screen.getByText(SKILL).closest("button")).toBeNull();
       });
       expect(noticeTitles()).toEqual([]);
+    });
+
+    it("opens from a step 3 that cannot be checked, and stays while the step offers the install", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const { stub } = await failByTransport(setupStatus({ project: "fail", workflow: "fail" }, { skill: "unknown" }));
+
+      stub.replies[FULL] = successReply(SKILL_AND_PROJECT);
+      await advance(5000);
+
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: `${SKILL}, Tasma does this` })).toBeTruthy();
+      });
+      expect(noticeTitles()).toEqual(["Cannot install the skill"]);
+    });
+
+    it("closes when step 3 no longer offers the install", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const { stub } = await failByTransport(setupStatus({ project: "fail", workflow: "fail" }, { skill: "unknown" }));
+
+      stub.replies[FULL] = successReply(setupStatus({ project: "fail", workflow: "fail" }, { loggedIn: "fail", skill: "unknown" }));
+      await advance(5000);
+
+      await waitFor(() => {
+        expect(noticeTitles()).toEqual([]);
+      });
+      expect(screen.getByRole("button", { name: `${SKILL}, Cannot check` })).toBeTruthy();
     });
 
     it("closes on Stop checking for the skill", async () => {

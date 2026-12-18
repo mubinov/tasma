@@ -329,7 +329,7 @@ describe("codexAdapter.skillFiles", () => {
 describe("codexAdapter.skillListed", () => {
   const plugins = (...installed: unknown[]) => `echo '${JSON.stringify({ installed })}'`;
 
-  it("runs plugin list --json with the environment of a chat, and gives true for an enabled tasma@tasma among other entries", async () => {
+  it("runs plugin list --marketplace tasma --json with the environment of a chat, and gives true for an enabled tasma@tasma among other entries", async () => {
     const out = await target();
     const listed = plugins({ pluginId: "other@other", enabled: true }, { pluginId: "tasma@tasma", enabled: true });
     const { dir } = await codexRunning(recording(out, listed));
@@ -337,7 +337,7 @@ describe("codexAdapter.skillListed", () => {
     await expect(codexAdapter.skillListed({ ...SESSION_ENV, PATH: dir, HOME: dir, CODEX_HOME: "/srv/codex" }, liveSignal())).resolves.toBe(true);
 
     const seen = await seenBy(out);
-    expect(seen.args).toBe("plugin\nlist\n--json\n");
+    expect(seen.args).toBe("plugin\nlist\n--marketplace\ntasma\n--json\n");
     expect(seen.env).toContain("CODEX_HOME=/srv/codex");
     for (const name of Object.keys(SESSION_ENV)) expect(seen.env.some((line) => line.startsWith(`${name}=`))).toBe(false);
   });

@@ -89,8 +89,11 @@ export function thisHost(): AgentHost {
 
 export const COMMAND_TIMEOUT_MS = 5000;
 
+/** The marketplace of the plugin that holds the tasma skill. */
+export const SKILL_MARKETPLACE = "tasma";
+
 /** The id of the plugin that holds the tasma skill, in the plugin list of an agent. */
-export const SKILL_PLUGIN = "tasma@tasma";
+export const SKILL_PLUGIN = `tasma@${SKILL_MARKETPLACE}`;
 
 const COMMAND_OUTPUT_LIMIT = 64 * 1024;
 

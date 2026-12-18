@@ -20,6 +20,7 @@ import {
   stepInputNow,
   stepsNowDone,
   STILL_CANNOT_CHECK_WORDS,
+  type SetupStep,
   type StepId,
   type StepState,
 } from "../lib/setup-steps";
@@ -132,8 +133,12 @@ export function AgentSetupDialog({ agent, opener, focusFallback, onClose }: Agen
     followChange();
   }, [stateKey, fullAnswered]);
 
+  function stepNow(step: StepId): SetupStep | undefined {
+    return agentSteps(agent, stepInputNow(queryClient)).find(({ id }) => id === step);
+  }
+
   function stateNow(step: StepId): StepState | undefined {
-    return agentSteps(agent, stepInputNow(queryClient)).find(({ id }) => id === step)?.state;
+    return stepNow(step)?.state;
   }
 
   async function checkAgain(step: StepId): Promise<void> {
@@ -161,16 +166,18 @@ export function AgentSetupDialog({ agent, opener, focusFallback, onClose }: Agen
     // `offered` false: a notice would sit under the scrim, so step 3 shows the failure.
     const write = { agents: [agent], failure: installFailure, offered: () => false, agentFailure: skillAgentFailure };
 
+    const stepOffersInstall = (): boolean => stepNow("skill")!.offersInstall;
+
     install.mutate(write, {
       onSuccess: (answer) => {
-        if (!installsNothing(answer) || stateNow("skill") !== "to-do") {
+        if (!installsNothing(answer) || !stepOffersInstall()) {
           return;
         }
 
         announce(answer.result === "npx-missing" ? noNpxWords(skillStep.number) : installFailedWords(skillStep.number));
       },
       onError: (error) => {
-        if (stateNow("skill") === "to-do") {
+        if (stepOffersInstall()) {
           announce(asSentences([installFailure.title, installFailure.line(error)]));
         }
       },

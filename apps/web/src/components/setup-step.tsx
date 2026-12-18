@@ -331,7 +331,12 @@ function SkillContent({ install, onStop }: { install: SkillInstallRun; onStop: (
 /** The "Check again" block of a setup read that failed. */
 export type CheckAgainProps = { checking: boolean; onCheckAgain: () => void };
 
-export function CheckAgain({ checking, onCheckAgain }: CheckAgainProps): ReactNode {
+/** `secondary`: another button of the panel is the filled one. */
+export function CheckAgain({
+  checking,
+  onCheckAgain,
+  secondary = false,
+}: CheckAgainProps & { secondary?: boolean }): ReactNode {
   return (
     <>
       <p className={WHY_CLASS}>Tasma cannot check this now.</p>
@@ -341,7 +346,7 @@ export function CheckAgain({ checking, onCheckAgain }: CheckAgainProps): ReactNo
           type="button"
           aria-disabled={checking}
           onClick={onCheckAgain}
-          className={BUTTON_FILLED_CLASS}
+          className={secondary ? BUTTON_CLASS : BUTTON_FILLED_CLASS}
         >
           {checking ? "Check in progress" : "Check again"}
         </Button>
@@ -597,11 +602,13 @@ function AgentRow({ entry, onSetUp }: { entry: AgentSetup; onSetUp: AgentRowsRun
   );
 }
 
+function cannotCheck({ state }: SetupStep): boolean {
+  return state === "cannot-check" || state === "not-run";
+}
+
 type AgentContentProps = { step: SetupStep; rows: AgentRowsRun; check: CheckAgainProps };
 
 function AgentContent({ step, rows, check }: AgentContentProps): ReactNode {
-  const cannotCheck = step.state === "cannot-check" || step.state === "not-run";
-
   if (rows.entries === undefined) {
     return <CheckAgain {...check} />;
   }
@@ -613,7 +620,7 @@ function AgentContent({ step, rows, check }: AgentContentProps): ReactNode {
       <ul role="list" className="mt-3.5 max-w-lg border-t border-line">
         {rows.entries.map((entry) => <AgentRow key={entry.agent} entry={entry} onSetUp={rows.onSetUp} />)}
       </ul>
-      {cannotCheck && <div className="mt-3.5"><CheckAgain {...check} /></div>}
+      {cannotCheck(step) && <div className="mt-3.5"><CheckAgain {...check} /></div>}
     </>
   );
 }
@@ -651,6 +658,27 @@ function LoginContent({ agent }: { agent: ChatAgent }): ReactNode {
   );
 }
 
+type SkillStepContentProps = { step: SetupStep; check: CheckAgainProps; install: SkillInstallRun; onStop: () => void };
+
+/**
+ * One tree in to do and in each "Cannot check" state, so a change between them adds or removes the "Check again" block
+ * or the install block alone, and focus in the other block stays.
+ */
+function SkillStepContent({ step, check, install, onStop }: SkillStepContentProps): ReactNode {
+  const { offersInstall } = step;
+
+  return (
+    <>
+      {cannotCheck(step) && (
+        <div className={offersInstall ? "mb-3.5" : undefined}>
+          <CheckAgain {...check} secondary={offersInstall} />
+        </div>
+      )}
+      {offersInstall && <SkillContent install={install} onStop={onStop} />}
+    </>
+  );
+}
+
 /**
  * The content of a step that is stopped, cannot be checked or waits, which is the same in each list. Null when the
  * step shows its own content.
@@ -659,7 +687,7 @@ function stateContent(step: SetupStep, check: CheckAgainProps, stopped: string):
   if (step.state === "stopped") {
     return <p className={WHY_CLASS}>{stopped}</p>;
   }
-  if (step.state === "cannot-check" || step.state === "not-run") {
+  if (cannotCheck(step) && step.id !== "skill") {
     return <CheckAgain {...check} />;
   }
   if (step.waitsFor !== undefined) {
@@ -711,7 +739,7 @@ export function ScreenStepContent({ step, check, onStop, runs }: ScreenStepConte
         </>
       );
     case "skill":
-      return <SkillContent install={runs.install} onStop={onStop} />;
+      return <SkillStepContent step={step} check={check} install={runs.install} onStop={onStop} />;
     case "project":
       return <ProjectContent run={runs.project} />;
     case "workflow":
@@ -740,7 +768,7 @@ export function AgentStepContent({ step, check, onStop, agent, install }: AgentS
     case "login":
       return <LoginContent agent={agent} />;
     case "skill":
-      return <SkillContent install={install} onStop={onStop} />;
+      return <SkillStepContent step={step} check={check} install={install} onStop={onStop} />;
   }
 }
 
