@@ -26,6 +26,7 @@ import {
   chatPicker,
   messageFiles,
   messageText,
+  pendingUserMessage,
   PROJECT_PICKER,
   projectPickerLabel,
   SELECT_PROJECT,
@@ -54,6 +55,7 @@ import { CHAT_COLUMN_CLASS, MENU_ITEM_CLASS, MENU_RADIO_ITEM_CLASS } from "./con
 import { MentionMenu } from "./mention-menu";
 import { ProjectName } from "./project-select";
 import { RadioIndicator } from "./radio-indicator";
+import { SentFiles } from "./sent-files";
 import { SlashCommandMenu, type SlashCommandInput } from "./slash-command-menu";
 import { VoiceActions } from "./voice-input";
 
@@ -302,6 +304,7 @@ const NEW_CHAT_COMPONENTS: ThreadComponents = {
   ComposerBelow: NewChatComposerBelow,
   ComposerPopover: NewChatComposerPopover,
   ComposerAttachmentRow: AttachmentRow,
+  UserMessageFiles: SentFiles,
 };
 
 type NewChatThreadProps = {
@@ -423,7 +426,7 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
   const runtime = useExternalStoreRuntime({
     messages: pending === undefined
       ? NO_MESSAGES
-      : [{ id: "new-chat-first", role: "user", content: [{ type: "text", text: pending.start.text }] }],
+      : [pendingUserMessage("new-chat-first", pending.start.text, pending.start.files)],
     convertMessage: (message: ThreadMessageLike) => message,
     isRunning: waiting,
     isSendDisabled: selected === null || waiting,

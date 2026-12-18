@@ -26,8 +26,9 @@ import {
   type DashboardStub,
 } from "../dashboard-fixtures";
 import { codexEffortOption, modelOption, modeOption } from "../chat-fixtures";
-import { attach, BUILD_BASE64, pasteFiles, textFile, rowItems, waitingRead } from "../composer-files";
+import { attach, BUILD_BASE64, itemWords, pasteFiles, rowItems, stubObjectUrls, textFile, waitingRead } from "../composer-files";
 import { heldBack, refusalReply, setupStatus, startOf, stubHitTest, stubThreadDom, successReply } from "../helpers";
+import { fileOf, PNG_BYTES } from "../image-fixtures";
 import { focusedInMenu, menuClosed, pressPickerKey } from "../picker-keys";
 import { stubWindowWidth } from "../setup/match-media";
 import { frame } from "../setup/notice-store";
@@ -2199,6 +2200,26 @@ describe("files", () => {
     await waitFor(() => {
       expect(startBody(stub)).toEqual({ text: "", client: CHAT_CLIENT, files: [{ name: "notes.txt", data: BUILD_BASE64 }] });
     });
+  });
+
+  it("shows the image and the text chip of the first message while the start waits, with no button and no bubble", async () => {
+    stubObjectUrls();
+    vi.stubGlobal("createImageBitmap", () => Promise.resolve({ width: 10, height: 10, close: () => undefined }));
+    const { reply } = heldBack();
+    const { user } = await open(WITH_PROJECT, startDaemon({ [START_POST]: reply }));
+    pasteFiles(field(), [fileOf("cart-page.png", PNG_BYTES, PNG_BYTES.length, "image/png"), textFile("notes.txt")]);
+    await waitFor(() => {
+      expect(rowItems()).toEqual(["cart-page.png", "notes.txt Text · 6 bytes"]);
+    });
+
+    await user.click(sendButton());
+
+    const message = await waitFor(() => document.querySelector<HTMLElement>('[data-role="user"]')!);
+    const files = within(message).getByRole("list");
+    expect(within(files).getAllByRole("listitem").map(itemWords)).toEqual(["cart-page.png", "notes.txt Text · 6 bytes"]);
+    expect(within(files).getByRole("img", { name: "cart-page.png" }).getAttribute("src")).toBe("blob:tile");
+    expect(within(message).queryByRole("button")).toBeNull();
+    expect(message.querySelector(".aui-user-message-content")!.textContent).toBe("");
   });
 
   it("sends nothing on a press or Enter while a file is preparing, says Waiting for attachments, and sends once it is ready", async () => {

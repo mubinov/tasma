@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fileSize } from "../../src/lib/file-size";
+import { fileMeta, fileSize } from "../../src/lib/file-size";
 
 describe("fileSize", () => {
   it.each<[number, string]>([
@@ -25,5 +25,17 @@ describe("fileSize", () => {
     [2_500_000_000, "2.5 GB"],
   ])("writes %d bytes as %s", (bytes, text) => {
     expect(fileSize(bytes)).toBe(text);
+  });
+});
+
+describe("fileMeta", () => {
+  it("writes the kind and the size of a file", () => {
+    expect(fileMeta("image", 420_000)).toBe("Image · 420 KB");
+    expect(fileMeta("text", 3_000)).toBe("Text · 3 KB");
+  });
+
+  it("writes the kind of a file that is not available", () => {
+    expect(fileMeta("image", "missing")).toBe("Image · not available");
+    expect(fileMeta("text", "missing")).toBe("Text · not available");
   });
 });

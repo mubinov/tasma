@@ -5,6 +5,7 @@ import {
   type AcpObject,
   type AgentFallback,
   type ChatEntry,
+  type ChatFile,
   type ChatFold,
   type ChatOutside,
 } from "@tasma/protocol";
@@ -49,6 +50,8 @@ export type ChatUserMessage = {
   seq: number;
   at: string;
   text: string;
+  /** The stored files of the message, in the order of the event. Absent when the event has none. */
+  files?: readonly ChatFile[];
   /** The requests of the agent that were open when the message came, when there are any. */
   openRequests?: readonly string[];
 };
@@ -359,7 +362,8 @@ function applyEvent(step: Step): void {
   const { event } = entry;
 
   switch (event.kind) {
-    case "user":
+    case "user": {
+      const files: unknown = event.files;
       closeOpen(messages);
       messages.push({
         role: "user",
@@ -367,9 +371,11 @@ function applyEvent(step: Step): void {
         seq: entry.seq,
         at: entry.at,
         text: event.text,
+        ...(Array.isArray(files) ? { files: files.flatMap(storedFile) } : {}),
         ...(step.open.length > 0 ? { openRequests: step.open } : {}),
       });
       break;
+    }
     case "update":
       if (isRecord(event.update)) {
         applyUpdate(step, event.update);
@@ -905,6 +911,15 @@ function isRecord(value: unknown): value is AcpObject {
 
 function recordOf(value: unknown): AcpObject {
   return isRecord(value) ? value : {};
+}
+
+/** A file of a `user` event with the shape of a stored file: the engine checks no field of an event. */
+function storedFile(value: unknown): ChatFile[] {
+  const { kind, mediaType, id, name, size } = recordOf(value);
+  if ((kind !== "image" && kind !== "text") || typeof mediaType !== "string" || typeof id !== "string" || typeof name !== "string") {
+    return [];
+  }
+  return Number.isSafeInteger(size) && (size as number) >= 0 ? [{ kind, mediaType, id, name, size } as ChatFile] : [];
 }
 
 function stringOf(value: unknown): string | undefined {

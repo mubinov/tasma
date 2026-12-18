@@ -1,4 +1,4 @@
-import type { AcpObject, ChatEntry, ChatEvent } from "@tasma/protocol";
+import type { AcpObject, ChatEntry, ChatEvent, ChatFile } from "@tasma/protocol";
 
 // Chat logs with the shapes that claude-agent-acp 0.89.1 sends to the daemon.
 // The adapter streams each tool use: a `tool_call` with the empty input, an
@@ -6,6 +6,10 @@ import type { AcpObject, ChatEntry, ChatEvent } from "@tasma/protocol";
 // the content, the result, and the update of the PostToolUse hook.
 
 export const SESSION_ID = "0b6c2f4e-5d1a-4c8e-9f3b-7a2d1e6c4b90";
+
+export const IMAGE_FILE: ChatFile = { id: "0b8f3a52-6d1e-4c7a-9f20-5e4b3c2a1d0e", name: "cart-page.png", size: 420_000, kind: "image", mediaType: "image/png" };
+
+export const TEXT_FILE: ChatFile = { id: "5c1d7e90-2a4b-4f6c-8d3e-1b9a0f7c6e25", name: "checkout.log", size: 3_000, kind: "text", mediaType: "text/plain" };
 
 export function atSeq(seq: number): string {
   return new Date(Date.UTC(2026, 8, 1, 10, 0, seq)).toISOString();

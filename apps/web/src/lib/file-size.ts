@@ -1,3 +1,5 @@
+import type { AttachmentKind } from "@tasma/protocol";
+
 /** The size in tenths of the unit, rounded up, with no `.0`. */
 function inTenths(bytes: number, unit: number, name: string): string {
   const count = Math.ceil(bytes / (unit / 10));
@@ -19,4 +21,11 @@ export function fileSize(bytes: number): string {
     return `${String(Math.ceil(bytes / 1_000))} KB`;
   }
   return bytes <= 999_900_000 ? inTenths(bytes, 1_000_000, "MB") : inTenths(bytes, 1_000_000_000, "GB");
+}
+
+const KIND_WORDS = { image: "Image", text: "Text" } as const;
+
+/** `<Kind> · <size>`, or `<Kind> · not available` for a stored file that is missing. */
+export function fileMeta(kind: AttachmentKind["kind"], size: number | "missing"): string {
+  return `${KIND_WORDS[kind]} · ${size === "missing" ? "not available" : fileSize(size)}`;
 }

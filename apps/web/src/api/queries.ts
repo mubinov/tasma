@@ -65,6 +65,10 @@ export const daemonKeys = {
   // Not under `setup()`: the gate reads every entry there, and opens Setup when a check of Claude fails.
   agentSetup: () => [...daemonKeys.all, "agent-setup"] as const,
   config: () => [...daemonKeys.all, "config"] as const,
+  // Not under a project or a chat: a write to the tasks of a project does not
+  // read a stored file again, and a reset of the feed does.
+  attachmentPresence: (path: string) => [...daemonKeys.all, "attachment", "presence", path] as const,
+  attachmentText: (path: string) => [...daemonKeys.all, "attachment", "text", path] as const,
 };
 
 /** The key of the record read of a chat: under its task, or under its project when it has no task. */

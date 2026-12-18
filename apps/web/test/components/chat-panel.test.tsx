@@ -46,6 +46,7 @@ import {
   EDIT_LOG,
   effortOption,
   FORM_LOG,
+  IMAGE_FILE,
   MODEL_VALUES,
   modelOption,
   modeOption,
@@ -60,6 +61,7 @@ import {
   QUESTIONS_LOG,
   REFUSAL_LOG,
   TERMINAL_LOG,
+  TEXT_FILE,
   TEXT_LOG,
   textChunk,
   thoughtChunk,
@@ -4843,6 +4845,25 @@ describe("the @ menu", () => {
     });
     expect(log.readsOf(FILES_PATH)).toBe(1);
   });
+});
+
+it("shows the files of a user message of the log above its text, each with the route of its stored file", async () => {
+  const files = [IMAGE_FILE, TEXT_FILE];
+  const base = "/daemon/projects/SAGA/tasks/SAGA-3/chats/2/attachments";
+  const heads: string[] = [];
+  vi.stubGlobal("fetch", (path: string) => {
+    heads.push(path);
+    return Promise.resolve(new Response(null, { status: 200 }));
+  });
+  await renderPanel(logOf(chatEntries([{ kind: "user", text: "See these.", client: "web-1", files }, turnEnd()])));
+
+  const message = (await screen.findByText("See these.")).closest<HTMLElement>('[data-role="user"]')!;
+  const row = within(message).getByRole("list");
+  expect(row.compareDocumentPosition(message.querySelector(".aui-user-message-content")!) & Node.DOCUMENT_POSITION_FOLLOWING)
+    .toBeTruthy();
+  expect(row.querySelector("img")!.getAttribute("src")).toBe(`${base}/${files[0]!.id}/cart-page.png`);
+  expect(await within(row).findByRole("button", { name: "Open checkout.log" })).toBeTruthy();
+  expect(heads).toEqual([`${base}/${files[1]!.id}/checkout.log`]);
 });
 
 describe("files in the composer", () => {

@@ -62,8 +62,8 @@ export function fileOf(name: string, head: readonly number[], size = head.length
 }
 
 /** A file whose `size` says `size`, with few bytes, for a size check that reads nothing. */
-export function sizedFile(name: string, head: readonly number[], size: number): File {
-  const file = fileOf(name, head);
+export function sizedFile(name: string, head: readonly number[], size: number, type = ""): File {
+  const file = fileOf(name, head, head.length, type);
   Object.defineProperty(file, "size", { value: size });
   return file;
 }

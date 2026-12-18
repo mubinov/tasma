@@ -138,6 +138,9 @@ export type ThreadComponents = {
   // tasma-edit: a slot for the row of attachments, in place of the row of the kit
   ComposerAttachmentRow?: ComponentType | undefined;
   // tasma-edit end
+  // tasma-edit: a slot for the files of a user message, in place of the attachments of the kit
+  UserMessageFiles?: ComponentType | undefined;
+  // tasma-edit end
 };
 // tasma-edit: a popover above the card, which the message field controls
 /** The open popover of the `ComposerPopover` slot. */
@@ -1025,6 +1028,9 @@ const UserImagePart: ImageMessagePartComponent = (part) => (
 );
 
 const UserMessage: FC = () => {
+  // tasma-edit: a slot for the files of a user message, in place of the attachments of the kit
+  const { UserMessageFiles } = useContext(ThreadComponentsContext);
+  // tasma-edit end
   return (
     <MessagePrimitive.Root
       data-slot="aui_user-message-root"
@@ -1033,7 +1039,9 @@ const UserMessage: FC = () => {
       // tasma-edit end
       data-role="user"
     >
-      <UserMessageAttachments />
+      {/* tasma-edit: a slot for the files of a user message, in place of the attachments of the kit */}
+      {UserMessageFiles ? <UserMessageFiles /> : <UserMessageAttachments />}
+      {/* tasma-edit end */}
 
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
         <div className="aui-user-message-content peer bg-muted text-foreground rounded-(--composer-radius) px-4 py-2 wrap-break-word empty:hidden">

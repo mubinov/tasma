@@ -1,4 +1,4 @@
-import { CHAT_START, foldChat, type AcpObject, type ChatEntry, type ChatEvent } from "@tasma/protocol";
+import { CHAT_START, foldChat, type AcpObject, type ChatEntry, type ChatEvent, type ChatFile } from "@tasma/protocol";
 import { describe, expect, it } from "vitest";
 import {
   CHAT_VIEW_START,
@@ -24,6 +24,7 @@ import {
   chatEntries,
   commandsUpdate,
   EDIT_LOG,
+  IMAGE_FILE,
   MODEL_OPTION,
   modeOption,
   modeUpdate,
@@ -38,6 +39,7 @@ import {
   QUESTIONS_LOG,
   REFUSAL_LOG,
   TERMINAL_LOG,
+  TEXT_FILE,
   TEXT_LOG,
   textChunk,
   thoughtChunk,
@@ -134,6 +136,39 @@ describe("foldChatEntries: user", () => {
     ]);
 
     expect(view.messages.at(-1)).toEqual({ role: "user", id: "u4", seq: 4, at: atSeq(4), text: "Go on.", openRequests: ["q1"] });
+  });
+
+  it("keeps the files of the message in their order, and gives a message with no files no files field", () => {
+    const files = [IMAGE_FILE, TEXT_FILE];
+    const view = foldEvents([{ kind: "user", text: "See these.", client: "web-1", files }, userMessage("Go on.")]);
+
+    expect(view.messages).toEqual([
+      { role: "user", id: "u1", seq: 1, at: atSeq(1), text: "See these.", files },
+      { role: "user", id: "u2", seq: 2, at: atSeq(2), text: "Go on." },
+    ]);
+    expect("files" in view.messages[1]!).toBe(false);
+  });
+
+  it("leaves out each file of a hand-edited log that has not the shape of a stored file, and a files value that is no list", () => {
+    const good = TEXT_FILE;
+    const bad = [
+      "checkout.log",
+      null,
+      { ...good, kind: "pdf" },
+      { ...good, mediaType: 7 },
+      { ...good, id: 7 },
+      { ...good, name: null },
+      { ...good, size: "3000" },
+      { ...good, size: -1 },
+      { ...good, size: 1.5 },
+    ];
+    const view = foldEvents([
+      { kind: "user", text: "See it.", client: "web-1", files: [...bad, good] as unknown as ChatFile[] },
+      { kind: "user", text: "Go on.", client: "web-1", files: "checkout.log" as unknown as ChatFile[] },
+    ]);
+
+    expect(view.messages[0]).toEqual({ role: "user", id: "u1", seq: 1, at: atSeq(1), text: "See it.", files: [good] });
+    expect("files" in view.messages[1]!).toBe(false);
   });
 
   it("closes the open message before it adds the user message", () => {

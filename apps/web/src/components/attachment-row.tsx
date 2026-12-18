@@ -7,6 +7,7 @@ import { CircleNotchIcon, XIcon } from "../lib/icons";
 import { useFocusLost } from "../lib/use-focus-lost";
 import { useChatFilesStore } from "../store/chat-files";
 import { useNoticeStore } from "../store/notices";
+import { IMAGE_TILE_CLASS } from "./control-classes";
 import { FileChip } from "./file-chip";
 
 type RemoveButtonProps = { name: string; preparing: boolean; overImage: boolean };
@@ -88,7 +89,7 @@ function ImageTile({ name, preparing, children }: ImageTileProps): ReactNode {
   const src = useAttachmentSrc();
 
   return (
-    <div className="relative size-14 overflow-hidden rounded-card bg-surface-2 after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-text/12 after:ring-inset">
+    <div className={`${IMAGE_TILE_CLASS} size-14 overflow-hidden`}>
       {/* The ready file of an image is a new file, with a new URL. */}
       <TileImage key={src} src={src} name={name} />
       {preparing && (

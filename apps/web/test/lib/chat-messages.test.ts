@@ -1,6 +1,7 @@
 import type { AppendMessage } from "@assistant-ui/react";
-import { ProtocolError, type ChatAgent, type ChatEntry, type ChatEvent } from "@tasma/protocol";
+import { ProtocolError, type ChatAgent, type ChatEntry, type ChatEvent, type ChatFile } from "@tasma/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ChatPlace } from "../../src/api/queries";
 import type { ChatRequest } from "../../src/lib/chat-approval";
 import {
   CHAT_VIEW_START,
@@ -36,8 +37,10 @@ import {
   chatToolStatus,
   isChatMissing,
   messageFiles,
+  messageFilesOf,
   pickerGoneWords,
   pickerLabel,
+  pendingUserMessage,
   pickerText,
   PROJECT_PICKER,
   projectPickerLabel,
@@ -50,6 +53,7 @@ import {
   codexEffortOption,
   effortOption,
   FAST_MODE_OPTION,
+  IMAGE_FILE,
   modelOption,
   modeOption,
   modeUpdate,
@@ -60,6 +64,7 @@ import {
   QUESTION_LOG,
   questionRequest,
   REFUSAL_LOG,
+  TEXT_FILE,
   textChunk,
   toolCall,
   turnEnd,
@@ -73,6 +78,11 @@ const FOLDER = "/work/saga";
 const AGENT = "claude";
 
 const FALLBACK: ChatNotice = { kind: "agent-fallback", wanted: "codex", reason: "codex is not installed." };
+
+const PLACE: ChatPlace = { tag: "SAGA", task: "SAGA-3", chat: 2 };
+
+/** A name with a space and a "#", which its path encodes. */
+const SPACED_IMAGE: ChatFile = { ...IMAGE_FILE, name: "cart page #2.png" };
 
 function tool(fields: Partial<ChatTool> = {}): ChatTool {
   return {
@@ -105,13 +115,13 @@ function views(start: readonly ChatEvent[], events: readonly ChatEvent[]): [Chat
 describe("chatThreadMessage", () => {
   /** The thread part of a message with one tool. */
   const partOf = (fields: Partial<ChatTool>) => {
-    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool(fields) }]), FOLDER, AGENT)
+    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool(fields) }]), FOLDER, AGENT, PLACE)
       .content as readonly Record<string, unknown>[];
     return part;
   };
 
   it("gives a user message its id, its time and its text", () => {
-    expect(chatThreadMessage({ role: "user", id: "u1", seq: 1, at: AT, text: "Run the tests." }, FOLDER, AGENT)).toEqual({
+    expect(chatThreadMessage({ role: "user", id: "u1", seq: 1, at: AT, text: "Run the tests." }, FOLDER, AGENT, PLACE)).toEqual({
       role: "user",
       id: "u1",
       createdAt: new Date(AT),
@@ -136,7 +146,7 @@ describe("chatThreadMessage", () => {
       { type: "question", question },
     ]);
 
-    expect(chatThreadMessage(message, FOLDER, AGENT)).toEqual({
+    expect(chatThreadMessage(message, FOLDER, AGENT, PLACE)).toEqual({
       role: "assistant",
       id: "a2",
       createdAt: new Date(AT),
@@ -153,35 +163,83 @@ describe("chatThreadMessage", () => {
   });
 
   it("gives a notice part the notice and the agent of the chat", () => {
-    const content = chatThreadMessage(agentMessage([{ type: "notice", notice: FALLBACK }]), FOLDER, "codex").content;
+    const content = chatThreadMessage(agentMessage([{ type: "notice", notice: FALLBACK }]), FOLDER, "codex", PLACE).content;
 
     expect(content).toEqual([{ type: "data-notice", data: { notice: FALLBACK, agent: "codex" } }]);
   });
 
   it("gives an assistant message the folder of its chat, and a user message no metadata", () => {
-    const user = chatThreadMessage({ role: "user", id: "u1", seq: 1, at: AT, text: "Run the tests." }, FOLDER, AGENT);
+    const user = chatThreadMessage({ role: "user", id: "u1", seq: 1, at: AT, text: "Run the tests." }, FOLDER, AGENT, PLACE);
 
-    expect(chatThreadMessage(agentMessage([]), FOLDER, AGENT).metadata).toEqual({ custom: { folder: FOLDER } });
+    expect(chatThreadMessage(agentMessage([]), FOLDER, AGENT, PLACE).metadata).toEqual({ custom: { folder: FOLDER } });
     expect(user).not.toHaveProperty("metadata");
+  });
+
+  it("gives a user message its files in order, each with the path of its stored file in a task chat and in a project chat", () => {
+    const files = [SPACED_IMAGE, TEXT_FILE];
+    const message: ChatMessage = { role: "user", id: "u1", seq: 1, at: AT, text: "See these.", files };
+    const filesIn = (place: ChatPlace) => messageFilesOf(
+      chatThreadMessage(message, FOLDER, AGENT, place).metadata!.custom!,
+    );
+
+    expect(filesIn(PLACE)).toEqual([
+      {
+        name: "cart page #2.png",
+        kind: "image",
+        size: 420_000,
+        source: { path: `/daemon/projects/SAGA/tasks/SAGA-3/chats/2/attachments/${IMAGE_FILE.id}/cart%20page%20%232.png` },
+      },
+      {
+        name: "checkout.log",
+        kind: "text",
+        size: 3_000,
+        source: { path: `/daemon/projects/SAGA/tasks/SAGA-3/chats/2/attachments/${TEXT_FILE.id}/checkout.log` },
+      },
+    ]);
+    expect(filesIn({ tag: "SAGA", task: undefined, chat: 4 }).map(({ source }) => source)).toEqual([
+      { path: `/daemon/projects/SAGA/chats/4/attachments/${IMAGE_FILE.id}/cart%20page%20%232.png` },
+      { path: `/daemon/projects/SAGA/chats/4/attachments/${TEXT_FILE.id}/checkout.log` },
+    ]);
+  });
+
+  it("gives a user message with files and an empty text no content, so the bubble does not show", () => {
+    const message: ChatMessage = { role: "user", id: "u1", seq: 1, at: AT, text: "", files: [IMAGE_FILE] };
+
+    expect(chatThreadMessage(message, FOLDER, AGENT, PLACE).content).toEqual([]);
+  });
+
+  it("gives a file that no route can name no path", () => {
+    const files = [{ ...TEXT_FILE, name: ".." }];
+    const message: ChatMessage = { role: "user", id: "u1", seq: 1, at: AT, text: "See it.", files };
+
+    const [file] = messageFilesOf(chatThreadMessage(message, FOLDER, AGENT, PLACE).metadata!.custom!);
+
+    expect(file!.source).toEqual({ path: undefined });
+  });
+
+  it("reads no files from the metadata of a message with none", () => {
+    expect(messageFilesOf({})).toEqual([]);
+    expect(messageFilesOf(chatThreadMessage(agentMessage([]), FOLDER, AGENT, PLACE).metadata!.custom!)).toEqual([]);
   });
 
   it("gives a running assistant message its activity, and no activity after its turn ends", () => {
     const view = fold(chatEntries([userMessage("Test it."), toolCall({ toolCallId: "t1", title: "pnpm test", status: "in_progress" })]));
     const ended = fold(chatEntries([turnEnd()], 3), view);
 
-    expect(chatThreadMessage(view.messages[1]!, FOLDER, AGENT).metadata).toEqual({
+    expect(chatThreadMessage(view.messages[1]!, FOLDER, AGENT, PLACE).metadata).toEqual({
       custom: {
         folder: FOLDER,
         activity: { tools: { count: 1, title: "pnpm test", startedAt: atSeq(2) }, lastAt: atSeq(2), reasoning: false },
       },
     });
-    expect(chatThreadMessage(ended.messages[1]!, FOLDER, AGENT).metadata).toEqual({ custom: { folder: FOLDER } });
+    expect(chatThreadMessage(ended.messages[1]!, FOLDER, AGENT, PLACE).metadata)
+      .toEqual({ custom: { folder: FOLDER } });
   });
 
   it("gives a tool part its id, its name, its input and the tool with the folder", () => {
     const running = tool({ input: { command: "pnpm test" } });
 
-    expect(chatThreadMessage(agentMessage([{ type: "tool", tool: running }]), FOLDER, AGENT).content).toEqual([
+    expect(chatThreadMessage(agentMessage([{ type: "tool", tool: running }]), FOLDER, AGENT, PLACE).content).toEqual([
       {
         type: "tool-call",
         toolCallId: "toolu_01",
@@ -195,14 +253,14 @@ describe("chatThreadMessage", () => {
   });
 
   it("names a tool with no title by its kind, and gives empty arguments for an input that is not an object", () => {
-    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool({ title: "", input: ["a"] }) }]), FOLDER, AGENT)
+    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool({ title: "", input: ["a"] }) }]), FOLDER, AGENT, PLACE)
       .content as readonly Record<string, unknown>[];
 
     expect(part).toMatchObject({ toolName: "execute", args: {}, argsText: '[\n  "a"\n]' });
   });
 
   it("gives a tool with no input no arguments", () => {
-    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool() }]), FOLDER, AGENT)
+    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool() }]), FOLDER, AGENT, PLACE)
       .content as readonly Record<string, unknown>[];
 
     expect(part).toMatchObject({ args: {}, argsText: "" });
@@ -255,7 +313,7 @@ describe("chatThreadMessage", () => {
   });
 
   it("marks a failed tool as an error", () => {
-    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool({ status: "failed" }) }]), FOLDER, AGENT)
+    const [part] = chatThreadMessage(agentMessage([{ type: "tool", tool: tool({ status: "failed" }) }]), FOLDER, AGENT, PLACE)
       .content as readonly Record<string, unknown>[];
 
     expect(part?.isError).toBe(true);
@@ -307,13 +365,13 @@ describe("chatThreadMessage", () => {
     ["after an agent fallback", {}, [{ type: "notice", notice: FALLBACK }], { type: "complete", reason: "stop" }],
     ["done", {}, [{ type: "text", text: "Done." }], { type: "complete", reason: "stop" }],
   ])("gives a message that is %s its status", (_name, fields, parts, status) => {
-    expect(chatThreadMessage(agentMessage(parts, fields), FOLDER, AGENT).status).toEqual(status);
+    expect(chatThreadMessage(agentMessage(parts, fields), FOLDER, AGENT, PLACE).status).toEqual(status);
   });
 
   it("gives an equal result for the same message", () => {
     const message = agentMessage([{ type: "tool", tool: tool({ input: { a: 1 } }) }, { type: "text", text: "Done." }]);
 
-    expect(chatThreadMessage(message, FOLDER, AGENT)).toEqual(chatThreadMessage(message, FOLDER, AGENT));
+    expect(chatThreadMessage(message, FOLDER, AGENT, PLACE)).toEqual(chatThreadMessage(message, FOLDER, AGENT, PLACE));
   });
 });
 
@@ -375,10 +433,29 @@ describe("chatMessageActivity", () => {
   it("reads the activity that chatThreadMessage gives a running message, and none after its turn ends", () => {
     const view = fold(chatEntries([userMessage("Test it."), toolCall({ toolCallId: "t1", title: "pnpm test", status: "in_progress" })]));
     const ended = fold(chatEntries([turnEnd()], 3), view);
-    const custom = (message: ChatMessage) => chatThreadMessage(message, FOLDER, AGENT).metadata?.custom ?? {};
+    const custom = (message: ChatMessage) => chatThreadMessage(message, FOLDER, AGENT, PLACE).metadata?.custom ?? {};
 
     expect(chatMessageActivity(custom(view.messages[1]!))).toEqual(chatActivity(view.messages[1] as ChatAgentMessage));
     expect(chatMessageActivity(custom(ended.messages[1]!))).toBeUndefined();
+  });
+});
+
+describe("pendingUserMessage", () => {
+  it("gives each file its kind by its type, its size and the file itself", () => {
+    const image = new File(["png"], "cart-page.png", { type: "image/png" });
+    const text = new File(["Build failed."], "checkout.log", { type: "text/plain" });
+    const message = pendingUserMessage("first", "See these.", [image, text]);
+
+    expect(message).toMatchObject({ id: "first", role: "user", content: [{ type: "text", text: "See these." }] });
+    expect(messageFilesOf(message.metadata!.custom!)).toEqual([
+      { name: "cart-page.png", kind: "image", size: 3, source: { file: image } },
+      { name: "checkout.log", kind: "text", size: 13, source: { file: text } },
+    ]);
+  });
+
+  it("gives a message with no text no content, and a message with no files no metadata", () => {
+    expect(pendingUserMessage("first", "", [new File(["png"], "a.png", { type: "image/png" })]).content).toEqual([]);
+    expect(pendingUserMessage("first", "Go on.", [])).not.toHaveProperty("metadata");
   });
 });
 

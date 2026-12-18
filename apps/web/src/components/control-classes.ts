@@ -144,5 +144,9 @@ export const NOTE_SIGNAL_TITLE_CLASS = "font-chrome text-base font-medium text-s
 /** The words a daemon or the transport gave for a failure, as a notice shows them. */
 export const NOTICE_WORDS_CLASS = "mt-2 space-y-1 rounded-control bg-surface-2 px-2.5 py-2 font-mono text-xs-plus text-dim wrap-anywhere";
 
+/** The frame of the tile of an image file, in the composer and in a sent message. */
+export const IMAGE_TILE_CLASS
+  = "relative rounded-card bg-surface-2 after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-text/12 after:ring-inset";
+
 /** The open chat in a list of chats, on a `relative` row. Its bar is the mark that keeps 3:1. */
 export const SELECTED_ROW_CLASS = "bg-surface-2 before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-text";

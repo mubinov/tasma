@@ -32,6 +32,13 @@ export const ATTACHMENT_REMOVE_MARK = { [ATTACHMENT_REMOVE]: "" };
 
 export const ATTACHMENT_REMOVE_SELECTOR = `[${ATTACHMENT_REMOVE}]`;
 
+const MISSING_FILE = "data-missing-file";
+
+/** The attribute of the chip of a missing file of a sent message, which takes the focus of its item. */
+export const MISSING_FILE_MARK = { [MISSING_FILE]: "" };
+
+export const MISSING_FILE_SELECTOR = `[${MISSING_FILE}]`;
+
 export function focusNewChatField(): void {
   focusInView(document.querySelector<HTMLElement>(`${NEW_CHAT_SELECTOR} ${KIT_INPUT}`));
 }

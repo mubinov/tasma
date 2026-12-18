@@ -11,6 +11,8 @@ import {
   type ChatStatus,
 } from "@tasma/protocol";
 import { diffLines } from "diff";
+import { attachmentPath } from "../api/attachments";
+import type { ChatPlace } from "../api/queries";
 import type { ChatActivity } from "./chat-activity";
 import type { ChatRequest } from "./chat-approval";
 import { resetTime } from "./chat-time";
@@ -52,6 +54,22 @@ type ThreadMessageCustom = {
   /** Only while the message runs. */
   activity?: ChatActivity;
 };
+
+/** A file of a user message in the thread. */
+export type MessageFile = {
+  name: string;
+  kind: "image" | "text";
+  /** The size in bytes. */
+  size: number;
+  /**
+   * `path`: the route of the stored file, `undefined` when no route can name it.
+   * `file`: a file that is not stored yet.
+   */
+  source: { path: string | undefined } | { file: File };
+};
+
+/** The `metadata.custom` of a user message with files in the thread. */
+type UserMessageCustom = { files: readonly MessageFile[] };
 
 /** The longest tool title or reason that an announcement keeps whole. */
 const SPOKEN_LIMIT = 120;
@@ -183,11 +201,28 @@ export function messageFiles(message: AppendMessage): File[] {
   return (message.attachments ?? []).map(({ file }) => file!);
 }
 
-export function chatThreadMessage(message: ChatMessage, folder: string, agent: ChatAgent): ThreadMessageLike {
+/** The content and the files of a user message. */
+function userMessageBody(text: string, files: readonly MessageFile[]): Pick<ThreadMessageLike, "content" | "metadata"> {
+  return {
+    // An empty content leaves the bubble empty, and the kit hides an empty bubble.
+    content: text === "" ? [] : [{ type: "text", text }],
+    ...(files.length === 0 ? {} : { metadata: { custom: { files } satisfies UserMessageCustom } }),
+  };
+}
+
+export function chatThreadMessage(
+  message: ChatMessage,
+  folder: string,
+  agent: ChatAgent,
+  place: ChatPlace,
+): ThreadMessageLike {
   const createdAt = new Date(message.at);
 
   if (message.role === "user") {
-    return { role: "user", id: message.id, createdAt, content: [{ type: "text", text: message.text }] };
+    const files = (message.files ?? []).map((file): MessageFile => (
+      { name: file.name, kind: file.kind, size: file.size, source: { path: attachmentPath(place, file) } }
+    ));
+    return { role: "user", id: message.id, createdAt, ...userMessageBody(message.text, files) };
   }
 
   return {
@@ -200,6 +235,22 @@ export function chatThreadMessage(message: ChatMessage, folder: string, agent: C
       custom: { folder, ...(message.running ? { activity: chatActivity(message) } : {}) } satisfies ThreadMessageCustom,
     },
   };
+}
+
+/** A user message that is not in the log yet, with files that are not stored yet. */
+export function pendingUserMessage(id: string, text: string, files: readonly File[]): ThreadMessageLike {
+  const threadFiles = files.map((file): MessageFile => ({
+    name: file.name,
+    kind: file.type.startsWith("image/") ? "image" : "text",
+    size: file.size,
+    source: { file },
+  }));
+  return { id, role: "user", ...userMessageBody(text, threadFiles) };
+}
+
+/** The files that `chatThreadMessage` gives a user message, from its `metadata.custom`. */
+export function messageFilesOf(custom: Readonly<Record<string, unknown>>): readonly MessageFile[] {
+  return (custom as Partial<UserMessageCustom>).files ?? [];
 }
 
 /** The activity that `chatThreadMessage` gives a running agent message, from its `metadata.custom`. */

@@ -281,7 +281,9 @@ export class ChatAttachmentAdapter implements AttachmentAdapter {
       type,
       name,
       contentType,
-      file: name === file.name ? file : new File([file], name, { type: file.type, lastModified: file.lastModified }),
+      file: name === file.name && file.type === contentType
+        ? file
+        : new File([file], name, { type: contentType, lastModified: file.lastModified }),
       content: [],
       status: { type: "complete" },
     };

@@ -19,6 +19,11 @@ const PDF_BYTES = [...new TextEncoder().encode("%PDF-1.7\n"), 0x00, 0xe2];
 
 const TEXT_HEAD = [...new TextEncoder().encode("abc")];
 
+/** A text file of plain text whose `size` says `size`. */
+function sizedText(name: string, size: number): File {
+  return sizedFile(name, TEXT_HEAD, size, "text/plain");
+}
+
 function setup({ codec = fakeCodec().codec, strict = false }: { codec?: ImageCodec; strict?: boolean } = {}) {
   const adapter = new ChatAttachmentAdapter(PLACE, codec);
   const hook = renderHook(() => {
@@ -96,6 +101,34 @@ describe("ChatAttachmentAdapter", () => {
     ]);
   });
 
+  it("gives a ready text file the type text/plain, also when the browser typed it as an image", async () => {
+    const { add, attachments } = setup();
+    const file = new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], "logo.svg", { type: "image/svg+xml", lastModified: 1_000 });
+
+    await add(file);
+
+    const ready = attachments()[0]!.file!;
+    expect(ready.type).toBe("text/plain");
+    expect(ready.name).toBe("logo.svg");
+    expect(ready.lastModified).toBe(1_000);
+    expect(await ready.text()).toBe(await file.text());
+  });
+
+  it("keeps the file of a ready image whose type already matches, and types an untyped one by its check", async () => {
+    const fake = fakeCodec();
+    const { add, attachments } = setup({ codec: fake.codec });
+    const typed = fake.image("cart-page.png", PNG_BYTES, { width: 10, height: 10, type: "image/png" });
+    const untyped = fake.image("receipt.png", PNG_BYTES, { width: 10, height: 10 });
+
+    await add(typed, untyped);
+
+    const [first, second] = attachments().map(({ file }) => file!);
+    expect(first).toBe(typed);
+    expect(second).not.toBe(untyped);
+    expect(second!.type).toBe("image/png");
+    expect(second!.name).toBe("receipt.png");
+  });
+
   it("makes an image ready as the prepared file, with its media type", async () => {
     const fake = fakeCodec();
     const { add, attachments } = setup({ codec: fake.codec });
@@ -136,7 +169,7 @@ describe("ChatAttachmentAdapter", () => {
     it.each<[string, File, string]>([
       ["a PDF", fileOf("report.pdf", PDF_BYTES, PDF_BYTES.length, "application/pdf"), "kind"],
       ["a file of no kind that the browser does not type as an image", fileOf("IMG_1.heic", HEIC_BYTES), "kind"],
-      ["a text file over 5,000,000 bytes", sizedFile("big.txt", TEXT_HEAD, 5_000_001), "text-size"],
+      ["a text file over 5,000,000 bytes", sizedText("big.txt", 5_000_001), "text-size"],
     ])("refuses %s", async (_name, file, reason) => {
       const { add, attachments, shownNames } = setup();
 
@@ -150,7 +183,7 @@ describe("ChatAttachmentAdapter", () => {
     it("accepts a text file of 5,000,000 bytes", async () => {
       const { add, attachments } = setup();
 
-      await add(sizedFile("big.txt", TEXT_HEAD, 5_000_000));
+      await add(sizedText("big.txt", 5_000_000));
 
       expect(refused()).toEqual([]);
       expect(attachments()).toHaveLength(1);
@@ -174,16 +207,16 @@ describe("ChatAttachmentAdapter", () => {
     it("refuses a text file that takes the files of the message over 20,000,000 bytes", async () => {
       const { add } = setup();
 
-      await add(sizedFile("a.txt", TEXT_HEAD, 5_000_000), sizedFile("b.txt", TEXT_HEAD, 5_000_000));
-      await add(sizedFile("c.txt", TEXT_HEAD, 5_000_000), sizedFile("d.txt", TEXT_HEAD, 5_000_000));
-      await add(sizedFile("e.txt", TEXT_HEAD, 4));
+      await add(sizedText("a.txt", 5_000_000), sizedText("b.txt", 5_000_000));
+      await add(sizedText("c.txt", 5_000_000), sizedText("d.txt", 5_000_000));
+      await add(sizedText("e.txt", 4));
 
       expect(refused()).toEqual([["e.txt", "total", 4]]);
     });
 
     it("refuses the files of one drop that go over the total together, and gives the refusals of the drop one batch", async () => {
       const { add, attachments } = setup();
-      const files = ["a", "b", "c", "d", "e", "f"].map((name) => sizedFile(`${name}.txt`, TEXT_HEAD, 4_500_000));
+      const files = ["a", "b", "c", "d", "e", "f"].map((name) => sizedText(`${name}.txt`, 4_500_000));
 
       await add(...files);
       await add(fileOf("report.pdf", PDF_BYTES));
@@ -279,8 +312,8 @@ describe("ChatAttachmentAdapter", () => {
       const fake = fakeCodec({ outputSize: () => 3_000_001 });
       const { add, shownNames } = setup({ codec: fake.codec });
 
-      await add(sizedFile("a.txt", TEXT_HEAD, 5_000_000), sizedFile("b.txt", TEXT_HEAD, 5_000_000), sizedFile("c.txt", TEXT_HEAD, 5_000_000));
-      await add(sizedFile("d.txt", TEXT_HEAD, 2_000_000));
+      await add(sizedText("a.txt", 5_000_000), sizedText("b.txt", 5_000_000), sizedText("c.txt", 5_000_000));
+      await add(sizedText("d.txt", 2_000_000));
       await add(fake.image("IMG_1.heic", HEIC_BYTES, { width: 100, height: 100, size: 40, type: "image/heic" }));
 
       expect(shownNames.has("IMG_1.heic")).toBe(true);
@@ -292,8 +325,8 @@ describe("ChatAttachmentAdapter", () => {
       const { add } = setup({ codec: fake.codec });
 
       await add(fake.image("IMG_1.heic", HEIC_BYTES, { width: 100, height: 100, type: "image/heic" }));
-      await add(sizedFile("a.txt", TEXT_HEAD, 5_000_000), sizedFile("b.txt", TEXT_HEAD, 5_000_000), sizedFile("c.txt", TEXT_HEAD, 5_000_000));
-      await add(sizedFile("d.txt", TEXT_HEAD, 2_000_001));
+      await add(sizedText("a.txt", 5_000_000), sizedText("b.txt", 5_000_000), sizedText("c.txt", 5_000_000));
+      await add(sizedText("d.txt", 2_000_001));
 
       expect(refused()).toEqual([["d.txt", "total", 2_000_001]]);
     });

@@ -133,6 +133,18 @@ fi
 - The next message starts the agent again, and the agent keeps the conversation.
 - A stop of the daemon, for example at an update of the app, interrupts a running answer. Send a message to continue.
 
+## Attachments
+
+A message in the app can carry images and text files. Add them with the `+` button of the composer (Attach files), with a paste of an image, or with a drop on the composer. A message can have files and no text, also while the agent works.
+
+- An image is a PNG, JPEG, GIF or WebP file. Tasma converts another image that macOS can open, for example HEIC or TIFF. It scales an image down to 1568 pixels on its long edge, and encodes a large image again until it is small enough for the agent. Tasma cannot read an image file over 50 MB.
+- A text file is a file in UTF-8 with no NUL byte, of 5 MB at most.
+- The files of one message are 20 MB at most, and 100 files at most.
+- Tasma refuses other files, for example a PDF, and tells why under the composer.
+- The agent gets an image as an image. It gets a text file as a link to the copy that Tasma stores, and reads the parts that it needs. The folder of the copies is an extra folder of the agent session, so the agent reads them with no permission request, and it can also write there.
+- Tasma stores each file with its chat, under `~/.tasma`, and removes it with the task or the project of the chat. A sent message shows its files. A press on a file opens the image, or the text that the agent got.
+- After a restart of the app, the draft of a chat keeps its text, not its files. The CLI cannot attach files.
+
 ## Usage limits
 
 When a usage limit of Claude or Codex stops a chat, for example the 5-hour limit, Tasma can continue the chat when the limit resets. This is off by default. To turn it on, turn on Auto-continue chats after a usage limit resets in Settings → Agents, or run `tasma config edit --continue-after-limit on`.
