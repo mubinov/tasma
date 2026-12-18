@@ -461,6 +461,22 @@ describe("projectChatMark", () => {
   it("gives a new object, not the chat", () => {
     expect(projectChatMark(base, true, LAST_EVENT, old)).not.toBe(base);
   });
+
+  it.each<[string, ProjectChat, ChatStatus | undefined]>([
+    [
+      "a seen chat with a limit that resets later, old",
+      { ...base, limit: { resetsAt: "2026-01-05T10:00:00Z" } },
+      { state: "needs-you", limit: { resetsAt: "2026-01-05T10:00:00Z" } },
+    ],
+    [
+      "a seen failed chat with a limit that reset 2 days ago, old",
+      { ...base, state: "failed", limit: { resetsAt: LAST_EVENT } },
+      undefined,
+    ],
+    ["a seen chat with a reset time in its record alone, old", { ...base, limitResetsAt: "2026-01-05T10:00:00Z" }, undefined],
+  ])("counts 2 days from the reset time of the status: %s", (_case, chat, mark) => {
+    expect(projectChatMark(chat, false, LAST_EVENT, old)).toEqual(mark);
+  });
 });
 
 describe("chatInactive", () => {
@@ -497,6 +513,22 @@ describe("projectChatSettled", () => {
 
   it("holds 2 days", () => {
     expect(PROJECT_CHAT_ACTIVE_MS).toBe(2 * 24 * 60 * 60 * 1000);
+  });
+
+  const day = 24 * 60 * 60 * 1000;
+  const at = (time: number) => new Date(time).toISOString();
+
+  it.each<[string, boolean, Pick<ProjectChat, "seen" | "inactive">, string, string]>([
+    ["a reset 1 ms less than 2 days ago", false, { seen: 4 }, LAST_EVENT, at(old - PROJECT_CHAT_ACTIVE_MS + 1)],
+    ["a reset in the future", false, { seen: 4 }, LAST_EVENT, at(old + day)],
+    ["a reset exactly 2 days ago", true, { seen: 4 }, LAST_EVENT, at(old - PROJECT_CHAT_ACTIVE_MS)],
+    ["a reset 3 days ago", true, { seen: 4 }, LAST_EVENT, at(old - 3 * day)],
+    ["a reset that cannot be read", true, { seen: 4 }, LAST_EVENT, "not a time"],
+    ["a reset in the future, marked as not active", true, { seen: 4, inactive: 4 }, LAST_EVENT, at(old + day)],
+    ["a reset 3 days ago, not seen up to its seq", false, { seen: 3 }, LAST_EVENT, at(old - 3 * day)],
+    ["a reset 3 days ago, a last event that cannot be read", false, { seen: 4 }, "not a time", at(old - 3 * day)],
+  ])("with %s, counts a chat whose last event is 2 days old as settled: %s", (_case, settled, chat, lastEvent, resetsAt) => {
+    expect(projectChatSettled(chat, 4, lastEvent, old, resetsAt)).toBe(settled);
   });
 });
 

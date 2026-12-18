@@ -354,7 +354,7 @@ export function checkChange(change: ChatChange): ChatChange {
 /** Writes a checked change onto the record of one chat, which keeps every field and key the change does not name. */
 export async function applyChange(
   directory: string,
-  change: ChatChange & { title?: string },
+  change: ChatChange & { title?: string; limitResetsAt?: string | null },
   inputFault?: InputRule,
 ): Promise<Record<string, unknown>> {
   const stored = await readRecord(directory, inputFault);
@@ -363,6 +363,8 @@ export async function applyChange(
   if (change.options !== undefined) stored.options = change.options;
   if (change.seen !== undefined) stored.seen = change.seen;
   if (change.inactive !== undefined) stored.inactive = change.inactive;
+  if (change.limitResetsAt === null) delete stored.limitResetsAt;
+  else if (change.limitResetsAt !== undefined) stored.limitResetsAt = change.limitResetsAt;
   await replaceFile(join(directory, RECORD_FILE), recordText(stored));
   return stored;
 }

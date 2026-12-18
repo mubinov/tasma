@@ -1,6 +1,6 @@
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { readContinueAfterLimit } from "@tasma/engine";
 import type { ChatEvent, ChatLimit, FeedEvent } from "@tasma/protocol";
 import { CONTINUE_TEXT, createLimitContinue } from "../../src/chats/limit-continue.js";
@@ -26,6 +26,7 @@ import {
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 const AT = Date.parse("2026-03-10T12:00:00.000Z");
 
@@ -65,8 +66,11 @@ type World = {
 };
 
 type WorldOptions = {
-  /** The chats to plant before the start: `<task>/<chat>` or `<tag>/<chat>` for a project chat. */
-  planted?: Record<string, { events: ChatEvent[]; status?: string }>;
+  /**
+   * The chats to plant before the start: `<task>/<chat>` or `<tag>/<chat>` for
+   * a project chat. `fields` are of the record of a project chat.
+   */
+  planted?: Record<string, { events: ChatEvent[]; status?: string; fields?: Parameters<typeof plantProjectChat>[3] }>;
   enabled?: (root: string) => () => Promise<boolean>;
   scan?: (real: () => Promise<StatedChats>, world: Omit<World, "continues">) => () => Promise<StatedChats>;
   chats?: (real: ChatRegistry) => Pick<ChatRegistry, "get" | "getProjectChat">;
@@ -82,11 +86,11 @@ type WorldOptions = {
  */
 async function world(options: WorldOptions = {}): Promise<World> {
   const root = await projectsRoot("ALPHA");
-  for (const [place, { events, status }] of Object.entries(options.planted ?? {})) {
+  for (const [place, { events, status, fields }] of Object.entries(options.planted ?? {})) {
     const [name, number] = place.split("/") as [string, string];
     const chat = Number(number);
     if (!name.includes("-")) {
-      await plantProjectChat(root, { tag: name, chat }, events, { title: "Plan the release" });
+      await plantProjectChat(root, { tag: name, chat }, events, { title: "Plan the release", ...fields });
       continue;
     }
     const [tag, digits] = name.split("-") as [string, string];
@@ -224,6 +228,43 @@ describe("the continue of a chat after its usage limit resets", () => {
 
     setting.on = true;
     await until(() => one.sent.length === 1, "the message");
+  });
+
+  describe("a project chat seen to its end, 3 days after its last entry, with a reset 4 days after it", () => {
+    const LAST = AT - 3 * DAY;
+    const RESETS_AT = iso(LAST + 4 * DAY);
+
+    /** Makes `Date.now`, which the scan reads, stand at the clock of the module, and gives the set of both. */
+    function oneClock(one: World): (time: number) => void {
+      const real = Date.now.bind(Date);
+      let offset = AT - real();
+      const moved = vi.spyOn(Date, "now").mockImplementation(() => real() + offset);
+      onTestFinished(() => moved.mockRestore());
+      return (time) => {
+        offset = time - real();
+        one.clock.set(time);
+      };
+    }
+
+    it.each([
+      ["in memory", true, {}],
+      ["not in memory, with the reset time in its record", false, { limitResetsAt: RESETS_AT }],
+    ])("gets one message 1 minute after the reset: a chat %s", async (_case, loaded, record) => {
+      const fields = { seen: 3, at: iso(LAST), ...record };
+      const one = await world({ planted: { "ALPHA/1": { events: limited(RESETS_AT), fields } }, start: false });
+      const set = oneClock(one);
+      if (loaded) await one.chats.getProjectChat("ALPHA", 1);
+      one.continues.start();
+      await checks(one);
+      expect(one.sent).toEqual([]);
+
+      set(Date.parse(RESETS_AT) + MINUTE);
+
+      await until(() => one.sent.length === 1, "the message");
+      await checks(one);
+      expect(chatsSent(one)).toEqual(["chat 1 of project ALPHA"]);
+      expect(one.errors).toEqual([]);
+    });
   });
 
   it("reads the setting from the user's file", async () => {

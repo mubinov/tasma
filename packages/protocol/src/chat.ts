@@ -102,9 +102,18 @@ export type Chat = {
 } & ChatStatus;
 
 /** A chat of a project, with no task and no step. */
-export type ProjectChat = { chat: number; title: string }
-  & Pick<Chat, "agent" | "folder" | "created" | "session" | "options" | "seen" | "inactive" | "seq" | "stateSeq">
-  & ChatStatus;
+export type ProjectChat = {
+  chat: number;
+  title: string;
+  /**
+   * The reset time of the usage limit of the chat at the last move of `seen`.
+   * Absent when the chat had no limit with a reset time then, or when that
+   * reset time is not an ISO 8601 timestamp with a UTC offset.
+   */
+  limitResetsAt?: string;
+}
+& Pick<Chat, "agent" | "folder" | "created" | "session" | "options" | "seen" | "inactive" | "seq" | "stateSeq">
+& ChatStatus;
 
 /** The chat that a chat command answers: a chat of a task with a task id, a chat of a project with none. */
 export type ChatOf<Id extends string | undefined> = Id extends string ? Chat : ProjectChat;
@@ -434,28 +443,37 @@ export function chatMark(
   return statusOf(chat);
 }
 
-/** How long a project chat that needs nothing keeps its mark after its last event. */
+/**
+ * How long a project chat that needs nothing keeps its mark after its last
+ * event, or after the reset time of its usage limit when that is later.
+ */
 export const PROJECT_CHAT_ACTIVE_MS = 2 * 24 * 60 * 60 * 1000;
 
 /**
  * Whether a project chat that is not busy has no mark: a client marked it as
  * not active at or after `upTo`, or the user saw it up to `upTo` and
- * `PROJECT_CHAT_ACTIVE_MS` passed since `lastEvent`. A time that cannot be read
- * is not old.
+ * `PROJECT_CHAT_ACTIVE_MS` passed since `lastEvent` and since `resetsAt`. A
+ * `lastEvent` that cannot be read is not old, and a `resetsAt` that cannot be
+ * read counts as no reset time.
  */
 export function projectChatSettled(
   chat: Pick<ProjectChat, "seen" | "inactive">,
   upTo: number,
   lastEvent: string,
   now: number,
+  resetsAt?: string,
 ): boolean {
   if (chatInactive(chat.inactive, upTo)) return true;
-  return (chat.seen ?? 0) >= upTo && now - Date.parse(lastEvent) >= PROJECT_CHAT_ACTIVE_MS;
+  const last = Date.parse(lastEvent);
+  const reset = resetsAt === undefined ? Number.NaN : Date.parse(resetsAt);
+  const from = Number.isNaN(reset) ? last : Math.max(last, reset);
+  return (chat.seen ?? 0) >= upTo && now - from >= PROJECT_CHAT_ACTIVE_MS;
 }
 
 /**
  * The state that a list shows for a project chat, or undefined for no mark.
- * `busy` is `chatBusy` of its fold.
+ * `busy` is `chatBusy` of its fold. The 2 days count from the reset time of
+ * the limit of the status when it is later than `lastEvent`.
  */
 export function projectChatMark(
   chat: Pick<ProjectChat, "stateSeq" | "seen" | "inactive"> & ChatStatus,
@@ -463,7 +481,8 @@ export function projectChatMark(
   lastEvent: string,
   now: number,
 ): ChatStatus | undefined {
-  if (!busy && projectChatSettled(chat, chat.stateSeq, lastEvent, now)) return undefined;
+  const resetsAt = "limit" in chat ? chat.limit?.resetsAt : undefined;
+  if (!busy && projectChatSettled(chat, chat.stateSeq, lastEvent, now, resetsAt)) return undefined;
   return statusOf(chat);
 }
 

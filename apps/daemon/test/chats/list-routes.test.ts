@@ -883,6 +883,58 @@ describe("GET /chats with project chats", () => {
     expect(chats.loadedProjectChat("ALPHA", 1)).toBeUndefined();
   });
 
+  describe("with the reset time of a limit in the record, not in memory, seen to its end 3 days after its last entry", () => {
+    function limited(resetsAt: string): ChatEvent[] {
+      return [USER, { kind: "limit", resetsAt }, TURN_END];
+    }
+
+    it("gives the limit mark when the reset is in the future", async () => {
+      const root = await projectsRoot("ALPHA");
+      const resetsAt = hoursAgo(-24);
+      const fields = { seen: 3, at: hoursAgo(72), limitResetsAt: resetsAt };
+      await plantProjectChat(root, { tag: "ALPHA", chat: 1 }, limited(resetsAt), fields);
+      const { server } = await world(root);
+
+      expect(await projectStatusOf(server)).toEqual({ state: "needs-you", limit: { resetsAt } });
+    });
+
+    it("gives no mark, and does not load the chat, when the reset was 3 days ago", async () => {
+      const root = await projectsRoot("ALPHA");
+      const resetsAt = hoursAgo(72);
+      const fields = { seen: 3, at: hoursAgo(72), limitResetsAt: resetsAt };
+      await plantProjectChat(root, { tag: "ALPHA", chat: 1 }, limited(resetsAt), fields);
+      const { server, chats } = await world(root);
+      const loads = vi.spyOn(chats, "getProjectChat");
+
+      expect(await projectStatusOf(server)).toBeUndefined();
+
+      expect(loads).not.toHaveBeenCalled();
+      expect(chats.loadedProjectChat("ALPHA", 1)).toBeUndefined();
+    });
+
+    it("gives no mark when the log has no limit", async () => {
+      const root = await projectsRoot("ALPHA");
+      const fields = { seen: 2, at: hoursAgo(72), limitResetsAt: hoursAgo(-24) };
+      await plantProjectChat(root, { tag: "ALPHA", chat: 1 }, [USER, TURN_END], fields);
+      const { server } = await world(root);
+
+      expect(await projectStatusOf(server)).toBeUndefined();
+    });
+  });
+
+  it("loads a chat whose seen is above the last entry on disk, and gives the limit mark of its log", async () => {
+    const root = await projectsRoot("ALPHA");
+    const resetsAt = hoursAgo(-24);
+    const events: ChatEvent[] = [USER, TURN_END, { kind: "limit", resetsAt }];
+    await plantProjectChat(root, { tag: "ALPHA", chat: 1 }, events, { seen: 5, at: hoursAgo(72) });
+    const { server, chats } = await world(root);
+    const loads = vi.spyOn(chats, "getProjectChat");
+
+    expect(await projectStatusOf(server)).toEqual({ state: "needs-you", limit: { resetsAt } });
+
+    expect(loads).toHaveBeenCalled();
+  });
+
   it("keeps the mark of a chat in memory with a waiting request 2 days later, also when seen reaches the last seq", async () => {
     const root = await projectsRoot("ALPHA");
     await plantProjectChat(root, { tag: "ALPHA", chat: 1 }, [USER, TURN_END]);

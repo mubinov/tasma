@@ -227,6 +227,7 @@ export async function plantProjectChat(
     agent?: string;
     folder?: string;
     session?: string;
+    limitResetsAt?: string;
   } = {},
 ): Promise<void> {
   const { tag, chat } = place;

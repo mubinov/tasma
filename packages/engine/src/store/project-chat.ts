@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { isTimestamp } from "../format/schema.js";
 import { entryAt } from "./atomic.js";
 import {
   applyChange,
@@ -28,9 +29,19 @@ import type { ProjectOptions, StoreDiagnostic } from "./types.js";
  * the record holds no tag, so a rename of the project rewrites nothing in the
  * chat files.
  */
-export type ProjectChatRecord = { chat: number; title: string } & SharedFields;
+export type ProjectChatRecord = {
+  chat: number;
+  title: string;
+  /**
+   * The reset time of the usage limit of the chat at the last move of `seen`.
+   * Absent when the chat had no limit with a reset time then, or when that
+   * reset time is not an ISO 8601 timestamp with a UTC offset.
+   */
+  limitResetsAt?: string;
+} & SharedFields;
 
-export type ProjectChatChange = ChatChange & { title?: string };
+/** `null` of `limitResetsAt` removes it. */
+export type ProjectChatChange = ChatChange & { title?: string; limitResetsAt?: string | null };
 
 export type ProjectChatInput = { title: string; agent: ChatAgent; folder: string };
 
@@ -44,7 +55,9 @@ export const projectInputFault: InputRule = (value) => {
 };
 
 function recordOf(chat: number, stored: Record<string, unknown>): ProjectChatRecord {
-  return { chat, title: stored.title as string, ...sharedFieldsOf(stored) };
+  const record: ProjectChatRecord = { chat, title: stored.title as string, ...sharedFieldsOf(stored) };
+  if (isTimestamp(stored.limitResetsAt)) record.limitResetsAt = stored.limitResetsAt as string;
+  return record;
 }
 
 /** The project and the directory of its project chats, after the checks every project chat call makes. */
@@ -127,8 +140,11 @@ export async function updateProjectChat(
   change: ProjectChatChange,
 ): Promise<ProjectChatRecord> {
   const { projectChats } = await openProjectChats(options);
-  const { title } = change;
+  const { title, limitResetsAt } = change;
   if (title !== undefined && !isText(title)) fail("field-required", '"title" must be a non-empty string');
-  const checked = { ...checkChange(change), title };
+  if (limitResetsAt !== undefined && limitResetsAt !== null && !isTimestamp(limitResetsAt)) {
+    fail("field-required", '"limitResetsAt" must be an ISO 8601 timestamp with a UTC offset');
+  }
+  const checked = { ...checkChange(change), title, limitResetsAt };
   return recordOf(chat, await applyChange(chatDirectory(projectChats, chat), checked, projectInputFault));
 }

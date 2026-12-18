@@ -592,6 +592,20 @@ describe("the seen of a chat", () => {
 
     await expect(live.setSeen(1)).rejects.toMatchObject({ code: "chat-not-found" });
   });
+
+  it("is written with no reset time of the limit of a task chat", async () => {
+    const root = await tree();
+    const { chats } = await world(root);
+    const live = await chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    await live.append({ kind: "limit", resetsAt: "2026-01-15T19:00:00.000Z" });
+    await live.append(TURN_END);
+
+    await live.setSeen(3);
+
+    const stored = JSON.parse(await readFile(join(chatFolder(root, "ALPHA", "1", 1), "chat.json"), "utf8")) as unknown;
+    expect(stored).toMatchObject({ seen: 3 });
+    expect(stored).not.toHaveProperty("limitResetsAt");
+  });
 });
 
 describe("the inactive mark of a chat", () => {
@@ -700,6 +714,27 @@ describe("the inactive mark of a chat", () => {
     expect(restarted.chat).toMatchObject({ seq: 3, stateSeq: 3, seen: 2, inactive: 2 });
     await expect((await world(root)).chats.get("ALPHA", "ALPHA-1", 1)).resolves.toMatchObject({
       chat: { seen: 2, inactive: 2 },
+    });
+  });
+
+  it("comes down alone to the last seq of a log that lost lines, when seen is not above it", async () => {
+    const root = await tree();
+    const live = await (await world(root)).chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    await live.append(TURN_END);
+    await live.setSeen(1);
+    await live.append({ kind: "user", ...MESSAGE });
+    await live.append(TURN_END);
+    await live.setInactive();
+    const log = logFile(root, "ALPHA", "1", 1);
+    const kept = (await readFile(log, "utf8")).split("\n").slice(0, 2).join("\n");
+    await writeFile(log, `${kept}\n`);
+    const restarted = await (await world(root)).chats.get("ALPHA", "ALPHA-1", 1);
+
+    await restarted.append({ kind: "user", ...MESSAGE });
+
+    expect(restarted.chat).toMatchObject({ seq: 3, seen: 1, inactive: 2 });
+    await expect((await world(root)).chats.get("ALPHA", "ALPHA-1", 1)).resolves.toMatchObject({
+      chat: { seen: 1, inactive: 2 },
     });
   });
 
@@ -1771,6 +1806,82 @@ describe("a project chat", () => {
     expect(await record(root, 1)).toMatchObject(written);
     expect(live.chat).toMatchObject(written);
     expect(events).toEqual([projectChatEvent(1, "working"), projectChatEvent(1, "working")]);
+  });
+
+  describe("the reset time of its limit", () => {
+    const RESETS_AT = "2026-01-15T19:00:00.000Z";
+
+    it("is stored with seen, and removed at the next move of seen after a message", async () => {
+      const root = await tree();
+      const { chats } = await world(root);
+      const live = await chats.createProjectChat("ALPHA", PROJECT_INPUT, MESSAGE);
+      await live.append({ kind: "limit", resetsAt: RESETS_AT });
+      await live.append(TURN_END);
+
+      await live.setSeen(3);
+
+      expect(await record(root, 1)).toMatchObject({ seen: 3, limitResetsAt: RESETS_AT });
+      expect(live.chat).toMatchObject({ seen: 3, limitResetsAt: RESETS_AT });
+
+      await live.append({ kind: "user", ...MESSAGE });
+      await live.setSeen(4);
+
+      expect(await record(root, 1)).toMatchObject({ seen: 4 });
+      expect(await record(root, 1)).not.toHaveProperty("limitResetsAt");
+      expect(live.chat).not.toHaveProperty("limitResetsAt");
+    });
+
+    it.each([
+      ["no reset time", undefined],
+      ["a reset time that is no time", "soon"],
+      ["a reset time after the year 9999", "+010000-01-01T00:00:00.000Z"],
+    ])("is removed by a new limit with %s, and seen moves", async (_name, resetsAt) => {
+      const root = await tree();
+      const { chats } = await world(root);
+      const live = await chats.createProjectChat("ALPHA", PROJECT_INPUT, MESSAGE);
+      await live.append({ kind: "limit", resetsAt: RESETS_AT });
+      await live.append(TURN_END);
+      await live.setSeen(3);
+      await live.append(resetsAt === undefined ? { kind: "limit" } : { kind: "limit", resetsAt });
+
+      await live.setSeen(4);
+
+      expect(live.chat).toMatchObject({ seen: 4, state: "needs-you" });
+      expect(await record(root, 1)).toMatchObject({ seen: 4 });
+      expect(await record(root, 1)).not.toHaveProperty("limitResetsAt");
+    });
+
+    it("is stored from the shorter log when a log that lost lines lowers seen, also when the next entry is refused", async () => {
+      const root = await tree();
+      const live = await (await world(root)).chats.createProjectChat("ALPHA", PROJECT_INPUT, MESSAGE);
+      await live.append({ kind: "limit", resetsAt: RESETS_AT });
+      await live.append(TURN_END);
+      await live.append({ kind: "user", ...MESSAGE });
+      await live.setSeen(4);
+      const log = projectLogFile(root, "ALPHA", 1);
+      const kept = (await readFile(log, "utf8")).split("\n").slice(0, 3).join("\n");
+      await writeFile(log, `${kept}\n`);
+      const restarted = await (await world(root)).chats.getProjectChat("ALPHA", 1);
+      failNextAppend();
+
+      await expect(restarted.append({ kind: "user", ...MESSAGE })).rejects.toThrow("the disk is gone");
+
+      expect(await record(root, 1)).toMatchObject({ seen: 3, limitResetsAt: RESETS_AT });
+      expect(restarted.chat).toMatchObject({ seq: 3, seen: 3, limitResetsAt: RESETS_AT });
+    });
+
+    it("is not written when seen does not move", async () => {
+      const root = await tree();
+      const { chats } = await world(root);
+      const live = await chats.createProjectChat("ALPHA", PROJECT_INPUT, MESSAGE);
+      await live.append(TURN_END);
+      await live.setSeen(2);
+      await live.append({ kind: "limit", resetsAt: RESETS_AT });
+
+      await live.setSeen(2);
+
+      expect(await record(root, 1)).not.toHaveProperty("limitResetsAt");
+    });
   });
 
   it("writes its inactive mark to its record, publishes project-chat, and refuses the mark while a turn runs", async () => {

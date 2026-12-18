@@ -69,6 +69,7 @@ type ProjectCandidate = {
   text: string;
   seen: number | undefined;
   inactive: number | undefined;
+  limitResetsAt: string | undefined;
 };
 
 type Candidate = TaskCandidate | ProjectCandidate;
@@ -170,8 +171,9 @@ function candidateOf(tag: string, record: ChatRecord, entry: IndexEntry, statefu
 }
 
 function projectCandidateOf(tag: string, record: ProjectChatRecord): ProjectCandidate {
-  const { chat, title, agent, created, seen, inactive } = record;
-  return { item: { tag, title, chat, agent, created }, text: `${tag}\n${title}`.toLowerCase(), seen, inactive };
+  const { chat, title, agent, created, seen, inactive, limitResetsAt } = record;
+  const item = { tag, title, chat, agent, created };
+  return { item, text: `${tag}\n${title}`.toLowerCase(), seen, inactive, limitResetsAt };
 }
 
 /** A row with no mark has no `busy`. */
@@ -277,7 +279,9 @@ export function chatScan(options: { root?: string; host: ProjectHost; chats: Cha
   /**
    * A project chat that is not in memory has no agent process in this daemon,
    * so it is not busy. The list does not load a chat that has no mark by its
-   * last entry, because a loaded chat stays in memory.
+   * last entry and the reset time in its record, because a loaded chat stays
+   * in memory. A record whose `seen` is above the last entry does not match
+   * the log, so that chat is loaded.
    */
   async function withProjectState(candidate: ProjectCandidate): Promise<Stated<ProjectChatListItem>> {
     const { item } = candidate;
@@ -286,7 +290,12 @@ export function chatScan(options: { root?: string; host: ProjectHost; chats: Cha
       let live = chats.loadedProjectChat(tag, chat);
       if (live === undefined) {
         const onDisk = await readLastProjectChatEntry({ project: tag, root }, chat);
-        if (projectChatSettled(candidate, onDisk?.seq ?? 0, onDisk?.at ?? item.created, Date.now())) {
+        const lastSeq = onDisk?.seq ?? 0;
+        const lastEvent = onDisk?.at ?? item.created;
+        if (
+          (candidate.seen ?? 0) <= lastSeq
+          && projectChatSettled(candidate, lastSeq, lastEvent, Date.now(), candidate.limitResetsAt)
+        ) {
           return { found: item, diagnostics: [] };
         }
         live = await chats.getProjectChat(tag, chat);

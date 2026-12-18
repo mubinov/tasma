@@ -15,6 +15,7 @@ import {
   chatPath,
   createChat,
   createProjectChat as createProjectChatRecord,
+  isTimestamp,
   listChats,
   openChatLog,
   openProjectChatLog,
@@ -235,6 +236,8 @@ type Place<K extends ChatKind> = {
   key(tag: string, record: K["record"]): string;
   turns(tag: string, record: K["record"]): string[];
   event(tag: string, record: K["record"], status: ChatStatus): FeedEvent;
+  /** The change that moves `seen` of a chat with `status`. */
+  seenChange(seen: number, status: ChatStatus): K["change"];
   /** The record after `log` moved to a new tag. */
   relocated(record: K["record"], log: K["log"]): K["record"];
 };
@@ -360,6 +363,7 @@ const TASK_PLACE: Place<TaskKind> = {
   key: (tag, record) => chatKey(tag, record.task, record.chat),
   turns: (tag, record) => turnsOf(tag, record.task),
   event: (tag, { task, chat, step }, status) => ({ kind: "chat", tag, task, chat, step, ...status }),
+  seenChange: (seen) => ({ seen }),
   relocated: (record, log) => ({ ...record, task: log.task }),
 };
 
@@ -371,6 +375,11 @@ const PROJECT_PLACE: Place<ProjectKind> = {
   key: (tag, record) => projectChatKey(tag, record.chat),
   turns: (tag) => [tag],
   event: (tag, { chat }, status) => ({ kind: "project-chat", tag, chat, ...status }),
+  // A reset time that the engine refuses would make every `seen` write of the chat fail.
+  seenChange: (seen, status) => {
+    const resetsAt = limitOf(status)?.resetsAt;
+    return { seen, limitResetsAt: resetsAt !== undefined && isTimestamp(resetsAt) ? resetsAt : null };
+  },
   // The record of a project chat holds no tag.
   relocated: (record) => record,
 };
@@ -399,12 +408,18 @@ function movesStateSeq(before: ChatFold, after: ChatFold, event: ChatEvent): boo
 /**
  * `seen` and `inactive` lowered to `last` where they are above it, or undefined
  * when neither is. A log that lost lines, by a hand edit or a crash, gives its
- * next entries the seq of entries that the user saw or marked.
+ * next entries the seq of entries that the user saw or marked. `status` is the
+ * status of the log up to `last`.
  */
-function loweredTo(record: ChatKind["record"], last: number): ChatChange | undefined {
-  const seen = (record.seen ?? 0) > last ? last : undefined;
+function loweredTo<K extends ChatKind>(
+  place: Place<K>,
+  record: K["record"],
+  last: number,
+  status: ChatStatus,
+): K["change"] | undefined {
   const inactive = (record.inactive ?? 0) > last ? last : undefined;
-  return seen === undefined && inactive === undefined ? undefined : { seen, inactive };
+  if ((record.seen ?? 0) > last) return { ...place.seenChange(last, status), inactive };
+  return inactive === undefined ? undefined : { inactive };
 }
 
 /** Keeps `asked` to the open requests of `fold`, the fold after `event`. */
@@ -523,7 +538,7 @@ class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
       if (this.#stale) await this.#reopen();
       const seen = Math.min(seq, this.#log.last);
       if (seen <= (this.#record.seen ?? 0)) return;
-      await this.#writeRecord({ seen });
+      await this.#writeRecord(this.#context.place.seenChange(seen, this.#fold.status));
       this.#publish();
     });
   }
@@ -573,7 +588,7 @@ class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
   async appendInHeldTurns(event: ChatEvent): Promise<ChatEntry> {
     this.#assertPresent();
     if (this.#stale) await this.#reopen();
-    const lowered = loweredTo(this.#record, this.#log.last);
+    const lowered = loweredTo(this.#context.place, this.#record, this.#log.last, this.#fold.status);
     if (lowered !== undefined) await this.#writeRecord(lowered);
     const before = this.#shown();
     const next = foldChat(this.#fold, event);

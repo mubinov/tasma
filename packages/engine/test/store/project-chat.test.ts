@@ -217,6 +217,74 @@ describe("readProjectChat, listProjectChats and updateProjectChat", () => {
     expect((await listProjectChats(options(root))).chats).toEqual([expected]);
   });
 
+  it("update limitResetsAt, remove it with null, and keep every other key", async () => {
+    const root = await tempRoot();
+    const created = await createProjectChat(options(root), PROJECT_CHAT_INPUT);
+    const stored = JSON.parse(await read(recordFile(root, 1))) as Record<string, unknown>;
+    await writeFile(recordFile(root, 1), JSON.stringify({ ...stored, later: { kept: true } }));
+    const resetsAt = "2026-03-04T05:06:07+02:00";
+
+    const updated = await updateProjectChat(options(root), 1, { seen: 4, limitResetsAt: resetsAt });
+
+    expect(updated).toEqual({ ...created, seen: 4, limitResetsAt: resetsAt });
+    await expect(readProjectChat(options(root), 1)).resolves.toEqual(updated);
+    expect((await listProjectChats(options(root))).chats).toEqual([updated]);
+    expect(JSON.parse(await read(recordFile(root, 1)))).toEqual({
+      ...stored,
+      later: { kept: true },
+      seen: 4,
+      limitResetsAt: resetsAt,
+    });
+
+    const cleared = await updateProjectChat(options(root), 1, { seen: 5, limitResetsAt: null });
+
+    expect(cleared).toEqual({ ...created, seen: 5 });
+    await expect(readProjectChat(options(root), 1)).resolves.toEqual(cleared);
+    expect(JSON.parse(await read(recordFile(root, 1)))).toEqual({ ...stored, later: { kept: true }, seen: 5 });
+  });
+
+  it("keep limitResetsAt when another field changes", async () => {
+    const root = await tempRoot();
+    await createProjectChat(options(root), PROJECT_CHAT_INPUT);
+    await updateProjectChat(options(root), 1, { limitResetsAt: "2026-03-04T05:06:07Z" });
+
+    const updated = await updateProjectChat(options(root), 1, { inactive: 2 });
+
+    expect(updated.limitResetsAt).toBe("2026-03-04T05:06:07Z");
+  });
+
+  it.each([
+    ["text that is no time", "soon"],
+    ["a time with no UTC offset", "2026-03-04T05:06:07"],
+    ["a day the month does not have", "2026-02-30T05:06:07Z"],
+    ["a number", 1767312000000],
+  ])("leave out a stored limitResetsAt that is %s, with no finding", async (_name, value) => {
+    const root = await tempRoot();
+    const created = await createProjectChat(options(root), PROJECT_CHAT_INPUT);
+    const stored = JSON.parse(await read(recordFile(root, 1))) as Record<string, unknown>;
+    await writeFile(recordFile(root, 1), JSON.stringify({ ...stored, limitResetsAt: value }));
+
+    await expect(readProjectChat(options(root), 1)).resolves.toEqual(created);
+    expect(await listProjectChats(options(root))).toEqual({ chats: [created], diagnostics: [] });
+  });
+
+  it.each(["soon", "2026-03-04T05:06:07", "", 17])(
+    "refuse a limitResetsAt of %s that is no timestamp, and write nothing",
+    async (value) => {
+      const root = await tempRoot();
+      await createProjectChat(options(root), PROJECT_CHAT_INPUT);
+      const before = await read(recordFile(root, 1));
+
+      const change = { seen: 1, limitResetsAt: value as string };
+
+      expect(await storeError(updateProjectChat(options(root), 1, change))).toMatchObject({
+        code: "field-required",
+        message: '"limitResetsAt" must be an ISO 8601 timestamp with a UTC offset',
+      });
+      await expect(read(recordFile(root, 1))).resolves.toBe(before);
+    },
+  );
+
   it.each([
     ["an empty session", { session: "" }],
     ["options that are a list", { options: ["auto"] }],
