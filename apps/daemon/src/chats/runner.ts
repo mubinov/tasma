@@ -63,7 +63,8 @@ import {
 } from "./idle.js";
 import type { IdleLimit, IdleTimer } from "./idle.js";
 import { createOptionRefresh } from "./option-refresh.js";
-import { applyPlan, foldOptions, isHidden, offering, optionFiles, optionsEvent, wanted } from "./options.js";
+import { foldOptions } from "./option-list.js";
+import { applyPlan, isHidden, offering, optionFiles, optionsEvent, valueToSend } from "./options.js";
 import type { IncomingFile } from "./files.js";
 import { buildPrompt, PROMPT_BUDGET } from "./prompt.js";
 import type { Prompt, UnsentMessage } from "./prompt.js";
@@ -279,6 +280,9 @@ type WaitingPick = {
 
 /** Sends the result of one waiting pick to its caller. */
 type PickAnswer = () => void;
+
+/** A session that just opened. `logged` is empty for a created session. */
+type OpenedSession = { session: AgentSession; created: boolean; logged: Readonly<Record<string, string>> };
 
 /** A message of the chat that the agent has not got. Its identity tells it from another message with the same words. */
 type Unsent = UnsentMessage;
@@ -1048,12 +1052,13 @@ export function createChatRunner(options: {
   /**
    * Resumes the stored session of the chat, or opens a new one, which gets
    * every message of the chat. An agent that never answered in a session may
-   * have saved nothing of it, so its loss then fails nothing.
+   * have saved nothing of it, so its loss then fails nothing. A resumed
+   * session comes with the logged values of the chat as the resume began.
    */
   async function openSession(
     run: Run,
     connection: AgentConnection,
-  ): Promise<{ session: AgentSession; created: boolean } | undefined> {
+  ): Promise<OpenedSession | undefined> {
     const { live } = run;
     const directories = await sessionFolders(live);
     const { folder, session: stored } = live.chat;
@@ -1061,6 +1066,8 @@ export function createChatRunner(options: {
     const meta = projectChat ? run.adapter!.projectSessionMeta?.(live.tag) : run.adapter!.sessionMeta;
     const systemPrompt = projectChat ? run.adapter!.projectSystemPrompt?.(live.tag) : run.adapter!.stepSystemPrompt;
     if (stored !== undefined) {
+      // Read before the resume: a list that the agent sends during the resume is not a value at the stop.
+      const logged = live.loggedValues;
       const resumed = await send(run, () => connection.resume(folder, directories, stored, meta, systemPrompt).catch(
         (error: unknown) => {
           if (error instanceof SessionNotFound) return "lost" as const;
@@ -1069,7 +1076,7 @@ export function createChatRunner(options: {
         },
       ));
       if (resumed === undefined) return undefined;
-      if (resumed !== "lost") return { session: resumed, created: false };
+      if (resumed !== "lost") return { session: resumed, created: false, logged };
       if (live.answered) {
         await fail(run, projectChat ? run.adapter!.projectSessionGone : run.adapter!.sessionGone);
         return undefined;
@@ -1084,7 +1091,7 @@ export function createChatRunner(options: {
       await halt(run, error);
       return undefined;
     }
-    return { session, created: true };
+    return { session, created: true, logged: {} };
   }
 
   /** Gives the reason of a refusal of the agent. `AgentClosed` passes on. */
@@ -1120,7 +1127,7 @@ export function createChatRunner(options: {
 
   /**
    * Takes the pick out of `run.waiting` and gives its answer to `answers`.
-   * Gives false when the connection closed; the pick then has its answer
+   * Gives `closed` when the connection closed; the pick then has its answer
    * already. `pickOn` refuses only with a `DaemonError`.
    */
   async function applyPick(
@@ -1128,19 +1135,20 @@ export function createChatRunner(options: {
     session: AgentSession,
     pick: WaitingPick,
     answers: PickAnswer[],
-  ): Promise<boolean> {
+  ): Promise<"taken" | "refused" | "closed"> {
     run.waiting = run.waiting.filter((one) => one !== pick);
     try {
       const diagnostics = await pickOn(run, session, pick.configId, pick.value);
       answers.push(() => pick.resolve(diagnostics));
+      return "taken";
     } catch (error) {
       if ((error as DaemonError).code === "chat-not-running") {
         pick.reject(error);
-        return false;
+        return "closed";
       }
       answers.push(() => pick.reject(error));
+      return "refused";
     }
-    return true;
   }
 
   /** The chat does not wait for a title write or a write of the options or commands; `close()` does. */
@@ -1166,14 +1174,15 @@ export function createChatRunner(options: {
 
   /**
    * Gives a session that just opened the values of `applyPlan`: the defaults
-   * of the agent for a new session, the picks of the chat, and the waiting
-   * picks. A default or a pick of the chat that `wanted` refuses is not sent,
-   * and a refusal of it fails nothing. Sets `run.session` in the step that
-   * finds no waiting pick left, unless the run ended. Gives the answers of the
-   * waiting picks that it applied; a waiting pick that it did not reach stays
-   * in `run.waiting`, for the end of the run.
+   * of the agent for a new session, the logged values for a resumed one, the
+   * picks of the chat, and the waiting picks. An option whose waiting picks
+   * the session all refused gets its values: the one that `valueToSend` gives,
+   * and after a refusal of the agent, which fails nothing, the next one. Sets
+   * `run.session` in the step that finds no waiting pick left, unless the run
+   * ended. Gives the answers of the waiting picks that it applied; a waiting
+   * pick that it did not reach stays in `run.waiting`, for the end of the run.
    */
-  async function applyOptions(run: Run, session: AgentSession, created: boolean): Promise<PickAnswer[]> {
+  async function applyOptions(run: Run, { session, created, logged }: OpenedSession): Promise<PickAnswer[]> {
     if (run.quiet) return [];
     const { live } = run;
     const { agent } = live.chat;
@@ -1185,27 +1194,36 @@ export function createChatRunner(options: {
     }
     if (run.options.length > 0) await append(run, optionsEvent(run.options));
     const defaults = created && run.options.length > 0 ? await files.defaultsOf(agent, run.options) : {};
-    const plan = applyPlan(run.options, { defaults, chosen: live.chat.options ?? {}, waiting: run.waiting });
+    const plan = applyPlan(run.options, { defaults, logged, chosen: live.chat.options ?? {}, waiting: run.waiting });
 
     const answers: PickAnswer[] = [];
-    for (const { configId, value, pick } of plan) {
-      // The end of the run answered the waiting picks.
-      if (run.quiet) return answers;
-      if (pick !== undefined) {
-        if (!(await applyPick(run, session, pick, answers))) return answers;
-        continue;
+    for (const { configId, picks, values } of plan) {
+      let taken = false;
+      for (const pick of picks) {
+        // The end of the run answered the waiting picks.
+        if (run.quiet) return answers;
+        const answer = await applyPick(run, session, pick, answers);
+        if (answer === "closed") return answers;
+        taken ||= answer === "taken";
       }
-      if (!wanted(agent, run.options, configId, value)) continue;
-      let reason;
-      try {
-        reason = await setOn(run, session, configId, value);
-      } catch {
-        return answers;
+      let rest = taken ? [] : values;
+      let value = valueToSend(agent, run.options, configId, rest);
+      while (value !== undefined) {
+        if (run.quiet) return answers;
+        let reason;
+        try {
+          reason = await setOn(run, session, configId, value);
+        } catch {
+          return answers;
+        }
+        if (reason === undefined) break;
+        stderr.write(chatFault(live, `the agent refused "${value}" for "${configId}": ${reason}`));
+        rest = rest.filter((one) => one !== value);
+        value = valueToSend(agent, run.options, configId, rest);
       }
-      if (reason !== undefined) stderr.write(chatFault(live, `the agent refused "${value}" for "${configId}": ${reason}`));
     }
     for (let pick = run.waiting[0]; pick !== undefined; pick = run.waiting[0]) {
-      if (!(await applyPick(run, session, pick, answers))) return answers;
+      if ((await applyPick(run, session, pick, answers)) === "closed") return answers;
     }
     if (!run.quiet) run.session = session;
     return answers;
@@ -1216,7 +1234,7 @@ export function createChatRunner(options: {
     if (run.quiet) return;
     const opened = await openSession(run, connection);
     if (opened === undefined) return;
-    const answers = await applyOptions(run, opened.session, opened.created);
+    const answers = await applyOptions(run, opened);
     const { session } = run;
     if (session === undefined) return answerAll(answers);
     if (run.pickRelaunch) {

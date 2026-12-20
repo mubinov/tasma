@@ -3,6 +3,7 @@ import type { SessionConfigOption } from "@agentclientprotocol/sdk";
 import { TaskStoreError } from "@tasma/engine";
 import type { AgentCommandsStore, AgentDefaultsRead, AgentDefaultsStore, AgentOptionsStore } from "@tasma/engine";
 import type { FeedEvent } from "@tasma/protocol";
+import { foldOptions, optionValues } from "../../src/chats/option-list.js";
 import type { LiveChat } from "../../src/chats/registry.js";
 import {
   applyPlan,
@@ -11,6 +12,7 @@ import {
   optionFiles,
   startDefaults,
   startOptions,
+  valueToSend,
   wanted,
 } from "../../src/chats/options.js";
 import { codexModeOption, collaborationModeOption, modelOption, modeOption } from "../agents/fake-agent.js";
@@ -111,30 +113,96 @@ function saved(defaults: AgentDefaultsRead["defaults"]): AgentDefaultsRead {
 
 describe("applyPlan", () => {
   it("puts the model first, then the other options in list order, and an option the list lacks last", () => {
-    const plan = applyPlan(OPTIONS, { defaults: { effort: "high", mode: "auto", model: "large" }, chosen: {}, waiting: [] });
-
-    expect(plan).toEqual([
-      { configId: "model", value: "large" },
-      { configId: "mode", value: "auto" },
-      { configId: "effort", value: "high" },
-    ]);
-  });
-
-  it("takes a pick of the chat over a default, and a waiting pick over both", () => {
-    const first = { configId: "mode", value: "acceptEdits" };
-    const second = { configId: "mode", value: "auto" };
-
     const plan = applyPlan(OPTIONS, {
-      defaults: { mode: "default", model: "large" },
-      chosen: { mode: "bypassPermissions", model: "small" },
-      waiting: [first, second],
+      defaults: { effort: "high", mode: "auto", model: "large" },
+      logged: {},
+      chosen: {},
+      waiting: [],
     });
 
     expect(plan).toEqual([
-      { configId: "model", value: "small" },
-      { ...first, pick: first },
-      { ...second, pick: second },
+      { configId: "model", picks: [], values: ["large"] },
+      { configId: "mode", picks: [], values: ["auto"] },
+      { configId: "effort", picks: [], values: ["high"] },
     ]);
+  });
+
+  it("gives the waiting picks of an option in arrival order, and keeps its other values", () => {
+    const first = { configId: "mode", value: "acceptEdits" };
+    const second = { configId: "mode", value: "auto" };
+    const effort = { configId: "effort", value: "low" };
+
+    const plan = applyPlan(OPTIONS, {
+      defaults: { mode: "default", model: "large" },
+      logged: { mode: "plan" },
+      chosen: { mode: "bypassPermissions", model: "small" },
+      waiting: [first, effort, second],
+    });
+
+    expect(plan).toEqual([
+      { configId: "model", picks: [], values: ["small", "large"] },
+      { configId: "mode", picks: [first, second], values: ["bypassPermissions", "plan", "default"] },
+      { configId: "effort", picks: [effort], values: [] },
+    ]);
+  });
+
+  it("gives the values of an option in the order: pick of the chat, logged value, default", () => {
+    const plan = applyPlan(OPTIONS, {
+      defaults: { effort: "low", mode: "auto", model: "small" },
+      logged: { effort: "high", mode: "acceptEdits", model: "large" },
+      chosen: { mode: "bypassPermissions" },
+      waiting: [],
+    });
+
+    expect(plan).toEqual([
+      { configId: "model", picks: [], values: ["large", "small"] },
+      { configId: "mode", picks: [], values: ["bypassPermissions", "acceptEdits", "auto"] },
+      { configId: "effort", picks: [], values: ["high", "low"] },
+    ]);
+  });
+});
+
+describe("valueToSend", () => {
+  it.each([
+    ["the first value when the session takes it", ["auto", "acceptEdits"], "auto"],
+    ["the next value after one that the option does not offer", ["fast", "acceptEdits"], "acceptEdits"],
+    ["the next value after a hidden one", ["plan", "acceptEdits"], "acceptEdits"],
+    ["nothing when the first value that the session takes is current", ["fast", "default", "auto"], undefined],
+    ["nothing when the session takes no value", ["fast", "plan"], undefined],
+  ])("gives %s", (_case, values, expected) => {
+    expect(valueToSend("claude", OPTIONS, "mode", values)).toBe(expected);
+  });
+});
+
+describe("optionValues", () => {
+  it("gives the current value of each select option with a string id and a string current value", () => {
+    const values = optionValues([
+      modeOption("auto"),
+      modelOption("large"),
+      { id: "fast", type: "boolean", currentValue: true },
+      { id: "effort", type: "select", currentValue: 3 },
+      { id: 7, type: "select", currentValue: "high" },
+      { type: "select", currentValue: "high" },
+    ]);
+
+    expect(values).toEqual({ mode: "auto", model: "large" });
+  });
+});
+
+describe("foldOptions", () => {
+  it("takes the list of a config_option_update in place of the list", () => {
+    const update = { sessionUpdate: "config_option_update", configOptions: [modelOption("large")] };
+
+    expect(foldOptions(OPTIONS, update)).toEqual([modelOption("large")]);
+  });
+
+  it("sets the current value of the mode option at a current_mode_update", () => {
+    expect(foldOptions(OPTIONS, { sessionUpdate: "current_mode_update", currentModeId: "plan" }))
+      .toEqual([modeOption("plan"), modelOption()]);
+  });
+
+  it("keeps the list at another update", () => {
+    expect(foldOptions(OPTIONS, { sessionUpdate: "agent_message_chunk" })).toBe(OPTIONS);
   });
 });
 

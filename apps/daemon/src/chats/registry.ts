@@ -10,6 +10,7 @@
 // too, so none of them runs in the middle of a chat write or a chat load, and
 // each calls its hook here inside its own turn.
 
+import type { SessionConfigOption } from "@agentclientprotocol/sdk";
 import {
   chatFinding,
   chatPath,
@@ -61,6 +62,7 @@ import type { ProjectHost } from "../projects/host.js";
 import { taskKey } from "../tasks/serialize.js";
 import type { WriteQueue } from "../tasks/serialize.js";
 import type { IncomingFile, IncomingMessage } from "./files.js";
+import { foldOptions, optionValues } from "./option-list.js";
 import type { UnsentMessage } from "./prompt.js";
 
 export type RequestKind = "permission" | "question";
@@ -115,6 +117,8 @@ type LiveChatBase<C extends Chat | ProjectChat> = {
    * clears them too.
    */
   readonly unanswered: readonly UnsentMessage[];
+  /** The current value of each select option of the last option list of the log, by option id. */
+  readonly loggedValues: Readonly<Record<string, string>>;
   /** Calls on one handle write in call order. */
   append(event: ChatEvent): Promise<ChatEntry>;
   /**
@@ -265,7 +269,15 @@ type Asked = Map<string, RequestKind>;
 
 type Answers = { answered: boolean; unanswered: UnsentMessage[] };
 
-type Opened<L> = { log: L; fold: ChatFold; stateSeq: number; asked: Asked; answers: Answers };
+type Opened<L> = {
+  log: L;
+  fold: ChatFold;
+  stateSeq: number;
+  asked: Asked;
+  answers: Answers;
+  /** The last option list of the log, with each mode change after it. */
+  options: SessionConfigOption[];
+};
 
 /** What a row of the chat list shows from the log. Each change of the status moves `stateSeq`. */
 type Shown = { stateSeq: number; busy: boolean };
@@ -422,6 +434,19 @@ function loweredTo<K extends ChatKind>(
   return inactive === undefined ? undefined : { inactive };
 }
 
+/**
+ * The option list after one event of the log. The engine checks only that an
+ * event is an object, so an update or an entry of another shape is left out.
+ */
+function foldLogged(options: SessionConfigOption[], event: ChatEvent): SessionConfigOption[] {
+  if (event.kind !== "update") return options;
+  const update: unknown = event.update;
+  if (!isRecord(update)) return options;
+  if (update.sessionUpdate !== "config_option_update") return foldOptions(options, update);
+  const list: unknown = update.configOptions;
+  return Array.isArray(list) ? foldOptions(options, { ...update, configOptions: list.filter(isRecord) }) : options;
+}
+
 /** Keeps `asked` to the open requests of `fold`, the fold after `event`. */
 function trackAsked(asked: Asked, fold: ChatFold, event: ChatEvent): void {
   if (event.kind === "permission" || event.kind === "question") asked.set(event.request, event.kind);
@@ -440,6 +465,7 @@ async function openFolded<K extends ChatKind>(
   let stateSeq = 0;
   const asked: Asked = new Map();
   const answers: Answers = { answered: false, unanswered: [] };
+  let options: SessionConfigOption[] = [];
   const log = await context.place.open({ project: tag, root: context.root }, record, (entry) => {
     const event = entry.event as ChatEvent;
     const next = foldChat(fold, event);
@@ -447,8 +473,9 @@ async function openFolded<K extends ChatKind>(
     fold = next;
     trackAsked(asked, fold, event);
     trackAnswers(answers, event);
+    options = foldLogged(options, event);
   });
-  return { log, fold, stateSeq, asked, answers };
+  return { log, fold, stateSeq, asked, answers, options };
 }
 
 class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
@@ -462,6 +489,7 @@ class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
   #stateSeq: number;
   #asked: Asked;
   #answers: Answers;
+  #options: SessionConfigOption[];
   /** Set by a failed append that the engine did not refuse: its line can be on disk, which only a new open reads. */
   #stale = false;
   #writes: Promise<unknown> = Promise.resolve();
@@ -475,6 +503,7 @@ class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
     this.#stateSeq = opened.stateSeq;
     this.#asked = opened.asked;
     this.#answers = opened.answers;
+    this.#options = opened.options;
     this.hold = createHold({ holdMs: context.holdMs });
   }
 
@@ -504,6 +533,10 @@ class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
 
   get unanswered(): readonly UnsentMessage[] {
     return this.#answers.unanswered;
+  }
+
+  get loggedValues(): Readonly<Record<string, string>> {
+    return optionValues(this.#options);
   }
 
   append(event: ChatEvent): Promise<ChatEntry> {
@@ -604,6 +637,7 @@ class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
     this.#fold = next;
     trackAsked(this.#asked, next, event);
     trackAnswers(this.#answers, event);
+    this.#options = foldLogged(this.#options, event);
     this.#announce(before);
     this.hold.notify();
     return entry as ChatEntry;
@@ -712,6 +746,7 @@ class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
     this.#stateSeq = opened.stateSeq;
     this.#asked = opened.asked;
     this.#answers = opened.answers;
+    this.#options = opened.options;
     this.#stale = false;
     this.#announce(before);
     if (this.#log.last !== last) this.hold.notify();

@@ -64,6 +64,19 @@ const EFFORT: SessionConfigOption = {
   options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }],
 };
 
+/** The effort option of a model. Only `large` offers `max`. */
+function effortOf(model: string, current: string): SessionConfigOption {
+  const values = model === "large" ? ["low", "high", "max"] : ["low", "high"];
+  return {
+    id: "effort",
+    name: "Effort",
+    category: "thought_level",
+    type: "select",
+    currentValue: current,
+    options: values.map((value) => ({ value, name: value })),
+  };
+}
+
 const MODE_WITHOUT_AUTO: SessionConfigOption = {
   id: "mode",
   name: "Mode",
@@ -98,12 +111,29 @@ function recording(extra: Script = {}): { script: Script; seen: string[] } {
   return { script, seen };
 }
 
-/** A set that the agent refuses for `configId`, as the adapter does. */
-function refusing(configId: string): Script["setConfigOption"] {
+/** A set that the agent refuses for `configId`, or only for its `value`, as the adapter does. */
+function refusing(configId: string, value?: string): Script["setConfigOption"] {
   return async (params, fake) => {
-    if (params.configId === configId) throw new Error(`${String(params.value)} needs another model`);
+    if (params.configId === configId && (value === undefined || params.value === value)) {
+      throw new Error(`${String(params.value)} needs another model`);
+    }
     return actAsAdapter(params, fake);
   };
+}
+
+/** A chat with a session and no agent process, whose log at the stop holds the option list `logged`. */
+async function resumable(options: WorldOptions, logged: SessionConfigOption[]) {
+  const setup = await world(options);
+  const live = await setup.chats.create(
+    "ALPHA",
+    "ALPHA-1",
+    { step: START.step, agent: "claude", folder: setup.folder },
+    USER_MESSAGE,
+  );
+  await live.setSession(SESSION);
+  await live.append(optionsUpdate(logged));
+  await live.append(TURN_END);
+  return { ...setup, live };
 }
 
 /** A chat whose first turn has ended and whose agent process the runner then ended. */
@@ -412,11 +442,18 @@ describe("the start mode of a new session", () => {
   });
 
   it("is not sent to a resumed session", async () => {
-    const { script, seen } = recording();
-    const { runner, processes } = await world({ script });
+    const { script, seen } = recording({
+      // As the adapter of Claude, which takes the mode of a resumed session from its transcript.
+      async resume(_params, fake) {
+        fake.configOptions = [modeOption("auto"), modelOption()];
+        return { configOptions: fake.configOptions };
+      },
+    });
+    const { runner, root, processes } = await world({ script });
     const live = await runner.start(START);
     await logUntil(live, "turn-end");
     await runner.stop(live);
+    await plantDefaults(root, { claude: { mode: "acceptEdits" } });
 
     await runner.message(live, NEXT);
     await logUntil(live, "turn-end");
@@ -812,6 +849,38 @@ describe("a pick while the session opens", () => {
     });
   }
 
+  it("is not sent, and is refused with chat-not-running, when the log of the chat goes during an earlier set", async () => {
+    const held = gate();
+    const started: { live?: LiveChat } = {};
+    const { script, seen } = recording({
+      async newSession(_params, fake) {
+        await held.opened;
+        return { sessionId: SESSION, configOptions: fake.configOptions };
+      },
+      async setConfigOption(params, fake) {
+        const live = started.live!;
+        vi.spyOn(live, "append").mockRejectedValue(new TaskStoreError("chat-not-found", "this chat is no longer here"));
+        // The halt ends the process, which then still answers until its slow end.
+        await fake.update({ sessionUpdate: "current_mode_update", currentModeId: "acceptEdits" });
+        await until(() => runner.running(live) === undefined, "the run halted");
+        return actAsAdapter(params, fake);
+      },
+    });
+    const { runner, root, processes } = await world({ script, started: slowEnd(300) });
+    await plantDefaults(root, { claude: { model: "large" } });
+    const live = await runner.start(START);
+    started.live = live;
+    await until(() => processes[0]?.newSession !== undefined, "the session is opening");
+
+    const picked = runner.setOption(live, { ...PICK, value: "auto" });
+    held.open();
+
+    await expect(picked).rejects.toMatchObject({ code: "chat-not-running" });
+    await processes[0]?.ended;
+    expect(seen).toEqual(["model=large"]);
+    expect(live.chat.options).toBeUndefined();
+  });
+
   it("refuses a pick that comes during the apply step with chat-not-running when the connection closes", async () => {
     const held = gate();
     const { script, seen } = recording({
@@ -882,6 +951,222 @@ describe("the options of a resumed session", () => {
 
     expect(resumes).toBe(1);
     expect(seen).toEqual(["model=large", "mode=auto", `prompt ${START.text}\n\n${NEXT.text}`]);
+  });
+
+  it("are the values of the last option list of the log, and no file changes", async () => {
+    const { script, seen } = recording();
+    const { runner, root } = await world({ script });
+    await plantDefaults(root, { claude: { mode: "default", model: "large" } });
+    const live = await runner.start(START);
+    await logUntil(live, "turn-end");
+    await runner.stop(live);
+    await plantDefaults(root, { claude: { mode: "acceptEdits", model: "small" } });
+    const before = await readFile(defaultsFile(root), "utf8");
+
+    await runner.message(live, NEXT);
+    const log = await logUntil(live, "turn-end");
+
+    expect(seen).toEqual(["model=large", `prompt ${START.text}`, "model=large", `prompt ${NEXT.text}`]);
+    expect(log.at(-2)).toEqual(optionsUpdate([modeOption(), modelOption("large")]));
+    expect(live.chat.options).toBeUndefined();
+    await expect(readFile(defaultsFile(root), "utf8")).resolves.toBe(before);
+  });
+
+  it("are the values of the log before the resume, not a list that the agent sends during the resume", async () => {
+    const { script, seen } = recording({
+      async resume(_params, fake) {
+        await fake.update({ sessionUpdate: "config_option_update", configOptions: fake.configOptions });
+        return { configOptions: fake.configOptions };
+      },
+    });
+    const { runner, root } = await world({ script });
+    await plantDefaults(root, { claude: { mode: "default", model: "large" } });
+    const live = await runner.start(START);
+    await logUntil(live, "turn-end");
+    await runner.stop(live);
+
+    await runner.message(live, NEXT);
+    await logUntil(live, "turn-end");
+
+    expect(seen).toEqual(["model=large", `prompt ${START.text}`, "model=large", `prompt ${NEXT.text}`]);
+  });
+
+  it("take a pick of the chat over the logged value of the same option", async () => {
+    const { script, seen } = recording();
+    const { runner, root } = await world({ script });
+    await plantDefaults(root, { claude: { mode: "acceptEdits" } });
+    const live = await runner.start(START);
+    await logUntil(live, "turn-end");
+    await runner.stop(live);
+    await live.setOptions({ mode: "auto" });
+
+    await runner.message(live, NEXT);
+    await logUntil(live, "turn-end");
+
+    expect(seen).toEqual(["mode=acceptEdits", `prompt ${START.text}`, "mode=auto", `prompt ${NEXT.text}`]);
+  });
+
+  it("send nothing for a logged value that is the current value", async () => {
+    const { script, seen } = recording({
+      async resume(_params, fake) {
+        fake.configOptions = [modeOption(), modelOption("large")];
+        return { configOptions: fake.configOptions };
+      },
+    });
+    const { runner, root } = await world({ script });
+    await plantDefaults(root, { claude: { mode: "default", model: "large" } });
+    const live = await runner.start(START);
+    await logUntil(live, "turn-end");
+    await runner.stop(live);
+
+    await runner.message(live, NEXT);
+    await logUntil(live, "turn-end");
+
+    expect(seen).toEqual(["model=large", `prompt ${START.text}`, `prompt ${NEXT.text}`]);
+  });
+
+  it("send nothing for a logged value that the agent does not offer, or that is hidden", async () => {
+    const { runner, live, errors, processes } = await resumable(
+      { script: { configOptions: OPTIONS } },
+      [modeOption("plan"), modelOption("huge")],
+    );
+
+    await runner.message(live, NEXT);
+    await logUntil(live, "turn-end");
+
+    expect(processes[0]?.resumes).toHaveLength(1);
+    expect(processes[0]?.configSets).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("set the logged effort after the logged model, when only the logged model offers that effort", async () => {
+    const { script, seen } = recording({
+      configOptions: [modeOption(), modelOption(), effortOf("small", "low")],
+      async setConfigOption(params, fake) {
+        if (params.configId !== "model") return actAsAdapter(params, fake);
+        const model = String(params.value);
+        fake.configOptions = [modeOption(), modelOption(model), effortOf(model, "high")];
+        return { configOptions: fake.configOptions };
+      },
+    });
+    const { runner, live } = await resumable({ script }, [modeOption(), modelOption("large"), effortOf("large", "max")]);
+
+    await runner.message(live, NEXT);
+    await logUntil(live, "turn-end");
+
+    expect(seen).toEqual(["model=large", "effort=max", `prompt ${NEXT.text}`]);
+  });
+
+  it("set the logged effort when the model of the chat does not offer the effort that the chat picked", async () => {
+    const { script, seen } = recording({
+      configOptions: [modeOption(), modelOption("large"), effortOf("large", "high")],
+      async setConfigOption(params, fake) {
+        if (params.configId !== "model") return actAsAdapter(params, fake);
+        const model = String(params.value);
+        fake.configOptions = [modeOption(), modelOption(model), effortOf(model, "high")];
+        return { configOptions: fake.configOptions };
+      },
+    });
+    const { runner, live } = await resumable({ script }, [modeOption(), modelOption("small"), effortOf("small", "low")]);
+    await live.setOptions({ model: "small", effort: "max" });
+
+    await runner.message(live, NEXT);
+    await logUntil(live, "turn-end");
+
+    expect(seen).toEqual(["model=small", "effort=low", `prompt ${NEXT.text}`]);
+    expect(live.chat.options).toEqual({ model: "small", effort: "max" });
+  });
+
+  it("set the logged value when the agent refuses the pick of the chat, with a fault line", async () => {
+    const { script, seen } = recording({ setConfigOption: refusing("mode", "auto") });
+    const { runner, live, errors } = await resumable({ script }, [modeOption("acceptEdits"), modelOption()]);
+    await live.setOptions({ mode: "auto" });
+
+    await runner.message(live, NEXT);
+    await logUntil(live, "turn-end");
+
+    expect(seen).toEqual(["mode=auto", "mode=acceptEdits", `prompt ${NEXT.text}`]);
+    expect(errors).toEqual(['tasma-daemon: chat 1 of ALPHA-1: the agent refused "auto" for "mode": auto needs another model\n']);
+  });
+
+  it("send a refused value once when the pick of the chat and the logged value are the same", async () => {
+    const { script, seen } = recording({ setConfigOption: refusing("mode", "auto") });
+    const { runner, live, errors } = await resumable({ script }, [modeOption("auto"), modelOption()]);
+    await live.setOptions({ mode: "auto" });
+
+    await runner.message(live, NEXT);
+    await logUntil(live, "turn-end");
+
+    expect(seen).toEqual(["mode=auto", `prompt ${NEXT.text}`]);
+    expect(errors).toHaveLength(1);
+  });
+
+  it("set the logged value of an option whose waiting pick the agent does not offer", async () => {
+    const { script, seen } = recording();
+    const { runner, live } = await resumable({ script }, [modeOption(), modelOption("large")]);
+
+    const picked = runner.setOption(live, { configId: "model", value: "huge", client: "web" });
+
+    await expect(picked).rejects.toMatchObject({ code: "option-refused" });
+    expect(seen).toEqual(["model=large"]);
+    expect(live.chat.options).toBeUndefined();
+  });
+
+  it("set the logged value of an option whose waiting pick the agent refuses", async () => {
+    const { script, seen } = recording({ setConfigOption: refusing("mode", "auto") });
+    const { runner, live } = await resumable({ script }, [modeOption("acceptEdits"), modelOption()]);
+
+    const picked = runner.setOption(live, { ...PICK, value: "auto" });
+
+    await expect(picked).rejects.toMatchObject({ code: "option-refused" });
+    expect(seen).toEqual(["mode=auto", "mode=acceptEdits"]);
+    expect(live.chat.options).toBeUndefined();
+  });
+
+  it("send no other value of an option whose waiting pick the session takes", async () => {
+    const { script, seen } = recording();
+    const { runner, live } = await resumable({ script }, [modeOption("acceptEdits"), modelOption()]);
+    await live.setOptions({ mode: "bypassPermissions" });
+
+    await expect(runner.setOption(live, { ...PICK, value: "default" })).resolves.toEqual([]);
+
+    expect(seen).toEqual(["mode=default"]);
+  });
+
+  it("of a lost session that never answered take the default when the agent does not offer the pick of the chat", async () => {
+    const { script, seen } = recording({
+      async resume() {
+        throw RequestError.resourceNotFound(SESSION);
+      },
+    });
+    const { runner, root, chats, folder } = await world({ script });
+    const live = await chats.create("ALPHA", "ALPHA-1", { step: START.step, agent: "claude", folder }, USER_MESSAGE);
+    await live.setSession(SESSION);
+    await live.setOptions({ model: "huge" });
+    await plantDefaults(root, { claude: { mode: "default", model: "large" } });
+
+    await runner.message(live, NEXT);
+    await logUntil(live, "turn-end");
+
+    expect(seen).toEqual(["model=large", `prompt ${START.text}\n\n${NEXT.text}`]);
+  });
+
+  it("of a lost session that never answered are not the logged values", async () => {
+    const { script, seen } = recording({
+      async resume() {
+        throw RequestError.resourceNotFound(SESSION);
+      },
+    });
+    const { runner, root, chats, folder } = await world({ script });
+    const live = await chats.create("ALPHA", "ALPHA-1", { step: START.step, agent: "claude", folder }, USER_MESSAGE);
+    await live.setSession(SESSION);
+    await live.append(optionsUpdate([modeOption("bypassPermissions"), modelOption("large")]));
+    await plantDefaults(root, { claude: { mode: "acceptEdits" } });
+
+    await runner.message(live, NEXT);
+    await logUntil(live, "turn-end");
+
+    expect(seen).toEqual(["mode=acceptEdits", `prompt ${START.text}\n\n${NEXT.text}`]);
   });
 });
 

@@ -1,9 +1,9 @@
 // The config options of the session of a chat: the rules of each agent, the
-// values that a session gets as it opens and their order, the fold of the
-// updates of the agent, and the files that keep a pick, the options of a new
-// session and the command list of an agent in a project.
+// values that a session gets as it opens and their order, and the files that
+// keep a pick, the options of a new session and the command list of an agent
+// in a project.
 
-import type { SessionConfigOption, SessionUpdate } from "@agentclientprotocol/sdk";
+import type { SessionConfigOption } from "@agentclientprotocol/sdk";
 import { chatRecordPath, projectChatRecordPath, TaskStoreError } from "@tasma/engine";
 import type { AgentCommandsStore, AgentDefaultsRead, AgentDefaultsStore, AgentOptionsStore } from "@tasma/engine";
 import { AGENT_OPTION_RULES, DAEMON_NAME, printable } from "@tasma/protocol";
@@ -63,24 +63,24 @@ export function isEffort(option: AcpObject): boolean {
   return option.category === "thought_level";
 }
 
-/** Whether a default or a pick of the chat goes to the session: it is offered, not hidden, and not current. */
-export function wanted(agent: ChatAgent, options: readonly AcpObject[], configId: string, value: string): boolean {
-  const option = offering(options, configId, value);
-  return option !== undefined && !isHidden(agent, configId, value) && option.currentValue !== value;
+/** The first of `values` that is offered and not hidden, unless it is current. */
+export function valueToSend(
+  agent: ChatAgent,
+  options: readonly AcpObject[],
+  configId: string,
+  values: readonly string[],
+): string | undefined {
+  for (const value of values) {
+    const option = offering(options, configId, value);
+    if (option === undefined || isHidden(agent, configId, value)) continue;
+    return option.currentValue === value ? undefined : value;
+  }
+  return undefined;
 }
 
-/** The options after one update of the agent. A mode change of the agent comes as `current_mode_update` alone. */
-export function foldOptions(options: SessionConfigOption[], update: AcpObject): SessionConfigOption[] {
-  const typed = update as SessionUpdate;
-  switch (typed.sessionUpdate) {
-    case "config_option_update":
-      return typed.configOptions;
-    case "current_mode_update":
-      return options.map((option) =>
-        option.category === "mode" && option.type === "select" ? { ...option, currentValue: typed.currentModeId } : option);
-    default:
-      return options;
-  }
+/** Whether a value goes to the session: it is offered, not hidden, and not current. */
+export function wanted(agent: ChatAgent, options: readonly AcpObject[], configId: string, value: string): boolean {
+  return valueToSend(agent, options, configId, [value]) !== undefined;
 }
 
 /** A list of the options as the log keeps it: in the shape of the agent's own `config_option_update`. */
@@ -97,26 +97,37 @@ function applyOrder(options: SessionConfigOption[], configId: string): number {
 
 type Pick = { configId: string; value: string };
 
-/** One value for a session that opens. `pick` is the waiting pick that asks for it. */
-export type PlannedValue<P extends Pick> = Pick & { pick?: P };
+/** The step of one option for a session that opens: its waiting picks, and its values, highest layer first. */
+export type PlanStep<P extends Pick> = { configId: string; picks: P[]; values: string[] };
 
 /**
- * The values for a session that just opened, in the order to send them. Of the
- * defaults, the picks of the chat and the waiting picks, a later one replaces
- * an earlier one of the same option. Two waiting picks of one option both stay,
- * in arrival order.
+ * The steps for a session that just opened, one per option, in the order to
+ * send them. The values of an option are its pick of the chat, its logged
+ * value and its default, in that order. They go to the session only when it
+ * takes none of the waiting picks of the option, and then the session gets the
+ * first value that it takes.
  */
 export function applyPlan<P extends Pick>(
   options: SessionConfigOption[],
-  values: { defaults: Record<string, string>; chosen: Record<string, string>; waiting: readonly P[] },
-): PlannedValue<P>[] {
-  const merged = new Map([...Object.entries(values.defaults), ...Object.entries(values.chosen)]);
-  for (const pick of values.waiting) merged.delete(pick.configId);
-  const plan: PlannedValue<P>[] = [
-    ...values.waiting.map((pick) => ({ configId: pick.configId, value: pick.value, pick })),
-    ...[...merged].map(([configId, value]) => ({ configId, value })),
-  ];
-  return plan.sort((one, other) => applyOrder(options, one.configId) - applyOrder(options, other.configId));
+  values: {
+    defaults: Record<string, string>;
+    logged: Readonly<Record<string, string>>;
+    chosen: Record<string, string>;
+    waiting: readonly P[];
+  },
+): PlanStep<P>[] {
+  const steps = new Map<string, PlanStep<P>>();
+  function stepOf(configId: string): PlanStep<P> {
+    const step = steps.get(configId) ?? { configId, picks: [], values: [] };
+    steps.set(configId, step);
+    return step;
+  }
+  for (const pick of values.waiting) stepOf(pick.configId).picks.push(pick);
+  for (const layer of [values.chosen, values.logged, values.defaults]) {
+    for (const [configId, value] of Object.entries(layer)) stepOf(configId).values.push(value);
+  }
+  const order = (step: PlanStep<P>) => applyOrder(options, step.configId);
+  return [...steps.values()].sort((one, other) => order(one) - order(other));
 }
 
 /**

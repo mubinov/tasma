@@ -523,6 +523,96 @@ describe("the options of a chat", () => {
   });
 });
 
+describe("the logged values of a chat", () => {
+  const MODE = { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: [] };
+
+  const MODEL = { id: "model", name: "Model", category: "model", type: "select", currentValue: "small", options: [] };
+
+  function optionList(configOptions: unknown): ChatEvent {
+    return { kind: "update", update: { sessionUpdate: "config_option_update", configOptions } };
+  }
+
+  function modeChange(currentModeId: string): ChatEvent {
+    return { kind: "update", update: { sessionUpdate: "current_mode_update", currentModeId } };
+  }
+
+  /** Writes the events after the last entry of the log of chat 1 of ALPHA-1, as a hand edit does. */
+  async function plantEvents(root: string, after: number, events: unknown[]): Promise<void> {
+    const lines = events.map((event, index) => `${JSON.stringify({ seq: after + index + 1, at: TIMESTAMP, event })}\n`);
+    await appendFile(logFile(root, "ALPHA", "1", 1), lines.join(""));
+  }
+
+  it("are empty for a log with no option list", async () => {
+    const root = await tree();
+    await createChat({ project: "ALPHA", root }, "ALPHA-1", INPUT);
+    const { chats } = await world(root);
+
+    const live = await chats.get("ALPHA", "ALPHA-1", 1);
+
+    expect(live.loggedValues).toEqual({});
+  });
+
+  it("are the values of the last option list of the log, with each mode change after it", async () => {
+    const root = await tree();
+    await (await world(root)).chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    await plantEvents(root, 1, [optionList([MODE, MODEL]), modeChange("auto"), UPDATE]);
+    const { chats } = await world(root);
+
+    const live = await chats.get("ALPHA", "ALPHA-1", 1);
+
+    expect(live.loggedValues).toEqual({ mode: "auto", model: "small" });
+  });
+
+  it("follow each append of an option list", async () => {
+    const live = await (await world(await tree())).chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+
+    await live.append(optionList([MODE, MODEL]));
+    await live.append(modeChange("acceptEdits"));
+    expect(live.loggedValues).toEqual({ mode: "acceptEdits", model: "small" });
+
+    await live.append(optionList([{ ...MODEL, currentValue: "large" }]));
+    expect(live.loggedValues).toEqual({ model: "large" });
+  });
+
+  it("stay as they were after an append that fails", async () => {
+    const live = await (await world(await tree())).chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    await live.append(optionList([MODE, MODEL]));
+
+    failNextAppend();
+    await expect(live.append(modeChange("plan"))).rejects.toThrow("the disk is gone");
+
+    expect(live.loggedValues).toEqual({ mode: "default", model: "small" });
+  });
+
+  it("are the values of the new open after an append that the disk failed", async () => {
+    const root = await tree();
+    const live = await (await world(root)).chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    failNextAppend();
+    await expect(live.append(UPDATE)).rejects.toThrow("the disk is gone");
+    await plantEvents(root, 1, [optionList([MODE, MODEL])]);
+
+    await live.append(modeChange("auto"));
+
+    expect(live.loggedValues).toEqual({ mode: "auto", model: "small" });
+  });
+
+  it.each([
+    ["an update that is not an object", [{ kind: "update", update: null }], { mode: "default", model: "small" }],
+    ["a list that is not an array", [optionList({ mode: "auto" })], { mode: "default", model: "small" }],
+    ["a list that holds null, and then a mode change", [optionList([null, MODE]), modeChange("plan")], { mode: "plan" }],
+  ])("load a log with %s with no fault", async (_case, events, values) => {
+    const root = await tree();
+    await (await world(root)).chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    await plantEvents(root, 1, [optionList([MODE, MODEL]), ...events]);
+    const { chats } = await world(root);
+
+    const live = await chats.get("ALPHA", "ALPHA-1", 1);
+
+    expect(live.loggedValues).toEqual(values);
+    expect(live.diagnostics).toEqual([]);
+  });
+});
+
 describe("the seen of a chat", () => {
   it("is written to the record with the options, one write after the other, and each keeps the other", async () => {
     const root = await tree();
