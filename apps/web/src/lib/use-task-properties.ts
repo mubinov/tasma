@@ -1,6 +1,7 @@
-import { useMutation, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, type QueryClient } from "@tanstack/react-query";
 import type { Client, Config, Frontmatter, TaskEntry, TaskInput, Workflow } from "@tasma/protocol";
-import { taskWriteOptions, usePendingTaskWrites } from "../api/mutations";
+import { taskWriteOptions, usePendingTaskWrites, type TaskWrites } from "../api/mutations";
+import { workflowQuery } from "../api/queries";
 import { applyPending, type TaskWrite } from "./board";
 import { statusMoveWrites } from "./order";
 import {
@@ -8,6 +9,7 @@ import {
   priorityChoices,
   statusChoices,
   stepChoices,
+  workflowChoices,
   type PickerRow,
   type PropertyRow,
 } from "./task-properties";
@@ -24,8 +26,6 @@ export type TaskPropertiesOptions = {
   config: Config;
   /** Every task of the project, which a status change reads its target column from. */
   entries: readonly TaskEntry[];
-  /** `null` for a workflow that does not read, `undefined` while the read is in flight. */
-  workflow: Workflow | null | undefined;
 };
 
 export type TaskProperties = {
@@ -33,6 +33,13 @@ export type TaskProperties = {
   frontmatter: Frontmatter;
   status: PropertyRow;
   priority: PropertyRow;
+  /** `null` when the project declares fewer than two workflows. */
+  workflow: PropertyRow | null;
+  /**
+   * The workflow that `frontmatter` names. `null` for a workflow that does not
+   * read, `undefined` while the read is in flight.
+   */
+  liveWorkflow: Workflow | null | undefined;
   /** `null` while the page knows no step to offer and the task holds none. */
   step: PropertyRow | null;
   /** Every task of the project, which the pickers offer. */
@@ -47,18 +54,29 @@ export type TaskProperties = {
  * write of it is in flight, and what a pick sends. Each pick is its own write.
  */
 export function useTaskProperties(options: TaskPropertiesOptions): TaskProperties {
-  const { queryClient, client, tag, id, frontmatter, config, entries, workflow } = options;
-  const { mutate: write } = useMutation(taskWriteOptions(queryClient, client));
+  const { queryClient, client, tag, id, frontmatter, config, entries } = options;
+  const { mutate: write, mutateAsync: writeAsync } = useMutation(taskWriteOptions(queryClient, client));
   const pending = usePendingTaskWrites([tag]);
   const live = applyPendingFrontmatter(frontmatter, pending.writes);
+  // Not under Suspense: a read or a pick can bring a workflow name the loader
+  // did not read, and a new key would suspend the page until its read lands.
+  const { data: workflowRead } = useQuery({
+    ...workflowQuery(client, live.workflow ?? ""),
+    enabled: live.workflow !== undefined,
+  });
+  const liveWorkflow = workflowRead === null ? null : workflowRead?.data;
 
   function busy(key: string): boolean {
     return pending.writes.some((sent) => sent.id === id && key in sent.change);
   }
 
   /** One notice title covers every property, and the row names itself in the muted line. */
+  function taskWrites(writes: readonly TaskWrite[], property: string): TaskWrites {
+    return { id, writes, failure: { title: `${id} was not changed`, line: (error) => pageFailureLine(error, property) } };
+  }
+
   function sendWrites(writes: readonly TaskWrite[], property: string): void {
-    write({ id, writes, failure: { title: `${id} was not changed`, line: (error) => pageFailureLine(error, property) } });
+    write(taskWrites(writes, property));
   }
 
   function send(change: TaskInput, property: string): void {
@@ -84,7 +102,21 @@ export function useTaskProperties(options: TaskPropertiesOptions): TaskPropertie
     sendWrites(statusMoveWrites({ tag, config }, applyPending(entries, pending.writes), moved, value), "Status");
   }
 
-  const steps = stepChoices(workflow);
+  /** The steps belong to the workflow, so a pick clears the step, and gives back the words that name it. */
+  async function pickWorkflow(value: string | null): Promise<string | undefined> {
+    const { step } = live;
+
+    try {
+      await writeAsync(taskWrites([{ id, change: { workflow: value, step: null } }], "Workflow"));
+    } catch {
+      // The factory opened the failure notice.
+      return undefined;
+    }
+
+    return step === undefined ? undefined : `The step ${step} is cleared.`;
+  }
+
+  const steps = stepChoices(liveWorkflow);
 
   return {
     frontmatter: live,
@@ -102,6 +134,16 @@ export function useTaskProperties(options: TaskPropertiesOptions): TaskPropertie
         send({ priority: value }, "Priority");
       },
     },
+    workflow: config.workflows.length < 2
+      ? null
+      : {
+          choices: workflowChoices(config),
+          // A workflow name is a folder name.
+          match: "exact",
+          busy: busy("workflow"),
+          onPick: pickWorkflow,
+        },
+    liveWorkflow,
     step: steps.length === 0 && live.step === undefined
       ? null
       : {

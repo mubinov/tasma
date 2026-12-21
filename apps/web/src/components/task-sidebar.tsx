@@ -176,6 +176,7 @@ export function TaskSidebar(props: TaskSidebarProps): ReactNode {
   const statusId = useId();
   const priorityId = useId();
   const labelsId = useId();
+  const workflowId = useId();
   const stepId = useId();
   const blockedById = useId();
   const parentId = useId();
@@ -186,6 +187,7 @@ export function TaskSidebar(props: TaskSidebarProps): ReactNode {
     asideRef.current?.focus();
   }
 
+  const workflowValue = workflow ?? <None />;
   const stepValue = <StepValue view={view} step={step} />;
 
   return (
@@ -232,7 +234,20 @@ export function TaskSidebar(props: TaskSidebarProps): ReactNode {
           </Field>
         </dl>
         <dl className={NEXT_GROUP_CLASS}>
-          <Field label="Workflow">{workflow ?? <None />}</Field>
+          <Field label="Workflow" labelId={workflowId}>
+            {properties.workflow === null
+              ? workflowValue
+              : (
+                  <PropertyMenu
+                    labelId={workflowId}
+                    value={workflow}
+                    row={properties.workflow}
+                    clearable={false}
+                    trigger={workflowValue}
+                    onFocusLost={focusAside}
+                  />
+                )}
+          </Field>
           <Field label="Step" labelId={stepId}>
             {properties.step === null
               ? stepValue

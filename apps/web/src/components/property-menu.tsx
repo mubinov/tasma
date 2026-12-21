@@ -1,7 +1,9 @@
 import { Menu } from "@base-ui/react/menu";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { groupValue, type PropertyRow } from "../lib/task-properties";
+import { useAfterMenuClose } from "../lib/use-after-menu-close";
 import { useFocusLost } from "../lib/use-focus-lost";
+import { useNoticeStore } from "../store/notices";
 import {
   MENU_RADIO_ITEM_CLASS,
   POPUP_CLASS,
@@ -49,11 +51,36 @@ export function PropertyMenu(props: PropertyMenuProps): ReactNode {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const current = groupValue(value, choices, match);
+  const { afterMenuClose, menuOpened, menuClosed } = useAfterMenuClose();
 
   useFocusLost(triggerRef, onFocusLost, open);
 
+  // Awaited also after an unmount: the announcement goes to the global notice store.
+  async function pick(next: string | null): Promise<void> {
+    const words = await onPick(next);
+    if (words !== undefined) {
+      afterMenuClose(() => {
+        useNoticeStore.getState().announce(words);
+      });
+    }
+  }
+
   return (
-    <Menu.Root highlightItemOnHover={false} open={open} onOpenChange={setOpen}>
+    <Menu.Root
+      highlightItemOnHover={false}
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) {
+          menuOpened();
+        }
+      }}
+      onOpenChangeComplete={(next) => {
+        if (!next) {
+          menuClosed();
+        }
+      }}
+    >
       <Menu.Trigger
         ref={triggerRef}
         id={triggerId}
@@ -71,7 +98,7 @@ export function PropertyMenu(props: PropertyMenuProps): ReactNode {
               value={current}
               onValueChange={(next: string) => {
                 if (next !== current) {
-                  onPick(next === "" ? null : next);
+                  void pick(next === "" ? null : next);
                 }
               }}
             >

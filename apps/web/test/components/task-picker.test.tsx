@@ -1,9 +1,10 @@
 import type { TaskEntry } from "@tasma/protocol";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { TaskPicker } from "../../src/components/task-picker";
+import { useAfterMenuClose } from "../../src/lib/use-after-menu-close";
 import { entry } from "../task-screen-fixtures";
 
 const ENTRIES = [
@@ -148,6 +149,25 @@ describe("the trigger", () => {
     expect(screen.getByRole("dialog", { name: "Blocked by" })).toBeTruthy();
     expect(screen.getByRole("listbox", { name: "Blocked by" })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Blocked by" })).toBe(input());
+  });
+});
+
+describe("a result held until the menus close", () => {
+  it("waits for the close of the picker", async () => {
+    const user = userEvent.setup();
+    parent();
+    await open(user);
+    const show = vi.fn();
+
+    renderHook(() => useAfterMenuClose()).result.current.afterMenuClose(show);
+    expect(show).not.toHaveBeenCalled();
+
+    await user.keyboard("{Escape}");
+
+    await closed();
+    await waitFor(() => {
+      expect(show).toHaveBeenCalledOnce();
+    });
   });
 });
 

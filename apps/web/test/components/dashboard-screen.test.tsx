@@ -11,7 +11,7 @@ import type {
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { CHAT_CLIENT } from "../../src/api/mutations";
+import { CHAT_CLIENT, taskWriteOptions } from "../../src/api/mutations";
 import { daemonKeys } from "../../src/api/queries";
 import { BAND_HEIGHT, BANDED_ROW_CLASS, ROW_CLASS } from "../../src/components/chat-list-item";
 import { ICON_BUTTON_CLASS, SCROLL_TO_TOP_CLASS } from "../../src/components/control-classes";
@@ -64,7 +64,7 @@ import { stubWindowWidth } from "../setup/match-media";
 import { frame } from "../setup/notice-store";
 import { READY } from "../start-agents-fixtures";
 import { CHATS_PATH } from "../task-chats-daemon";
-import { frontmatter, LISTING_PATH, listing, TASK_PATH, task } from "../task-screen-fixtures";
+import { DOCS_WORKFLOW, frontmatter, LISTING_PATH, listing, TASK_PATH, task } from "../task-screen-fixtures";
 import { spoken } from "../update-fixtures";
 
 type Router = Awaited<ReturnType<typeof renderDashboard>>;
@@ -3098,6 +3098,30 @@ describe("the Chat menu", () => {
       await waitFor(() => {
         expect(spoken()).toContain(MOVED);
       });
+    });
+
+    it("reads the workflow of a pending write", async () => {
+      const user = userEvent.setup();
+      const research = DOCS_WORKFLOW.steps.map((step, index) => (index === 0 ? { ...step, name: "research" } : step));
+      const stub = stepDaemon({
+        [MOVE]: heldBack().reply,
+        "/workflows/docs": successReply({ ...DOCS_WORKFLOW, steps: research }),
+      });
+      const router = await renderDashboard(stub, OPEN_PATH);
+      const { queryClient, client } = router.options.context;
+      showIdle(stub);
+      await moveItem(user, "Move to approve");
+      await user.keyboard("{Escape}");
+
+      act(() => {
+        void queryClient.getMutationCache().build(queryClient, taskWriteOptions(queryClient, client)).execute({
+          id: "SAGA-3",
+          writes: [{ id: "SAGA-3", change: { workflow: "docs", step: null } }],
+          failure: { title: "SAGA-3 was not changed", line: () => "" },
+        });
+      });
+
+      expect(await moveItem(user, "Move to publish")).toBeTruthy();
     });
 
     it("completes a task on the last step with the first final status, at the top of its column, with no Restart until the answer", async () => {

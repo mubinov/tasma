@@ -79,6 +79,16 @@ describe("applyPendingFrontmatter", () => {
     expect(overlaid.step).toBe("approve");
   });
 
+  it("lays a workflow over the read one, and removes the step that the same write clears", () => {
+    const overlaid = applyPendingFrontmatter(
+      frontmatter({ workflow: "dev", step: "research" }),
+      [write("SAGA-3", { workflow: "docs", step: null })],
+    );
+
+    expect(overlaid.workflow).toBe("docs");
+    expect("step" in overlaid).toBe(false);
+  });
+
   it("applies the writes in send order, so the last one wins", () => {
     const overlaid = applyPendingFrontmatter(frontmatter(), [
       write("SAGA-3", { status: "Backlog" }, 1),

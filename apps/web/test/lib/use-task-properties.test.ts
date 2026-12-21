@@ -1,15 +1,24 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { createClient, type Config, type Frontmatter, type TaskEntry, type TransportReply } from "@tasma/protocol";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import {
+  createClient,
+  type Config,
+  type Frontmatter,
+  type TaskEntry,
+  type TransportReply,
+  type Workflow,
+} from "@tasma/protocol";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAppQueryClient } from "../../src/api/client";
 import { useTaskProperties } from "../../src/lib/use-task-properties";
-import { stubTransport, successReply } from "../helpers";
+import { heldBack, refusalReply, stubTransport, successReply } from "../helpers";
 
 const TAG = "NOTE";
 
 const TASK_PATH = "/projects/NOTE/tasks/NOTE-3";
+
+const PATCH = `PATCH ${TASK_PATH}`;
 
 const CONFIG: Config = {
   statuses: ["Backlog", "In Progress", "Done"],
@@ -32,9 +41,35 @@ function frontmatter(fields: Partial<Frontmatter> = {}): Frontmatter {
   };
 }
 
-function renderProperties(entries: readonly TaskEntry[] = [], config: Config = CONFIG) {
-  const replies: Record<string, TransportReply> = { [`PATCH ${TASK_PATH}`]: successReply({ id: "NOTE-3" }) };
-  const { transport, requests } = stubTransport(replies);
+const TWO_WORKFLOWS: Config = { ...CONFIG, workflows: ["docs", "dev"] };
+
+function workflow(name: string, steps: readonly string[]): Workflow {
+  return {
+    name,
+    file: `/w/${name}/workflow.yml`,
+    instructions: [],
+    steps: steps.map((step) => ({ name: step, file: `/w/${name}/${step}.md`, owner: "agent" })),
+  };
+}
+
+const DEV = workflow("dev", ["research", "approve"]);
+
+const DOCS = workflow("docs", ["outline", "publish"]);
+
+type Options = {
+  entries?: readonly TaskEntry[];
+  config?: Config;
+  fields?: Partial<Frontmatter>;
+  replies?: Record<string, TransportReply | Promise<TransportReply>>;
+};
+
+function renderProperties({ entries = [], config = CONFIG, fields = {}, replies = {} }: Options = {}) {
+  const { transport, requests } = stubTransport({
+    [PATCH]: successReply({ id: "NOTE-3" }),
+    "/workflows/dev": successReply(DEV),
+    "/workflows/docs": successReply(DOCS),
+    ...replies,
+  });
   const queryClient = createAppQueryClient();
   const client = createClient(transport);
   const wrapper = ({ children }: { children: ReactNode }) =>
@@ -45,10 +80,9 @@ function renderProperties(entries: readonly TaskEntry[] = [], config: Config = C
       client,
       tag: TAG,
       id: "NOTE-3",
-      frontmatter: frontmatter(),
+      frontmatter: frontmatter(fields),
       config,
       entries,
-      workflow: null,
     }),
     { wrapper },
   );
@@ -73,7 +107,7 @@ describe("the Status row", () => {
     const { result, pick, writes } = renderProperties();
 
     await pick(() => {
-      result.current.status.onPick("Done");
+      void result.current.status.onPick("Done");
     });
 
     expect(writes()).toEqual([{ status: "Done", order: 0 }]);
@@ -88,10 +122,10 @@ describe("the Status row", () => {
       frontmatter: frontmatter({ status: "Done", order: 0 }),
       blocked: false,
     };
-    const { result, pick, writes } = renderProperties([stale]);
+    const { result, pick, writes } = renderProperties({ entries: [stale] });
 
     await pick(() => {
-      result.current.status.onPick("Done");
+      void result.current.status.onPick("Done");
     });
 
     expect(writes()).toEqual([{ status: "Done", order: 0 }]);
@@ -104,10 +138,10 @@ describe("the Status row", () => {
       frontmatter: frontmatter({ id: "NOTE-1", status: "Open", order: 500 }),
       blocked: false,
     };
-    const { result, pick, writes } = renderProperties([top], { ...CONFIG, statuses: ["Open", "open", "Done"] });
+    const { result, pick, writes } = renderProperties({ entries: [top], config: { ...CONFIG, statuses: ["Open", "open", "Done"] } });
 
     await pick(() => {
-      result.current.status.onPick("open");
+      void result.current.status.onPick("open");
     });
 
     expect(writes()).toEqual([{ status: "open", order: -500 }]);
@@ -118,10 +152,146 @@ describe("the Status row", () => {
     const { result, pick, writes } = renderProperties();
 
     await pick(() => {
-      result.current.status.onPick(null);
+      void result.current.status.onPick(null);
     });
 
     expect(writes()).toEqual([]);
+  });
+});
+
+describe("the Workflow row", () => {
+  const ON_RESEARCH: Partial<Frontmatter> = { workflow: "dev", step: "research" };
+
+  it.each([
+    { what: "no workflow", workflows: [] },
+    { what: "one workflow", workflows: ["dev"] },
+  ])("is null when the project declares $what", ({ workflows }) => {
+    const { result } = renderProperties({ config: { ...CONFIG, workflows } });
+
+    expect(result.current.workflow).toBeNull();
+  });
+
+  it("offers two workflows in the order of the project, matched as written", () => {
+    const { result } = renderProperties({ config: TWO_WORKFLOWS });
+
+    expect(result.current.workflow).toMatchObject({
+      choices: [{ value: "docs", label: "docs" }, { value: "dev", label: "dev" }],
+      match: "exact",
+      busy: false,
+    });
+  });
+
+  it("sends the workflow with a cleared step, and is busy until the daemon answers", async () => {
+    const write = heldBack();
+    const { result, pick, writes } = renderProperties({
+      config: TWO_WORKFLOWS,
+      replies: { [PATCH]: write.reply },
+    });
+
+    await pick(() => {
+      void result.current.workflow!.onPick("docs");
+    });
+
+    expect(writes()).toEqual([{ workflow: "docs", step: null }]);
+    expect(result.current.workflow!.busy).toBe(true);
+
+    write.answer(successReply({ id: "NOTE-3" }));
+
+    await waitFor(() => {
+      expect(result.current.workflow!.busy).toBe(false);
+    });
+  });
+
+  it("reads the workflow of the pending write, and the stored one after a refusal", async () => {
+    const write = heldBack();
+    const { result, pick } = renderProperties({
+      config: TWO_WORKFLOWS,
+      fields: ON_RESEARCH,
+      replies: { [PATCH]: write.reply },
+    });
+    await waitFor(() => {
+      expect(result.current.liveWorkflow).toEqual(DEV);
+    });
+
+    await pick(() => {
+      void result.current.workflow!.onPick("docs");
+    });
+
+    expect(result.current.liveWorkflow).toEqual(DOCS);
+    expect(result.current.step!.choices.map(({ value }) => value)).toEqual(["outline", "publish"]);
+
+    write.answer(refusalReply(422, { kind: "store", code: "workflow-unknown", message: "refused" }));
+
+    await waitFor(() => {
+      expect(result.current.liveWorkflow).toEqual(DEV);
+    });
+    expect(result.current.frontmatter).toMatchObject(ON_RESEARCH);
+  });
+
+  it("holds null for a workflow that does not read, and undefined while the read is in flight", async () => {
+    const read = heldBack();
+    const { result } = renderProperties({ fields: ON_RESEARCH, replies: { "/workflows/dev": read.reply } });
+    expect(result.current.liveWorkflow).toBeUndefined();
+
+    read.answer(refusalReply(404, { kind: "store", code: "workflow-unknown", message: "gone" }));
+
+    await waitFor(() => {
+      expect(result.current.liveWorkflow).toBeNull();
+    });
+  });
+
+  const REFUSED = refusalReply(422, { kind: "store", code: "workflow-unknown", message: "refused" });
+
+  it.each([
+    { what: "the step it cleared, once the write lands", fields: ON_RESEARCH, reply: undefined, words: "The step research is cleared." },
+    { what: "nothing for a task with no step", fields: { workflow: "dev" }, reply: undefined, words: undefined },
+    { what: "nothing for a refused write", fields: ON_RESEARCH, reply: REFUSED, words: undefined },
+  ])("gives back $what", async ({ fields, reply, words }) => {
+    const { result, pick } = renderProperties({
+      config: TWO_WORKFLOWS,
+      fields,
+      replies: reply === undefined ? {} : { [PATCH]: reply },
+    });
+    let given: unknown = "not settled";
+
+    await pick(() => {
+      void (result.current.workflow!.onPick("docs") as Promise<string | undefined>).then((value) => {
+        given = value;
+      });
+    });
+
+    await waitFor(() => {
+      expect(given).toBe(words);
+    });
+  });
+
+  it("gives back the step it cleared also when another row is picked before the write lands", async () => {
+    const write = heldBack();
+    const { result, pick, writes } = renderProperties({
+      config: TWO_WORKFLOWS,
+      fields: ON_RESEARCH,
+      replies: { [PATCH]: write.reply },
+    });
+    let given: unknown = "not settled";
+
+    await pick(() => {
+      void (result.current.workflow!.onPick("docs") as Promise<string | undefined>).then((value) => {
+        given = value;
+      });
+    });
+    await pick(() => {
+      void result.current.priority.onPick("high");
+    });
+    expect(given).toBe("not settled");
+
+    write.answer(successReply({ id: "NOTE-3" }));
+
+    await waitFor(() => {
+      expect(given).toBe("The step research is cleared.");
+    });
+    await waitFor(() => {
+      expect(writes()).toEqual([{ workflow: "docs", step: null }, { priority: "high" }]);
+    });
   });
 });
 
@@ -156,7 +326,7 @@ describe("the picker rows", () => {
 
   it("hands the pickers the listing it was given", () => {
     const entries: TaskEntry[] = [{ id: "NOTE-1", path: "/n/NOTE-1.md", frontmatter: frontmatter(), blocked: false }];
-    const { result } = renderProperties(entries);
+    const { result } = renderProperties({ entries });
 
     expect(result.current.entries).toBe(entries);
   });

@@ -119,29 +119,30 @@ const NO_STEP_ITEMS: StepItems = { restart: null, move: null };
  * the task allows no second action, so while one is pending only the chat that
  * it replaces has Restart, whatever the reads show: the list can hold the new
  * chat before the answer. A step change must reach the daemon before a start,
- * so while a write of the task is pending no chat has Restart. The move reads
- * the task with its pending writes applied, so a sent move takes it away.
+ * so while a write of the task is pending no chat has Restart. The move and the
+ * workflow read use the task with its pending writes applied, so a sent move
+ * takes the item away.
  */
 function useStepItems(tag: string, task: string, chat: number): StepItems {
   const { client } = route.useRouteContext();
   const taskRead = useQuery(taskQuery(client, tag, task));
-  const workflow = taskRead.data?.data.frontmatter.workflow;
+  const pending = usePendingTaskWrites([tag]);
+  const frontmatter = taskRead.data && applyPendingFrontmatter(taskRead.data.data.frontmatter, pending.writes);
+  const workflow = frontmatter?.workflow;
   const workflowRead = useQuery({ ...workflowQuery(client, workflow ?? ""), enabled: workflow !== undefined });
   const chatsRead = useQuery(taskChatsQuery(client, tag, task));
   const projectRead = useQuery(projectQuery(client, tag));
   const tasksRead = useQuery(tasksQuery(client, tag));
-  const pending = usePendingTaskWrites([tag]);
   const starting = usePendingChatStart(task);
 
   if (starting !== undefined) {
     return { restart: starting.restart === chat ? { step: starting.step, restarting: true } : null, move: null };
   }
-  // Not `data`: a read that fails again keeps the data of the last one.
-  if (!taskRead.isSuccess || !workflowRead.isSuccess || !chatsRead.isSuccess) {
+  // Not `data` alone: a read that fails again keeps the data of the last one.
+  if (frontmatter === undefined || !taskRead.isSuccess || !workflowRead.isSuccess || !chatsRead.isSuccess) {
     return NO_STEP_ITEMS;
   }
 
-  const frontmatter = applyPendingFrontmatter(taskRead.data.data.frontmatter, pending.writes);
   const steps = workflowRead.data?.data;
   const chats = chatsRead.data.data;
   const writing = pending.writes.some((write) => write.id === task);

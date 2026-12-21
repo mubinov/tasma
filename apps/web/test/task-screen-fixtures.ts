@@ -14,6 +14,9 @@ const CONFIG = {
 
 const PROJECT = { tag: "SAGA", name: "Saga", path: "/repos/saga", live: true, config: CONFIG };
 
+/** The project with the workflows `dev` and `docs`. */
+export const TWO_WORKFLOWS_PROJECT = { ...PROJECT, config: { ...CONFIG, workflows: ["dev", "docs"] } };
+
 export const WORKFLOW: Workflow = {
   name: "dev",
   file: "/w/dev/workflow.yml",
@@ -21,6 +24,17 @@ export const WORKFLOW: Workflow = {
   steps: [
     { name: "research", file: "/w/dev/research.md", owner: "agent" },
     { name: "approve", file: "/w/dev/approve.md", owner: "human" },
+  ],
+};
+
+/** Its first step has another name than the first step of `WORKFLOW`. */
+export const DOCS_WORKFLOW: Workflow = {
+  name: "docs",
+  file: "/w/docs/workflow.yml",
+  instructions: [],
+  steps: [
+    { name: "outline", file: "/w/docs/outline.md", owner: "agent" },
+    { name: "publish", file: "/w/docs/publish.md", owner: "human" },
   ],
 };
 

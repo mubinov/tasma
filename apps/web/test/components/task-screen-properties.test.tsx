@@ -1,13 +1,17 @@
 import type { Frontmatter, TaskEntry } from "@tasma/protocol";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { STEP_ACTION_SELECTOR } from "../../src/lib/step-action";
 import { useNoticeStore } from "../../src/store/notices";
 import { useUiStore } from "../../src/store/ui";
 import { heldBack, refusalReply, renderWithRouter, successReply } from "../helpers";
+import { frame } from "../setup/notice-store";
 import {
+  DOCS_WORKFLOW,
   LISTING_PATH,
   TASK_PATH,
+  TWO_WORKFLOWS_PROJECT,
   daemon,
   entry,
   field,
@@ -18,6 +22,7 @@ import {
   task,
   topBar,
 } from "../task-screen-fixtures";
+import { spoken } from "../update-fixtures";
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -194,6 +199,135 @@ describe("editing a property in the sidebar", () => {
       ]);
     });
     expect(control("Status").textContent).toBe("In Progress");
+  });
+
+  describe("the workflow", () => {
+    const CLEARED = "The step research is cleared.";
+
+    /** SAGA-3 on the step `research` of `dev`, in a project that also declares `docs`, with its write held. */
+    function workflowDaemon() {
+      const write = heldBack();
+      const stub = daemon({
+        "/projects/SAGA": successReply(TWO_WORKFLOWS_PROJECT),
+        "/workflows/docs": successReply(DOCS_WORKFLOW),
+        [TASK_PATH]: task({ fields: { workflow: "dev", step: "research" } }),
+      });
+      stub.replies[`PATCH ${TASK_PATH}`] = write.reply;
+
+      return { ...stub, write };
+    }
+
+    function stepAction(): HTMLElement | null {
+      return topBar().querySelector<HTMLElement>(STEP_ACTION_SELECTOR);
+    }
+
+    it("shows the new workflow with no step while its read is in flight, and its steps when the read lands", async () => {
+      const user = userEvent.setup();
+      const read = heldBack();
+      const { transport, requests, replies } = workflowDaemon();
+      replies["/workflows/docs"] = read.reply;
+      await renderWithRouter("/tasks/SAGA/SAGA-3", transport);
+
+      await pick(user, "Workflow", "docs");
+
+      expect(patches(requests)).toEqual([{ path: TASK_PATH, body: { workflow: "docs", step: null } }]);
+      expect(control("Workflow").textContent).toBe("docs…");
+      expect(within(field("Step")).queryByRole("button")).toBeNull();
+      expect(field("Step").textContent).toBe("None");
+      expect(stepAction()).toBeNull();
+
+      await act(async () => {
+        read.answer(successReply(DOCS_WORKFLOW));
+      });
+
+      await waitFor(() => {
+        expect(control("Step").textContent).toBe("None…");
+      });
+      expect(control("Workflow").textContent).toBe("docs…");
+      expect(stepAction()!.getAttribute("aria-disabled")).toBe("true");
+      await user.click(control("Step"));
+      const menu = await screen.findByRole("menu", { name: "Step" });
+      expect(within(menu).getAllByRole("menuitemradio").map((item) => item.textContent))
+        .toEqual(["outline", "publish", "None"]);
+    });
+
+    it("offers the first step of the new workflow and says the cleared step when the write lands", async () => {
+      const user = userEvent.setup();
+      const { transport, replies, write } = workflowDaemon();
+      await renderWithRouter("/tasks/SAGA/SAGA-3", transport);
+
+      await pick(user, "Workflow", "docs");
+      await frame();
+      expect(spoken()).not.toContain(CLEARED);
+
+      replies[TASK_PATH] = task({ fields: { workflow: "docs" } });
+      await act(async () => {
+        write.answer(successReply({ id: "SAGA-3" }));
+      });
+
+      await waitFor(() => {
+        expect(spoken()).toContain(CLEARED);
+      });
+      expect(control("Workflow").textContent).toBe("docs");
+      expect(control("Step").textContent).toBe("None");
+      expect(stepAction()).toBe(screen.getByRole("button", { name: "Start outline" }));
+      expect(stepAction()!.getAttribute("aria-disabled")).not.toBe("true");
+    });
+
+    it("sends nothing for the workflow the task already has", async () => {
+      const user = userEvent.setup();
+      const { transport, requests } = workflowDaemon();
+      await renderWithRouter("/tasks/SAGA/SAGA-3", transport);
+
+      await pick(user, "Workflow", "dev");
+
+      expect(patches(requests)).toEqual([]);
+    });
+
+    it("names Workflow in the refusal notice, shows the stored workflow and step again, and says no cleared step", async () => {
+      const user = userEvent.setup();
+      const { transport, write } = workflowDaemon();
+      await renderWithRouter("/tasks/SAGA/SAGA-3", transport);
+
+      await pick(user, "Workflow", "docs");
+      await act(async () => {
+        write.answer(refusalReply(422, {
+          kind: "store",
+          code: "workflow-unknown",
+          message: "the project does not declare \"docs\"",
+        }));
+      });
+
+      await waitFor(() => {
+        expect(useNoticeStore.getState().notices).toMatchObject([
+          {
+            key: "task-write-failure:SAGA-3",
+            form: "failure",
+            title: "SAGA-3 was not changed",
+            line: "Workflow. The daemon refused the write, so nothing changed on disk. Its own words are below.",
+            words: ["store/workflow-unknown · the project does not declare \"docs\""],
+          },
+        ]);
+      });
+      expect(control("Workflow").textContent).toBe("dev");
+      expect(control("Step").textContent).toBe("research, step 1 of 2, an agent's step");
+      expect(stepAction()).toBe(screen.getByRole("button", { name: "Start research" }));
+      await frame();
+      expect(spoken()).not.toContain(CLEARED);
+    });
+
+    it("keeps focus on the Workflow trigger after a pick", async () => {
+      const user = userEvent.setup();
+      const { transport } = workflowDaemon();
+      await renderWithRouter("/tasks/SAGA/SAGA-3", transport);
+
+      await pick(user, "Workflow", "docs");
+
+      await waitFor(() => {
+        expect(document.activeElement).toBe(control("Workflow"));
+      });
+      expect(screen.getByRole("button", { name: "Workflow docs…" })).toBe(control("Workflow"));
+    });
   });
 
   const STEP_CASES: { case: string; fields: Partial<Frontmatter>; items: string[] | null }[] = [

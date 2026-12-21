@@ -19,8 +19,11 @@ export type PropertyRow = {
   match: PropertyMatch;
   /** A write of this row is in flight. */
   busy: boolean;
-  /** `null` clears the field. */
-  onPick: (value: string | null) => void;
+  /**
+   * `null` clears the field. A promise settles after the write, with the words
+   * to announce, or `undefined` for none. It never rejects.
+   */
+  onPick: (value: string | null) => void | Promise<string | undefined>;
 };
 
 /** What one picker row offers: a pick sends the whole next value. */
@@ -129,10 +132,11 @@ export function sameLabelItem(item: LabelItem, value: LabelItem): boolean {
 }
 
 /**
- * The keys a property control clears. `status` is required, so a write that
- * states it as null is not a removal and the result stays a `Frontmatter`.
+ * The single-value keys that a property control writes, apart from `status`,
+ * which is required: a write that states it as null is not a removal, and the
+ * result stays a `Frontmatter`.
  */
-const CLEARABLE_KEYS = ["priority", "step", "parent"] as const;
+const CLEARABLE_KEYS = ["priority", "workflow", "step", "parent"] as const;
 
 const LIST_KEYS = ["labels", "blocked_by"] as const;
 

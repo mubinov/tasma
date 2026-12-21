@@ -15,7 +15,7 @@ import {
   type RefObject,
 } from "react";
 import { taskDeleteOptions, usePendingChatStart, useStoppedChatStart } from "../api/mutations";
-import { projectQuery, taskChatsQuery, taskQuery, tasksQuery, workflowQuery } from "../api/queries";
+import { projectQuery, taskChatsQuery, taskQuery, tasksQuery } from "../api/queries";
 import { useRefusalNotice } from "../api/refusal-notice";
 import { boardHolds, isFinalStatus, isTopPriority, stepView } from "../lib/board";
 import { formatClock } from "../lib/clock";
@@ -482,20 +482,13 @@ export function TaskScreen(): ReactNode {
   const { frontmatter, body, comments = [] } = task;
   // The heading, the document title and the editor's start text read the disk
   // values; every value a property control writes comes from the overlay below.
-  const { id, title, workflow: workflowName } = frontmatter;
-  // Not under Suspense: a read can bring a workflow name the loader did not
-  // read, and a new key would suspend the page until its read lands.
-  const { data: workflowRead } = useQuery({
-    ...workflowQuery(client, workflowName ?? ""),
-    enabled: workflowName !== undefined,
-  });
+  const { id, title } = frontmatter;
   const lastBoard = useUiStore((state) => state.lastBoard);
   const lastDashboard = useUiStore((state) => state.lastDashboard);
   // Without a Chats address, the back link and Delete lead to the last board
   // shown when it holds this project, else to this project's board, unfiltered.
   const boardSearch = lastBoard !== null && boardHolds(lastBoard.projects, tag) ? lastBoard : { projects: tag };
   const { config } = project;
-  const workflow = workflowRead === null ? null : workflowRead?.data;
   const properties = useTaskProperties({
     queryClient,
     client,
@@ -504,14 +497,13 @@ export function TaskScreen(): ReactNode {
     frontmatter,
     config,
     entries: listing.entries,
-    workflow,
   });
   // The sidebar and the meta line show the same three values, so both read the
   // frontmatter the pending writes leave.
-  const live = properties.frontmatter;
+  const { frontmatter: live, liveWorkflow } = properties;
   const { status, priority } = live;
   const final = isFinalStatus(status, config.final_statuses);
-  const view = stepView(live, final, workflow);
+  const view = stepView(live, final, liveWorkflow);
   const relations = relationRows(live, listing.entries, config.final_statuses);
   const blocking = blockingRows(relations.blockers);
   const barRef = useRef<HTMLDivElement>(null);
@@ -554,7 +546,7 @@ export function TaskScreen(): ReactNode {
   // The start write speaks for its own start, so the list holds back the chat it starts.
   const pendingStart = usePendingChatStart(id);
   const stoppedStart = useStoppedChatStart(id);
-  const stepNow = currentStep(live, workflow);
+  const stepNow = currentStep(live, liveWorkflow);
   useChatAnnouncements({
     chats,
     fetching: chatsFetching,
@@ -564,7 +556,7 @@ export function TaskScreen(): ReactNode {
     quiet: pendingStart !== undefined,
     seen: stoppedStart,
   });
-  const step = actionStep(live, workflow);
+  const step = actionStep(live, liveWorkflow);
   // A pending start or restart keeps the control of its press: the list can hold the new chat before the answer.
   const action: StepAction | null = pendingStart !== undefined
     ? pendingStart.restart === undefined
@@ -691,7 +683,7 @@ export function TaskScreen(): ReactNode {
                         tag={tag}
                         id={id}
                         action={action}
-                        workflowStep={workflow?.steps.find(({ name }) => name === action.step)}
+                        workflowStep={liveWorkflow?.steps.find(({ name }) => name === action.step)}
                         chatShown={action.kind === "open" && action.chat === chat}
                         menuRef={restartOpenerRef}
                         onRestart={(restartStep, restartChat) => {

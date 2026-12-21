@@ -2,6 +2,7 @@ import { Combobox } from "@base-ui/react/combobox";
 import { Field } from "@base-ui/react/field";
 import { useDeferredValue, useId, useRef, useState, type ReactNode } from "react";
 import { CheckIcon, MagnifyingGlassIcon } from "../lib/icons";
+import { useAfterMenuClose } from "../lib/use-after-menu-close";
 import { FIELD_BORDER_CLASS, POPUP_CLASS, POSITIONER_CLASS } from "./control-classes";
 
 // The input keeps DOM focus, so the ring marks the highlighted item; it is
@@ -176,6 +177,8 @@ export function PropertyPicker<Item>(props: PropertyPickerProps<Item>): ReactNod
   const deferredQuery = useDeferredValue(query);
   const highlightedRef = useRef(false);
   const noticeId = useId();
+  // Its close returns focus to its trigger too, so the results of the menus wait for it.
+  const { menuOpened, menuClosed } = useAfterMenuClose();
   const current = join(held?.items ?? items, live, itemKey);
 
   if (held !== null && current !== held.items) {
@@ -201,6 +204,7 @@ export function PropertyPicker<Item>(props: PropertyPickerProps<Item>): ReactNod
       return;
     }
 
+    menuOpened();
     const locked = props.multiple
       ? current.filter((item) => isItemDisabled(item) && props.value.some((value) => isItemEqualToValue(item, value)))
       : [];
@@ -212,6 +216,11 @@ export function PropertyPicker<Item>(props: PropertyPickerProps<Item>): ReactNod
     filteredItems: rows,
     open,
     onOpenChange: changeOpen,
+    onOpenChangeComplete: (next: boolean) => {
+      if (!next) {
+        menuClosed();
+      }
+    },
     inputValue: query,
     onInputValueChange: (next: string, { reason }: Combobox.Root.ChangeEventDetails) => {
       setQuery(next);

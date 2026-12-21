@@ -30,18 +30,21 @@ type SidebarProps = {
   step?: PropertyRow | null;
   status?: Partial<PropertyRow>;
   priority?: Partial<PropertyRow>;
+  workflow?: PropertyRow | null;
   labels?: Partial<PickerRow<readonly string[]>>;
   entries?: TaskEntry[];
 };
 
 function Sidebar(props: SidebarProps): ReactNode {
-  const { fields = {}, step, status = {}, priority = {}, labels = {}, entries = [] } = props;
+  const { fields = {}, step, status = {}, priority = {}, workflow = null, labels = {}, entries = [] } = props;
   const values = frontmatter(fields);
   const view = stepView(values, isFinalStatus(values.status, ["Done"]), WORKFLOW);
   const properties: TaskProperties = {
     frontmatter: values,
     status: row(STATUSES, status),
     priority: row(PRIORITIES, priority),
+    workflow,
+    liveWorkflow: WORKFLOW,
     step: step === undefined
       ? row(stepChoices(WORKFLOW).map((choice) => choice.value), { match: "exact" })
       : step,
@@ -126,6 +129,46 @@ describe("the rows", () => {
 
     expect(control("Status").textContent).toBe("In Progress…");
     expect(control("Priority").textContent).toBe("high");
+  });
+});
+
+describe("the Workflow row", () => {
+  const WORKFLOWS = row(["dev", "docs"], { match: "exact" });
+
+  it.each([
+    { what: "its name", fields: { workflow: "dev" }, text: "dev" },
+    { what: "None for a task with no workflow", fields: {}, text: "None" },
+  ])("is text with no row to offer, and shows $what", ({ fields, text }) => {
+    renderSidebar({ fields, workflow: null });
+
+    expect(within(field("Workflow")).queryByRole("button")).toBeNull();
+    expect(field("Workflow").textContent).toBe(text);
+  });
+
+  it.each([
+    { fields: { workflow: "dev" }, name: "Workflow dev", checked: ["true", "false"] },
+    { fields: {}, name: "Workflow None", checked: ["false", "false"] },
+  ])("is a menu of the workflows named $name", async ({ fields, name, checked }) => {
+    const user = userEvent.setup();
+    renderSidebar({ fields, workflow: WORKFLOWS });
+
+    expect(screen.getByRole("button", { name })).toBe(control("Workflow"));
+    await user.click(control("Workflow"));
+    const items = within(await screen.findByRole("menu", { name: "Workflow" })).getAllByRole("menuitemradio");
+
+    expect(items.map((item) => item.textContent)).toEqual(["dev", "docs"]);
+    expect(items.map((item) => item.getAttribute("aria-checked"))).toEqual(checked);
+  });
+
+  it("moves focus to the sidebar when the menu leaves the page with focus", async () => {
+    const { rerender } = renderSidebar({ fields: { workflow: "dev" }, workflow: WORKFLOWS });
+
+    control("Workflow").focus();
+    rerender({ workflow: null });
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(sidebar());
+    });
   });
 });
 

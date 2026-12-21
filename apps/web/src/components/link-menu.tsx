@@ -2,7 +2,7 @@ import { ContextMenu } from "@base-ui/react/context-menu";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
-import { useEffect, useEffectEvent, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { appAvailable } from "../api/app";
 import { openInBrowser, type Browser } from "../api/browsers";
 import { browsersQuery } from "../api/queries";
@@ -10,6 +10,7 @@ import { tagOf } from "../lib/board";
 import { NO_CONTEXT_SELECT_MARK } from "../lib/context-select";
 import { openFileLink, revealFileLink } from "../lib/file-link";
 import { menuBrowsers } from "../lib/menu-browsers";
+import { useAfterMenuClose } from "../lib/use-after-menu-close";
 import { browserOpenFailure, copyFailure, type CopyKind } from "../lib/write-failure";
 import { reopenNotice, useNoticeStore, type Notice, type ShowNotice } from "../store/notices";
 import { useUiStore } from "../store/ui";
@@ -224,36 +225,7 @@ type LinkContextMenuProps = Omit<ComponentProps<typeof ContextMenu.Trigger>, "ch
  */
 export function LinkContextMenu({ target, children, ...props }: LinkContextMenuProps): ReactNode {
   const [selected, setSelected] = useState<{ text: string; range: Range } | null>(null);
-  const closedRef = useRef(true);
-  // The result of an item waits for the menu to close: focus then returns to the link, and the screen reader reading
-  // the link would cut off an announcement made at the same time. A slow result can land in a later menu of the link.
-  const pendingResultsRef = useRef<(() => void)[]>([]);
-
-  function afterMenuClose(show: () => void): void {
-    if (closedRef.current) {
-      show();
-    } else {
-      pendingResultsRef.current.push(show);
-    }
-  }
-
-  function showPendingResults(): void {
-    closedRef.current = true;
-    const pending = pendingResultsRef.current;
-    pendingResultsRef.current = [];
-    for (const show of pending) {
-      show();
-    }
-  }
-
-  const showPendingAtUnmount = useEffectEvent(showPendingResults);
-
-  useEffect(
-    () => () => {
-      showPendingAtUnmount();
-    },
-    [],
-  );
+  const { afterMenuClose, menuOpened, menuClosed } = useAfterMenuClose();
 
   function fail(notice: Notice): void {
     afterMenuClose(() => {
@@ -312,14 +284,14 @@ export function LinkContextMenu({ target, children, ...props }: LinkContextMenuP
       highlightItemOnHover={false}
       onOpenChange={(open) => {
         if (open) {
-          closedRef.current = false;
+          menuOpened();
         }
       }}
       onOpenChangeComplete={(open) => {
         if (open) {
           return;
         }
-        showPendingResults();
+        menuClosed();
         // A focus move can clear the selection, and Base UI returns focus after this callback, in a microtask.
         requestAnimationFrame(restoreSelection);
       }}
