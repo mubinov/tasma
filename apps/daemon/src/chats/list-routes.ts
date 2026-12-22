@@ -171,8 +171,8 @@ function candidateOf(tag: string, record: ChatRecord, entry: IndexEntry, statefu
 }
 
 function projectCandidateOf(tag: string, record: ProjectChatRecord): ProjectCandidate {
-  const { chat, title, agent, created, seen, inactive, limitResetsAt } = record;
-  const item = { tag, title, chat, agent, created };
+  const { chat, title, agent, created, seen, inactive, limitResetsAt, schedule } = record;
+  const item = { tag, title, chat, agent, created, ...(schedule === undefined ? {} : { schedule }) };
   return { item, text: `${tag}\n${title}`.toLowerCase(), seen, inactive, limitResetsAt };
 }
 

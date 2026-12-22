@@ -315,6 +315,82 @@ describe("readProjectChat, listProjectChats and updateProjectChat", () => {
   });
 });
 
+describe("the schedule of a project chat", () => {
+  const SCHEDULE = { id: 3, name: "Morning inbox", at: "2026-03-04T08:00:00+02:00" };
+
+  /** Chat 1 with `schedule` in its record file as given, and the record of the chat without it. */
+  async function withStored(schedule: unknown) {
+    const root = await tempRoot();
+    const created = await createProjectChat(options(root), PROJECT_CHAT_INPUT);
+    const stored = JSON.parse(await read(recordFile(root, 1))) as Record<string, unknown>;
+    await writeFile(recordFile(root, 1), JSON.stringify({ ...stored, schedule }));
+    return { root, created };
+  }
+
+  it("is stored by the create, and is the same in the read and the list", async () => {
+    const root = await tempRoot();
+
+    const created = await createProjectChat(options(root), { ...PROJECT_CHAT_INPUT, schedule: SCHEDULE });
+
+    expect(created).toEqual({ chat: 1, ...PROJECT_CHAT_INPUT, created: created.created, schedule: SCHEDULE });
+    expect(JSON.parse(await read(recordFile(root, 1)))).toHaveProperty("schedule", SCHEDULE);
+    await expect(readProjectChat(options(root), 1)).resolves.toEqual(created);
+    expect(await listProjectChats(options(root))).toEqual({ chats: [created], diagnostics: [] });
+  });
+
+  it("is no key of the file and the record when the input has none", async () => {
+    const root = await tempRoot();
+
+    const created = await createProjectChat(options(root), PROJECT_CHAT_INPUT);
+
+    expect(created).not.toHaveProperty("schedule");
+    expect(JSON.parse(await read(recordFile(root, 1)))).not.toHaveProperty("schedule");
+    expect(await readProjectChat(options(root), 1)).not.toHaveProperty("schedule");
+  });
+
+  it("stays when another field changes", async () => {
+    const root = await tempRoot();
+    const created = await createProjectChat(options(root), { ...PROJECT_CHAT_INPUT, schedule: SCHEDULE });
+
+    const updated = await updateProjectChat(options(root), 1, { seen: 2 });
+
+    expect(updated).toEqual({ ...created, seen: 2 });
+    await expect(readProjectChat(options(root), 1)).resolves.toEqual(updated);
+  });
+
+  it.each([
+    ["text", "Morning inbox"],
+    ["null", null],
+    ["a list", [SCHEDULE]],
+    ["an object with an id of 0", { ...SCHEDULE, id: 0 }],
+    ["an object with a fraction as the id", { ...SCHEDULE, id: 1.5 }],
+    ["an object with text as the id", { ...SCHEDULE, id: "3" }],
+    ["an object with an empty name", { ...SCHEDULE, name: "" }],
+    ["an object with no name", { ...SCHEDULE, name: undefined }],
+    ["an object with a time with no UTC offset", { ...SCHEDULE, at: "2026-03-04T08:00:00" }],
+    ["an object with no time", { ...SCHEDULE, at: undefined }],
+  ])("is left out with no finding when the stored value is %s", async (_name, value) => {
+    const { root, created } = await withStored(value);
+
+    const record = await readProjectChat(options(root), 1);
+
+    expect(record).toEqual(created);
+    expect(record).not.toHaveProperty("schedule");
+    expect(await listProjectChats(options(root))).toEqual({ chats: [created], diagnostics: [] });
+  });
+
+  it("gives no unknown key of the stored value, and an update of another field keeps that key in the file", async () => {
+    const stored = { ...SCHEDULE, later: { kept: true } };
+    const { root, created } = await withStored(stored);
+
+    await expect(readProjectChat(options(root), 1)).resolves.toEqual({ ...created, schedule: SCHEDULE });
+    const updated = await updateProjectChat(options(root), 1, { seen: 2 });
+
+    expect(updated).toEqual({ ...created, seen: 2, schedule: SCHEDULE });
+    expect(JSON.parse(await read(recordFile(root, 1)))).toHaveProperty("schedule", stored);
+  });
+});
+
 describe("a project chat record with a bad title", () => {
   it.each([
     ["no title", (stored: Record<string, unknown>) => ({ ...stored, title: undefined })],

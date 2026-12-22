@@ -37,7 +37,13 @@ export {
   readProjectChat,
   updateProjectChat,
 } from "./project-chat.js";
-export type { ProjectChatChange, ProjectChatInput, ProjectChatList, ProjectChatRecord } from "./project-chat.js";
+export type {
+  ProjectChatChange,
+  ProjectChatInput,
+  ProjectChatList,
+  ProjectChatRecord,
+  ProjectChatSchedule,
+} from "./project-chat.js";
 export { discoverProjects, readProjectDeclaration } from "./projects.js";
 export { createProject, pathMissing, readProject, removeProject, updateProject } from "./registry.js";
 export { renameProject } from "./rename.js";

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { isTimestamp } from "../format/schema.js";
+import { isRecord } from "../format/values.js";
 import { entryAt } from "./atomic.js";
 import {
   applyChange,
@@ -24,6 +25,15 @@ import { type ProjectPaths, projectChatsPath, projectPaths } from "./paths.js";
 import { checkChatDirectories, checkChatsDirectory, now, openProjectDirectory } from "./store.js";
 import type { ProjectOptions, StoreDiagnostic } from "./types.js";
 
+/** The schedule that started a chat of a project. */
+export type ProjectChatSchedule = {
+  id: number;
+  /** The name of the schedule at the time of the run. */
+  name: string;
+  /** The run time of the schedule, not the time of the start of the chat. */
+  at: string;
+};
+
 /**
  * One chat of a project that belongs to no task. `chat` comes from the path and
  * the record holds no tag, so a rename of the project rewrites nothing in the
@@ -38,12 +48,14 @@ export type ProjectChatRecord = {
    * reset time is not an ISO 8601 timestamp with a UTC offset.
    */
   limitResetsAt?: string;
+  /** Absent when no schedule started the chat, or when the stored value is damaged. */
+  schedule?: ProjectChatSchedule;
 } & SharedFields;
 
 /** `null` of `limitResetsAt` removes it. */
 export type ProjectChatChange = ChatChange & { title?: string; limitResetsAt?: string | null };
 
-export type ProjectChatInput = { title: string; agent: ChatAgent; folder: string };
+export type ProjectChatInput = { title: string; agent: ChatAgent; folder: string; schedule?: ProjectChatSchedule };
 
 export type ProjectChatList = { chats: ProjectChatRecord[]; diagnostics: StoreDiagnostic[] };
 
@@ -54,9 +66,18 @@ export const projectInputFault: InputRule = (value) => {
   return sharedInputFault(value);
 };
 
+function scheduleOf(stored: unknown): ProjectChatSchedule | undefined {
+  if (!isRecord(stored)) return undefined;
+  const { id, name, at } = stored;
+  if (!Number.isSafeInteger(id) || (id as number) < 1 || !isText(name) || !isTimestamp(at)) return undefined;
+  return { id: id as number, name, at: at as string };
+}
+
 function recordOf(chat: number, stored: Record<string, unknown>): ProjectChatRecord {
   const record: ProjectChatRecord = { chat, title: stored.title as string, ...sharedFieldsOf(stored) };
   if (isTimestamp(stored.limitResetsAt)) record.limitResetsAt = stored.limitResetsAt as string;
+  const schedule = scheduleOf(stored.schedule);
+  if (schedule !== undefined) record.schedule = schedule;
   return record;
 }
 
@@ -87,7 +108,8 @@ export async function createProjectChat(options: ProjectOptions, input: ProjectC
   const fault = projectInputFault(input);
   if (fault !== undefined) fail("field-required", fault);
   await makeChatDirectories(paths, projectChats, SUBJECT);
-  const stored = { title: input.title, agent: input.agent, folder: input.folder, created: now() };
+  const { title, agent, folder, schedule } = input;
+  const stored = { title, agent, folder, created: now(), ...(schedule === undefined ? {} : { schedule }) };
   return { chat: await writeNewChat(projectChats, stored), ...stored };
 }
 

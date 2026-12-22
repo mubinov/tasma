@@ -101,6 +101,15 @@ export type Chat = {
   stateSeq: number;
 } & ChatStatus;
 
+/** The schedule that started a chat of a project. */
+export type ProjectChatSchedule = {
+  id: number;
+  /** The name of the schedule at the time of the run. */
+  name: string;
+  /** The run time of the schedule, not the time of the start of the chat. */
+  at: string;
+};
+
 /** A chat of a project, with no task and no step. */
 export type ProjectChat = {
   chat: number;
@@ -111,6 +120,8 @@ export type ProjectChat = {
    * reset time is not an ISO 8601 timestamp with a UTC offset.
    */
   limitResetsAt?: string;
+  /** Absent when no schedule started the chat, or when the stored value is damaged. */
+  schedule?: ProjectChatSchedule;
 }
 & Pick<Chat, "agent" | "folder" | "created" | "session" | "options" | "seen" | "inactive" | "seq" | "stateSeq">
 & ChatStatus;
@@ -146,6 +157,8 @@ export type ProjectChatListItem = {
   chat: number;
   agent: ChatAgent;
   created: string;
+  /** As `schedule` of `ProjectChat`. */
+  schedule?: ProjectChatSchedule;
   /** Only when the chat has a mark. */
   status?: ChatStatus;
   /** Only with a `status`, and only while `chatBusy` is true of the chat. */

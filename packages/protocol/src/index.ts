@@ -63,6 +63,7 @@ export type {
   PermissionAnswer,
   ProjectChat,
   ProjectChatListItem,
+  ProjectChatSchedule,
   ProjectChatStart,
   ProjectChatStartInput,
   QuestionAnswer,
