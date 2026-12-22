@@ -114,7 +114,7 @@ type LiveChatBase<C extends Chat | ProjectChat> = {
   /**
    * The text and the files of each `user` event after the last answer of the
    * agent, in log order. Once the chat has an answer, a cancelled turn end
-   * clears them too.
+   * clears them too. A command that the agent refused is not in it.
    */
   readonly unanswered: readonly UnsentMessage[];
   /** The current value of each select option of the last option list of the log, by option id. */
@@ -309,7 +309,7 @@ function isAnswer(event: ChatEvent): boolean {
       return true;
     case "update": {
       const update: unknown = event.update;
-      return isRecord(update) && WORK_UPDATES.has(update.sessionUpdate);
+      return event.opening !== true && isRecord(update) && WORK_UPDATES.has(update.sessionUpdate);
     }
     default:
       return false;
@@ -345,6 +345,10 @@ function trackAnswers(answers: Answers, event: ChatEvent): void {
     // A cancel takes the messages of its turn back. A chat with no answer keeps
     // them: only such a chat gets a new session, which needs every message.
     answers.unanswered = [];
+  } else if (event.kind === "failed" && typeof event.unsent === "number") {
+    // The refused command in a later prompt would make the agent refuse that prompt too.
+    const command = answers.unanswered.length - 1 - event.unsent;
+    answers.unanswered = answers.unanswered.filter((_message, index) => index !== command);
   }
 }
 

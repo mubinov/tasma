@@ -65,7 +65,11 @@ const CODEX_SESSION_VARIABLES = [
  * The options of `claude-agent-acp`. An ACP client sets them for the adapter,
  * and the commands of its agent inherit them.
  */
-const CLAUDE_ACP_OPTIONS = ["CLAUDE_AGENT_LOGS", "CLAUDE_AGENT_ACP_EXPERIMENTAL_V2"] as const;
+const CLAUDE_ACP_OPTIONS = [
+  "CLAUDE_AGENT_LOGS",
+  "CLAUDE_AGENT_ACP_PROTOCOL",
+  "CLAUDE_AGENT_ACP_IDLE_COMPACT_DELAY_MS",
+] as const;
 
 /** Each variable that `childEnv` removes. */
 export const REMOVED_VARIABLES: readonly string[] = [

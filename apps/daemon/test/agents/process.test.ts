@@ -9,7 +9,8 @@ describe("childEnv", () => {
       "CODEX_SANDBOX",
       "CODEX_MANAGED_BY_NPM",
       "CLAUDE_AGENT_LOGS",
-      "CLAUDE_AGENT_ACP_EXPERIMENTAL_V2",
+      "CLAUDE_AGENT_ACP_PROTOCOL",
+      "CLAUDE_AGENT_ACP_IDLE_COMPACT_DELAY_MS",
     ]));
 
     expect(childEnv({ ...SESSION_ENV, HOME: "/home/alice" }, ["/usr/bin"])).toEqual({

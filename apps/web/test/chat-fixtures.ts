@@ -1,6 +1,6 @@
 import type { AcpObject, ChatEntry, ChatEvent, ChatFile } from "@tasma/protocol";
 
-// Chat logs with the shapes that claude-agent-acp 0.89.1 sends to the daemon.
+// Chat logs with the shapes that claude-agent-acp 0.117.1 sends to the daemon.
 // The adapter streams each tool use: a `tool_call` with the empty input, an
 // update for each complete top-level field but the last, the whole input with
 // the content, the result, and the update of the PostToolUse hook.

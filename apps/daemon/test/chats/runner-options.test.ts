@@ -16,6 +16,7 @@ import {
   modelOption,
   modeOption,
   SESSION,
+  text,
 } from "../agents/fake-agent.js";
 import type { Script } from "../agents/fake-agent.js";
 import {
@@ -493,6 +494,131 @@ describe("the start mode of a new session", () => {
     expect(seen).toEqual(["mode=auto", `prompt ${START.text}`]);
     expect(errors).toEqual(['tasma-daemon: chat 1 of ALPHA-1: the agent refused "auto" for "mode": auto needs another model\n']);
     await expect(readFile(defaultsFile(root))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});
+
+describe("a new session that opens in auto", () => {
+  const AUTO = [modeOption("auto"), modelOption()];
+
+  /**
+   * Acts as the adapter of Claude for a model without Auto: a session in
+   * `auto` changes to `acceptEdits` with a notice in the answer text.
+   */
+  const withoutAuto: Script["setConfigOption"] = async (params, fake) => {
+    const mode = fake.configOptions.find((option) => option.id === "mode");
+    if (params.configId === "model" && mode?.currentValue === "auto") {
+      await actAsAdapter({ ...params, configId: "mode", value: "acceptEdits" }, fake);
+      await fake.update(text("Auto mode unavailable"));
+    }
+    return actAsAdapter(params, fake);
+  };
+
+  it("gets a saved Manual before a saved model, so the agent sends no notice about Auto", async () => {
+    const { script, seen } = recording({ configOptions: AUTO, setConfigOption: withoutAuto });
+    const { runner, root } = await world({ script });
+    await plantDefaults(root, { claude: { mode: "default", model: "large" } });
+
+    const live = await runner.start(START);
+
+    expect(await logUntil(live, "turn-end")).toEqual([
+      USER,
+      optionsUpdate(AUTO),
+      modeUpdate("default"),
+      optionsUpdate([modeOption(), modelOption()]),
+      optionsUpdate([modeOption(), modelOption("large")]),
+      TURN_END,
+    ]);
+    expect(seen).toEqual(["mode=default", "model=large", `prompt ${START.text}`]);
+  });
+
+  it("gets Manual when the defaults file cannot be used", async () => {
+    const { script, seen } = recording({ configOptions: AUTO });
+    const { runner, root } = await world({ script });
+    await writeFile(defaultsFile(root), "{ mode");
+
+    const live = await runner.start(START);
+    await logUntil(live, "turn-end");
+
+    expect(seen).toEqual(["mode=default", `prompt ${START.text}`]);
+  });
+
+  it("sends the first message also when a notice comes before the prompt and a second message joins the start", async () => {
+    const held = gate();
+    const { script, seen } = recording({
+      configOptions: AUTO,
+      async setConfigOption(params, fake) {
+        const answer = await withoutAuto(params, fake);
+        await held.opened;
+        return answer;
+      },
+    });
+    const { runner, root } = await world({ script });
+    await plantDefaults(root, { claude: { model: "large" } });
+    const live = await runner.start(START);
+    const notice: ChatEvent = { kind: "update", update: { ...text("Auto mode unavailable"), filtered: true }, opening: true };
+    await until(() => live.chat.seq === 4, "the notice is in the log");
+    expect((await logOf(live)).at(-1)).toEqual(notice);
+
+    await runner.message(live, NEXT);
+    held.open();
+    await logUntil(live, "turn-end");
+
+    expect(seen).toEqual(["model=large", `prompt ${START.text}\n\n${NEXT.text}`]);
+  });
+
+  /** A chat with no answer and no agent process, whose agent has no session of the failed start. */
+  async function neverAnswered(newSession?: Script["newSession"]) {
+    const { script, seen } = recording({
+      configOptions: AUTO,
+      setConfigOption: withoutAuto,
+      newSession: async (params, fake) =>
+        (await (setup.processes.length > 1 ? newSession?.(params, fake) : undefined))
+        ?? { sessionId: SESSION, configOptions: fake.configOptions },
+      resume: () => Promise.reject(RequestError.resourceNotFound(SESSION)),
+      async prompt() {
+        if (setup.processes.length === 1) throw RequestError.internalError();
+        return { stopReason: "end_turn" };
+      },
+    });
+    const setup = await world({ script });
+    const live = await setup.runner.start(START);
+    await logUntil(live, "failed");
+    seen.length = 0;
+    return { ...setup, live, seen };
+  }
+
+  it("sends every message when a second pick gives a notice before the prompt of a message that joined the start", async () => {
+    const held = gate();
+    const { runner, live, seen } = await neverAnswered(async (_params, fake) => {
+      await held.opened;
+      return { sessionId: SESSION, configOptions: fake.configOptions };
+    });
+
+    const picks = [
+      runner.setOption(live, { configId: "mode", value: "auto", client: "web" }),
+      runner.setOption(live, { configId: "model", value: "large", client: "web" }),
+    ];
+    await until(() => runner.running(live) !== undefined, "the first pick starts the agent");
+    const joined = runner.message(live, NEXT);
+    held.open();
+    await Promise.all([...picks, joined]);
+    await logUntil(live, "turn-end");
+
+    expect(seen).toEqual(["mode=auto", "model=large", `prompt ${START.text}\n\n${NEXT.text}`]);
+  });
+
+  it("takes a notice of a pick for no answer while the session has had no prompt", async () => {
+    const { runner, live, seen } = await neverAnswered();
+    await runner.setOption(live, { configId: "mode", value: "auto", client: "web" });
+
+    await runner.setOption(live, { configId: "model", value: "large", client: "web" });
+
+    expect((await logOf(live)).filter((event) => event.kind === "update" && event.opening === true)).toHaveLength(1);
+    expect([live.answered, live.unanswered]).toEqual([false, [{ text: START.text }]]);
+    await runner.stop(live);
+    await runner.message(live, NEXT);
+    await logUntil(live, "turn-end");
+    expect(seen.at(-1)).toBe(`prompt ${START.text}\n\n${NEXT.text}`);
   });
 });
 
@@ -1037,6 +1163,19 @@ describe("the options of a resumed session", () => {
     expect(processes[0]?.resumes).toHaveLength(1);
     expect(processes[0]?.configSets).toEqual([]);
     expect(errors).toEqual([]);
+  });
+
+  it.each([
+    ["that the agent does not offer", "fast"],
+    ["that is hidden", "plan"],
+  ])("take Manual for a logged mode %s, when the session opens in auto", async (_case, logged) => {
+    const { script, seen } = recording({ configOptions: [modeOption("auto"), modelOption()] });
+    const { runner, live } = await resumable({ script }, [modeOption(logged), modelOption()]);
+
+    await runner.message(live, NEXT);
+    await logUntil(live, "turn-end");
+
+    expect(seen).toEqual(["mode=default", `prompt ${NEXT.text}`]);
   });
 
   it("set the logged effort after the logged model, when only the logged model offers that effort", async () => {

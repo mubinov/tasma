@@ -32,7 +32,7 @@ import type {
   ProjectChat,
   QuestionAnswer,
 } from "@tasma/protocol";
-import { AgentClosed, connectAgent, errorReason, SessionNotFound, spawnAgent } from "../agents/acp.js";
+import { AgentClosed, connectAgent, errorReason, isInvalidRequest, SessionNotFound, spawnAgent } from "../agents/acp.js";
 import type { AgentConnection, AgentEnd, AgentHandlers, AgentProcess, AgentSession } from "../agents/acp.js";
 import { cannotRun } from "../agents/adapter.js";
 import type {
@@ -64,7 +64,7 @@ import {
 import type { IdleLimit, IdleTimer } from "./idle.js";
 import { createOptionRefresh } from "./option-refresh.js";
 import { foldOptions } from "./option-list.js";
-import { applyPlan, isHidden, offering, optionFiles, optionsEvent, valueToSend } from "./options.js";
+import { applyPlan, isHidden, offering, optionFiles, optionsEvent, resumedValues, valueToSend } from "./options.js";
 import type { IncomingFile } from "./files.js";
 import { buildPrompt, PROMPT_BUDGET } from "./prompt.js";
 import type { Prompt, UnsentMessage } from "./prompt.js";
@@ -86,8 +86,8 @@ const END_GRACE_MS = 10_000;
  */
 const CLOSE_LIMIT_MS = 1000;
 
-/** The kinds of update that show an own turn. */
-const OWN_TURN_OUTPUT: ReadonlySet<unknown> = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call"]);
+/** The kinds of update that show an own turn when no turn of a message runs. */
+const AGENT_OUTPUT: ReadonlySet<unknown> = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call"]);
 
 export class ChatStartRefusal extends Error {
   readonly code: "agent-not-supported" | "project-has-no-folder" | "option-refused";
@@ -371,6 +371,10 @@ type Run = RunningChat & {
    * agent, in log order. A new session takes every message.
    */
   unsent: Unsent[];
+  /** The messages of `unsent` at the start of the last build of a prompt of a turn. The first one starts the prompt. */
+  built: readonly Unsent[];
+  /** Set when the first prompt of the run goes to the agent. Output before it answers no message. */
+  prompted: boolean;
   /** The steers of the run whose answer has not come, from their message on. */
   steering: Set<Promise<void>>;
   /** Resolves once the last steer of the run is sent or dropped. The next steer makes its blocks after it. */
@@ -509,6 +513,8 @@ function newRun(live: AnyLiveChat): Run {
     settingOption: false,
     commandPrompt: false,
     unsent: [],
+    built: [],
+    prompted: false,
     steering: new Set(),
     steerSent: Promise.resolve(),
     sentTexts: [],
@@ -770,26 +776,41 @@ export function createChatRunner(options: {
     if (known === undefined || newTime) writeLimit(run, signal);
   }
 
-  /** `limit` is written before the failure when the run has no limit. */
-  async function fail(run: Run, reason: string, limit?: ChatLimit): Promise<void> {
+  /**
+   * `limit` is written before the failure when the run has no limit. `unsent`
+   * is the field of the `failed` event.
+   */
+  async function fail(run: Run, reason: string, limit?: ChatLimit, unsent?: number): Promise<void> {
     if (run.quiet) return;
     silence(run, couldNotRun(run.live, reason));
     if (limit !== undefined) {
       agentLimits?.noteLimit(run.live.chat.agent, limit);
       if (run.limit === undefined) writeLimit(run, limit);
     }
-    await append(run, { kind: "failed", reason });
+    await append(run, { kind: "failed", reason, ...(unsent === undefined ? {} : { unsent }) });
     await endAgent(run);
   }
 
   /**
    * After `AgentClosed` the process can still run, for example when the SDK
    * closed the connection at a message over its size limit, so it is ended.
-   * Its exit fails the run. Only a run with a process sends requests.
+   * Its exit fails the run. Only a run with a process sends requests. A refused
+   * command does not go to the agent again, and the messages that came after it
+   * in its prompt go back to `unsent`.
    */
   function failWith(run: Run, error: unknown): Promise<void> {
     if (error instanceof AgentClosed) return run.process!.end();
-    return fail(run, errorReason(run.adapter!, error), run.limitWatch?.failure(error));
+    const refusedCommand = run.commandPrompt && run.adapter!.refusesCommands === true && isInvalidRequest(error);
+    if (refusedCommand) {
+      const [, ...others] = run.built;
+      run.unsent = [...others.filter((one) => !run.unsent.includes(one)), ...run.unsent];
+    }
+    return fail(
+      run,
+      errorReason(run.adapter!, error),
+      run.limitWatch?.failure(error),
+      refusedCommand ? run.unsent.length : undefined,
+    );
   }
 
   /** Sends one request to the agent. A failure of it fails the run, and gives undefined. */
@@ -843,6 +864,7 @@ export function createChatRunner(options: {
   /** The prompt of the first messages of `messages` that fit in the budget, in the current place of the chat. */
   function promptOf(run: Run, messages: readonly Unsent[], note?: string): Promise<Prompt> {
     const { live } = run;
+    if (run.building) run.built = messages;
     return buildPrompt(messages, note, {
       options: { project: live.tag, root },
       task: isProjectChat(live) ? undefined : live.chat.task,
@@ -852,6 +874,7 @@ export function createChatRunner(options: {
   }
 
   function rememberPrompt(run: Run, prompt: Prompt): void {
+    run.prompted = true;
     const [first] = prompt.blocks;
     if (isProjectChat(run.live) && first?.type === "text") run.sentTexts.push(normalTitleText(first.text));
   }
@@ -1002,11 +1025,12 @@ export function createChatRunner(options: {
         if (folded !== run.options) learn(run.live.chat.agent, folded);
         run.options = folded;
         const ownTurnPossible = !run.turning && run.background?.ownTurnEnded !== undefined;
-        if (ownTurnPossible && !run.settingOption && OWN_TURN_OUTPUT.has(update.sessionUpdate)) {
+        if (ownTurnPossible && !run.settingOption && AGENT_OUTPUT.has(update.sessionUpdate)) {
           run.outputs += 1;
           if (!run.ownTurnStopped) void setBackground(run, run.job, true);
         }
-        void append(run, { kind: "update", update: adapter.filterUpdate(update) });
+        const opening = !run.prompted && AGENT_OUTPUT.has(update.sessionUpdate);
+        void append(run, { kind: "update", update: adapter.filterUpdate(update), ...(opening ? { opening } : {}) });
         if (isProjectChat(run.live)) {
           const raw = agentTitle(update);
           if (raw !== undefined && !isFallbackTitle(raw, run.sentTexts)) {
@@ -1194,7 +1218,12 @@ export function createChatRunner(options: {
     }
     if (run.options.length > 0) await append(run, optionsEvent(run.options));
     const defaults = created && run.options.length > 0 ? await files.defaultsOf(agent, run.options) : {};
-    const plan = applyPlan(run.options, { defaults, logged, chosen: live.chat.options ?? {}, waiting: run.waiting });
+    const plan = applyPlan(agent, run.options, {
+      defaults,
+      logged: resumedValues(agent, run.options, logged),
+      chosen: live.chat.options ?? {},
+      waiting: run.waiting,
+    });
 
     const answers: PickAnswer[] = [];
     for (const { configId, picks, values } of plan) {

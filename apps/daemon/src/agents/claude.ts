@@ -8,6 +8,7 @@ import type { AgentAdapter, AgentEnv } from "./adapter.js";
 import { FILE_LINK_RULE } from "./chat-rules.js";
 import { CLAUDE_BACKGROUND_RULE, claudeBackground } from "./claude-background.js";
 import { claudeLimits } from "./claude-limit.js";
+import { serveClaude } from "./claude-serve.js";
 import {
   adapterLaunch,
   childEnv,
@@ -23,7 +24,20 @@ import {
 import type { AgentHost } from "./process.js";
 import { projectChatContext } from "./project-chat.js";
 
-const ADAPTER_ENTRY = "@agentclientprotocol/claude-agent-acp/dist/index.js";
+/** The `exports` of the package do not name its entry file, which is `ADAPTER_ENTRY` beside this `package.json`. */
+const ADAPTER_PACKAGE = "@agentclientprotocol/claude-agent-acp/package.json";
+
+const ADAPTER_ENTRY = "dist/index.js";
+
+/** The largest delay that the adapter accepts, 24 days, so that it never compacts an idle chat by itself. */
+const IDLE_COMPACT_DELAY_MS = "2147483647";
+
+/**
+ * Stops the adapter from starting Remote Control with a session, which the
+ * settings of the user can ask for. The option `settings` of the Agent SDK would
+ * do the same, but a Claude Code older than 2.1.328 does not start with it.
+ */
+const NO_REMOTE_CONTROL = { extraArgs: { settings: JSON.stringify({ remoteControlAtStartup: false }) } };
 
 /** The largest `_meta.claudeCode.toolResponse` an update keeps, in bytes of JSON. */
 const TOOL_RESPONSE_LIMIT = 8 * 1024;
@@ -93,11 +107,17 @@ export function createClaudeAdapter(
   const { host = thisHost(), commandTimeoutMs = COMMAND_TIMEOUT_MS, lsof, lsofTimeoutMs } = options;
   return {
     agent: "claude",
-    sessionMeta: { systemPrompt: { append: `${CLAUDE_BACKGROUND_RULE}\n\n${FILE_LINK_RULE}` } },
+    sessionMeta: {
+      claudeCode: { options: NO_REMOTE_CONTROL },
+      systemPrompt: { append: `${CLAUDE_BACKGROUND_RULE}\n\n${FILE_LINK_RULE}` },
+    },
     projectSessionMeta: (tag) => ({
+      claudeCode: { options: NO_REMOTE_CONTROL },
       systemPrompt: { append: `${CLAUDE_BACKGROUND_RULE}\n\n${FILE_LINK_RULE}\n\n${projectChatContext(tag)}` },
     }),
-    optionsSessionMeta: { claudeCode: { options: { persistSession: false, settingSources: ["user"] } } },
+    optionsSessionMeta: {
+      claudeCode: { options: { persistSession: false, settingSources: ["user"], ...NO_REMOTE_CONTROL } },
+    },
     backgroundCommands: (log) => claudeBackground({ log, lsof, timeoutMs: lsofTimeoutMs }),
     limits: () => claudeLimits(),
     notLoggedIn: 'Claude is not logged in. Run "claude /login" in a terminal.',
@@ -107,17 +127,22 @@ export function createClaudeAdapter(
       const path = childPath(env.PATH);
       const claude = findBinary(path, "claude");
       if (claude === undefined) return { missing: "Claude Code is not installed" };
-      return adapterLaunch(host, "claude", ADAPTER_ENTRY, { ...childEnv(env, path), CLAUDE_CODE_EXECUTABLE: claude });
+      const entryHost: AgentHost = {
+        ...host,
+        resolve: (specifier) => new URL(ADAPTER_ENTRY, host.resolve(specifier)).href,
+      };
+      return adapterLaunch(entryHost, "claude", ADAPTER_PACKAGE, {
+        ...childEnv(env, path),
+        CLAUDE_CODE_EXECUTABLE: claude,
+        CLAUDE_AGENT_ACP_IDLE_COMPACT_DELAY_MS: IDLE_COMPACT_DELAY_MS,
+      });
     },
     loggedIn: (env, signal) => loggedIn(env, signal, commandTimeoutMs),
     skillFiles,
     skillListed: (env, signal) => skillListed(env, signal, commandTimeoutMs),
     skillsAgent: "claude-code",
-    async serve() {
-      // A literal, so that the build keeps it as an external import and
-      // `bun build --compile` puts the adapter into the binary.
-      await import("@agentclientprotocol/claude-agent-acp/dist/index.js");
-    },
+    serve: serveClaude,
+    refusesCommands: true,
     filterUpdate,
   };
 }

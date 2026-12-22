@@ -29,6 +29,9 @@ import { answerText, CODE_WORD, filesMessage, lastNonUpdate, runs, TURN_MS, turn
 
 const PING = "Reply with the single word: pong";
 
+/** The output and the exit of a terminal in the `_meta` of a tool call update. */
+type TerminalMeta = { terminal_output?: { data?: string }; terminal_exit?: { exit_code?: number | null } };
+
 function token(): string {
   const value = process.env.CLAUDE_CODE_OAUTH_TOKEN;
   if (!value) throw new Error("set CLAUDE_CODE_OAUTH_TOKEN to a token from `claude setup-token`");
@@ -212,6 +215,38 @@ describe.skipIf(process.env.TASMA_REAL_CLAUDE !== "1")("a chat with the real Cla
     expect(answerText(log.slice(user)).toLowerCase()).toContain("lantern");
     expect(seen.some((message) => "result" in message && (message.result as { outcome?: unknown }).outcome === "injected"))
       .toBe(true);
+  }, 2 * TURN_MS);
+
+  it("reads a message after the foreground command that runs, which ends with its whole output", async () => {
+    // The wait of -W, longer than any answer of this machine, makes the command line one of its own.
+    const foreground = `ping -c 12 -W ${String(1000 + Math.floor(Math.random() * 9000))} 127.0.0.1`;
+    const { runner } = await world(claudeAdapter, { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token() });
+    const live = await runner.start({
+      tag: "ALPHA",
+      task: "ALPHA-1",
+      step: "dev:build",
+      agent: "claude",
+      text: `Run \`${foreground}\` with the Bash tool in the foreground, and then tell me the packet loss.`,
+      client: "test",
+    });
+    expect(await within(TURN_MS, async () => {
+      await allowOpen(runner, live);
+      return runs(foreground);
+    })).toBe(true);
+
+    await runner.message(live, { text: "Also end your answer with the word lantern.", client: "test" });
+    const log = await turnsEndedAllowing(runner, live, 1);
+
+    const metas = log.map((event) => (event.kind === "update" ? (event.update._meta ?? {}) as TerminalMeta : {}));
+    const exit = metas.findIndex((meta) => meta.terminal_exit !== undefined);
+    const sent = log.findLastIndex((event) => event.kind === "user");
+    expect(metas[exit]?.terminal_exit?.exit_code).toBe(0);
+    expect(metas.map((meta) => meta.terminal_output?.data ?? "").join("")).toContain("12 packets transmitted, 12 packets received");
+    expect(exit).toBeGreaterThan(sent);
+    expect(answerText(log.slice(0, exit)).toLowerCase()).not.toContain("lantern");
+    expect(answerText(log.slice(exit)).toLowerCase()).toContain("lantern");
+    expect(log.filter((event) => event.kind === "turn-end")).toHaveLength(1);
+    expect(lastNonUpdate(log)).toMatchObject({ kind: "turn-end", stopReason: "end_turn" });
   }, 2 * TURN_MS);
 
   it("stops a background command with the agent, and keeps the conversation at the next message", async () => {

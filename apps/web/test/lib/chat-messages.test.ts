@@ -560,6 +560,15 @@ describe("chatAnnouncements", () => {
     expect(chatAnnouncements(before, after, "claude")).toEqual([]);
   });
 
+  it("announces nothing for a chunk that continues the text above a user message", () => {
+    const [before, after] = views(
+      [userMessage("Build."), textChunk("Building", "m1"), userMessage("Use the other script.")],
+      [textChunk(" the app.", "m1")],
+    );
+
+    expect(chatAnnouncements(before, after, "claude")).toEqual([]);
+  });
+
   it("tells nothing of a message for a request that opened after it", () => {
     const [before, after] = views([userMessage("Build.")], [
       userMessage("Use the other script."),

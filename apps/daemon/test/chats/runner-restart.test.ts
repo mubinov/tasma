@@ -8,7 +8,7 @@ import type { LiveChat } from "../../src/chats/registry.js";
 import type { ChatAgent, ChatEvent } from "@tasma/protocol";
 import { logOf, logUntil, stillPending, target, until } from "../helpers.js";
 import { forever, PERMISSION, SESSION, text } from "../agents/fake-agent.js";
-import type { FakeProcess } from "../agents/fake-agent.js";
+import type { FakeProcess, Script } from "../agents/fake-agent.js";
 import {
   chatState,
   endedByRunner,
@@ -21,6 +21,7 @@ import {
   LAUNCH,
   linkOf,
   NEXT,
+  promptText,
   requestOf,
   slowEnd,
   START,
@@ -641,6 +642,149 @@ describe("createChatRunner.message to a chat with no process", () => {
     expect(setup.processes[0]?.prompts.map((prompt) => prompt.prompt)).toEqual([
       [{ type: "text", text: `Add a lexer\n\nAdd a printer\n\n${NEXT.text}` }],
     ]);
+  });
+
+  describe("after the agent refused a command", () => {
+    const CLEAR = { text: "/clear", client: "web" } as const;
+
+    const REFUSED = "Invalid request: /clear would start a new conversation";
+
+    /** An agent that refuses a prompt that starts with `/clear`, and that has no session of an earlier process. */
+    function refusing(extra: Script = {}): Script {
+      return {
+        resume: () => Promise.reject(RequestError.resourceNotFound(SESSION)),
+        ...extra,
+        async prompt(params, fake) {
+          if (promptText(params).startsWith(CLEAR.text)) {
+            throw RequestError.invalidRequest(undefined, "/clear would start a new conversation");
+          }
+          return extra.prompt?.(params, fake) ?? { stopReason: "end_turn" };
+        },
+      };
+    }
+
+    it("sends the next message alone in a new session, when the command was the only message", async () => {
+      const { runner, processes } = await world({ script: refusing() });
+      const live = await runner.start({ ...START, text: CLEAR.text });
+      expect((await logUntil(live, "failed")).at(-1)).toEqual({ kind: "failed", reason: REFUSED, unsent: 0 });
+
+      await runner.message(live, NEXT);
+      await logUntil(live, "turn-end");
+
+      expect(processes[1]?.resumes).toHaveLength(1);
+      expect(processes[1]?.prompts.map(promptText)).toEqual([NEXT.text]);
+    });
+
+    it("sends the next message alone after a restart of the daemon, in a chat with an answer", async () => {
+      const first = await world({ script: refusing() });
+      const live = await first.runner.start(START);
+      await logUntil(live, "turn-end");
+      await first.runner.message(live, CLEAR);
+      await logUntil(live, "failed");
+      await first.runner.close();
+
+      const second = await world({ over: first });
+      const loaded = await second.chats.get("ALPHA", "ALPHA-1", 1);
+      await second.runner.message(loaded, NEXT);
+      await logUntil(loaded, "turn-end");
+
+      expect(second.processes[0]?.prompts.map(promptText)).toEqual([NEXT.text]);
+    });
+
+    it("sends a message that came during the refused prompt with the next message", async () => {
+      const held = gate();
+      const { runner, processes } = await world({
+        script: {
+          ...refusing(),
+          async prompt(params, fake) {
+            if (processes.length === 1) await held.opened;
+            return refusing().prompt!(params, fake);
+          },
+          steer: async () => ({ outcome: "promptRequired" }),
+        },
+      });
+      const live = await runner.start({ ...START, text: CLEAR.text });
+      await until(() => processes[0]?.prompts.length === 1, "the agent has the prompt");
+      await runner.message(live, NEXT);
+      held.open();
+      expect((await logUntil(live, "failed")).at(-1)).toEqual({ kind: "failed", reason: REFUSED, unsent: 1 });
+
+      await runner.message(live, LATER);
+      await logUntil(live, "turn-end");
+
+      expect(processes[1]?.prompts.map(promptText)).toEqual([`${NEXT.text}\n\n${LATER.text}`]);
+    });
+
+    it("sends the messages that the refused prompt held after the command with the next message", async () => {
+      const held = gate();
+      const { runner, processes } = await world({
+        script: refusing({
+          async newSession() {
+            await held.opened;
+            return { sessionId: SESSION };
+          },
+        }),
+      });
+      const live = await runner.start({ ...START, text: CLEAR.text });
+      await runner.message(live, NEXT);
+      held.open();
+      expect((await logUntil(live, "failed")).at(-1)).toEqual({ kind: "failed", reason: REFUSED, unsent: 1 });
+      expect(processes[0]?.prompts.map(promptText)).toEqual([`${CLEAR.text}\n\n${NEXT.text}`]);
+
+      await runner.message(live, LATER);
+      await logUntil(live, "turn-end");
+
+      expect(processes[1]?.prompts.map(promptText)).toEqual([`${NEXT.text}\n\n${LATER.text}`]);
+    });
+
+    it.each([
+      ["a prompt with no command", "Build the parser as in the picture", {}],
+      ["a prompt that starts with a path, for an agent that refuses no commands", "/shots/parser.png shows the error", { refusesCommands: undefined }],
+    ])("keeps every message after the refusal of %s", async (_case, first, change) => {
+      const { runner, processes } = await world({
+        adapter: { ...fakeAdapter().adapter, ...change },
+        script: {
+          resume: () => Promise.reject(RequestError.resourceNotFound(SESSION)),
+          async prompt() {
+            if (processes.length === 1) throw RequestError.invalidRequest("The current model does not support image input");
+            return { stopReason: "end_turn" };
+          },
+        },
+      });
+      const live = await runner.start({ ...START, text: first });
+      expect((await logUntil(live, "failed")).at(-1))
+        .toEqual({ kind: "failed", reason: "The current model does not support image input" });
+
+      await runner.message(live, NEXT);
+      await logUntil(live, "turn-end");
+
+      expect(processes[1]?.prompts.map(promptText)).toEqual([`${first}\n\n${NEXT.text}`]);
+    });
+
+    it("keeps every message when the agent refused another request, or the prompt for another reason", async () => {
+      const { runner, processes } = await world({
+        script: {
+          async newSession() {
+            if (processes.length === 1) throw RequestError.invalidRequest(undefined, "no session now");
+            return { sessionId: SESSION };
+          },
+          resume: () => Promise.reject(RequestError.resourceNotFound(SESSION)),
+          async prompt() {
+            if (processes.length === 2) throw RequestError.internalError();
+            return { stopReason: "end_turn" };
+          },
+        },
+      });
+      const live = await runner.start(START);
+      expect((await logUntil(live, "failed")).at(-1)).toEqual({ kind: "failed", reason: "Invalid request: no session now" });
+      await runner.message(live, NEXT);
+      expect((await logUntil(live, "failed")).at(-1)).toEqual({ kind: "failed", reason: "Internal error" });
+
+      await runner.message(live, LATER);
+      await logUntil(live, "turn-end");
+
+      expect(processes[2]?.prompts.map(promptText)).toEqual([`${START.text}\n\n${NEXT.text}\n\n${LATER.text}`]);
+    });
   });
 
   describe("with a log longer than one page of a read", () => {

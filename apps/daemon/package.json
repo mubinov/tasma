@@ -18,6 +18,7 @@
     "@agentclientprotocol/claude-agent-acp": "catalog:",
     "@agentclientprotocol/codex-acp": "catalog:",
     "@agentclientprotocol/sdk": "catalog:",
+    "@anthropic-ai/claude-agent-sdk": "catalog:",
     "@tasma/engine": "workspace:*",
     "@tasma/protocol": "workspace:*",
     "ignore": "catalog:",

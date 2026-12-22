@@ -91,6 +91,12 @@ export type AgentAdapter = {
    * session with an error other than `resource_not_found` (-32002) needs it.
    */
   sessionLost?(reason: string): boolean;
+  /**
+   * An invalid request (-32600) as the answer to a prompt that starts with a
+   * command means that the agent refused the command. Without it, the refusal
+   * can have another cause, for example an image that the model does not take.
+   */
+  refusesCommands?: true;
   /** Gives the update as the log keeps it: a new object when it changes anything. */
   filterUpdate(update: AcpObject): AcpObject;
   /** The `_meta` of `session/new` and `session/resume` of a step chat. */

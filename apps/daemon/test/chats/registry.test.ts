@@ -1055,6 +1055,36 @@ describe("the answers of the agent in a chat", () => {
     expect([loaded.answered, loaded.unanswered]).toEqual([true, [{ text: "Add a lexer" }]]);
   });
 
+  it("takes no output that came while the session opened for an answer, also after a restart", async () => {
+    const root = await tree();
+    const live = await (await world(root)).chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+
+    await live.append({ kind: "update", update: { sessionUpdate: "agent_message_chunk" }, opening: true });
+
+    const loaded = await (await world(root)).chats.get("ALPHA", "ALPHA-1", 1);
+    for (const chat of [live, loaded]) {
+      expect([chat.answered, chat.unanswered]).toEqual([false, [{ text: MESSAGE.text }]]);
+    }
+  });
+
+  it.each([
+    ["the last message", 0, [MESSAGE.text, "/clear"]],
+    ["the message before the ones that came after it", 1, [MESSAGE.text, "Add a lexer"]],
+    ["no message when the log holds fewer messages", 3, [MESSAGE.text, "/clear", "Add a lexer"]],
+  ])("drops %s at a refused command, also after a restart", async (_case, unsent, left) => {
+    const root = await tree();
+    const live = await (await world(root)).chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
+    await live.append({ kind: "user", text: "/clear", client: "web" });
+    await live.append({ kind: "user", text: "Add a lexer", client: "web" });
+
+    await live.append({ kind: "failed", reason: "Invalid request", unsent });
+
+    const loaded = await (await world(root)).chats.get("ALPHA", "ALPHA-1", 1);
+    for (const chat of [live, loaded]) {
+      expect([chat.answered, chat.unanswered.map((message) => message.text)]).toEqual([false, left]);
+    }
+  });
+
   it("loads a log whose events hold fields of another shape, and takes them for no answer and no message", async () => {
     const root = await tree();
     await (await world(root)).chats.create("ALPHA", "ALPHA-1", INPUT, MESSAGE);
@@ -1063,6 +1093,7 @@ describe("the answers of the agent in a chat", () => {
       { kind: "update", update: null },
       { kind: "update" },
       { kind: "update", update: "agent_message_chunk" },
+      { kind: "failed", reason: "Invalid request", unsent: "0" },
       { kind: "user", text: 7, client: "web" },
     ].map((event, index) => `${JSON.stringify({ seq: index + 2, at, event })}\n`);
     await appendFile(logFile(root, "ALPHA", "1", 1), lines.join(""));

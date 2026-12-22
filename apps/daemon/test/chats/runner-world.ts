@@ -72,6 +72,7 @@ export function fakeAdapter(launch: AgentLaunch | { failed: string } = LAUNCH) {
     projectSessionGone: "The agent lost the project chat",
     filterUpdate: (update) => ({ ...update, filtered: true }),
     optionsSessionMeta: OPTIONS_META,
+    refusesCommands: true,
   };
   return { adapter, envs };
 }

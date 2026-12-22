@@ -5,12 +5,13 @@ packages:
 # Single source of truth for shared dependency versions; packages reference
 # them with "catalog:".
 catalog:
-  # Exact, and they move together: the adapter pins the ACP SDK and zod to
-  # these exact versions, so the daemon shares one copy of each with it.
-  "@agentclientprotocol/claude-agent-acp": 0.89.1
+  # Exact, and they move together: the adapter pins the Agent SDK, the ACP SDK
+  # and zod to these exact versions, so the daemon shares one copy of each with it.
+  "@agentclientprotocol/claude-agent-acp": 0.117.1
   # Exact: a new version needs a new check against the `codex` it runs.
   "@agentclientprotocol/codex-acp": 2.6.0
-  "@agentclientprotocol/sdk": 1.8.0
+  "@agentclientprotocol/sdk": 2.14.0
+  "@anthropic-ai/claude-agent-sdk": 0.3.341
   "@assistant-ui/react": 0.15.26
   "@assistant-ui/react-markdown": 0.14.20
   "@base-ui/react": ^1.7.0
@@ -74,7 +75,7 @@ catalog:
   # release inside the range is not.
   yaml: ^2.9.0
   # Exact: see @agentclientprotocol/claude-agent-acp.
-  zod: 4.6.5
+  zod: 4.6.7
   zustand: ^5.0.0
 
 # Links an internal package from the workspace when the local version satisfies

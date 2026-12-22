@@ -252,6 +252,79 @@ describe("foldChatEntries: text and thought chunks", () => {
   });
 });
 
+describe("foldChatEntries: a user message inside a text of the agent", () => {
+  it("continues the text above the user message with a chunk of the same message id", () => {
+    const view = foldEvents([userMessage("List."), textChunk("One, ", "m1"), userMessage("And lantern."), textChunk("two.", "m1")]);
+
+    expect(view.messages).toEqual([
+      { role: "user", id: "u1", seq: 1, at: atSeq(1), text: "List." },
+      {
+        role: "assistant",
+        id: "a2",
+        seq: 2,
+        at: atSeq(2),
+        lastAt: atSeq(4),
+        parts: [{ type: "text", text: "One, two.", messageId: "m1" }],
+        open: false,
+        running: false,
+      },
+      { role: "user", id: "u3", seq: 3, at: atSeq(3), text: "And lantern." },
+    ]);
+  });
+
+  it("continues the text above two user messages", () => {
+    const view = foldEvents([textChunk("One, ", "m1"), userMessage("Go on."), userMessage("And lantern."), textChunk("two.", "m1")]);
+
+    expect(view.messages.map(({ id }) => id)).toEqual(["a1", "u2", "u3"]);
+    expect(partsAt(view, 0)).toEqual([{ type: "text", text: "One, two.", messageId: "m1" }]);
+  });
+
+  it("continues a thought above the user message", () => {
+    const view = foldEvents([thoughtChunk("Looking ", "m1"), userMessage("Go on."), thoughtChunk("around.", "m1")]);
+
+    expect(view.messages.map(({ id }) => id)).toEqual(["a1", "u2"]);
+    expect(partsAt(view, 0)).toEqual([{ type: "reasoning", text: "Looking around.", messageId: "m1" }]);
+  });
+
+  it("shows the next message of the agent below the user message, after the text above it ended", () => {
+    const view = foldEvents([
+      userMessage("List."),
+      textChunk("One, ", "m1"),
+      userMessage("And lantern."),
+      textChunk("two.", "m1"),
+      textChunk("Lantern.", "m2"),
+    ]);
+
+    expect(view.messages.map(({ id }) => id)).toEqual(["u1", "a2", "u3", "a5"]);
+    expect(partsAt(view, 1)).toEqual([{ type: "text", text: "One, two.", messageId: "m1" }]);
+    expect(agentAt(view, 3)).toMatchObject({ parts: [{ type: "text", text: "Lantern.", messageId: "m2" }], open: true, running: true });
+  });
+
+  it.each<[string, ChatEvent[], ChatEvent]>([
+    ["a chunk with another message id", [textChunk("One, ", "m1")], textChunk("two.", "m2")],
+    ["a chunk with no message id", [textChunk("One, ")], textChunk("two.")],
+    ["a chunk of another type", [thoughtChunk("Hmm.", "m1")], textChunk("two.", "m1")],
+    [
+      "a chunk after a tool call",
+      [textChunk("One, ", "m1"), toolCall({ toolCallId: "t1", title: "pnpm test", status: "completed" })],
+      textChunk("two.", "m1"),
+    ],
+    ["a chunk with no agent message before it", [], textChunk("two.", "m1")],
+  ])("opens a new agent message below the user message for %s", (_case, before, chunk) => {
+    const start = foldEvents([...before, userMessage("Go on.")]);
+    const view = foldEvents([chunk], start);
+
+    expect(view.messages.slice(0, -1)).toEqual(start.messages);
+    expect(view.messages.at(-1)).toMatchObject({
+      role: "assistant",
+      id: `a${start.seq + 1}`,
+      parts: [{ type: "text", text: "two." }],
+      open: true,
+      running: true,
+    });
+  });
+});
+
 describe("foldChatEntries: plan", () => {
   it("adds a plan part, and replaces its entries at its place on the next plan", () => {
     const view = foldEvents([

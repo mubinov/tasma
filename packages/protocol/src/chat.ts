@@ -34,6 +34,8 @@ export type ChatFile = AttachmentKind & { id: string; name: string; size: number
 /**
  * One event of a chat log. `files` of `user` holds the stored files of the
  * message in the order of the message; it is absent when the message has none.
+ * `opening` of `update` marks output that the agent sent before the first
+ * prompt of its process, for example a notice, so it answers no message.
  * `request` is the id the daemon gives to a permission request or a question,
  * so that its resolution names it. `client` names the client that sent a
  * message or an answer; a resolution without it was made by the daemon.
@@ -41,6 +43,9 @@ export type ChatFile = AttachmentKind & { id: string; name: string; size: number
  * each open tool call that runs a `job` in the background when the turn ends;
  * it is absent when there is none. In `background`, `job` and `ownTurn` are as in
  * `ChatFold`, and `stopReason` is present only when the user stopped the own turn.
+ * `unsent` of `failed` is present when the agent refused a command that a
+ * message holds. It counts the messages of the chat after that message, which
+ * the agent has still to get. The refused message does not go to the agent again.
  * `limit` means that a usage limit stopped the agent, and `resetsAt` is an ISO
  * 8601 time with a UTC offset. `limit-cleared` means that the main agent gave
  * other output after a limit. `agent-fallback` means that the chat runs in
@@ -49,14 +54,14 @@ export type ChatFile = AttachmentKind & { id: string; name: string; size: number
  */
 export type ChatEvent
   = | { kind: "user"; text: string; client: string; files?: ChatFile[] }
-    | { kind: "update"; update: AcpObject }
+    | { kind: "update"; update: AcpObject; opening?: true }
     | { kind: "permission"; request: string; permission: AcpObject }
     | { kind: "permission-resolved"; request: string; outcome: AcpObject; client?: string }
     | { kind: "question"; request: string; question: AcpObject }
     | { kind: "question-resolved"; request: string; answer: AcpObject; client?: string }
     | { kind: "turn-end"; stopReason: string; jobs?: string[] }
     | { kind: "background"; job: boolean; ownTurn: boolean; stopReason?: string }
-    | { kind: "failed"; reason: string }
+    | { kind: "failed"; reason: string; unsent?: number }
     | { kind: "interrupted" }
     | { kind: "resumed" }
     | { kind: "continued-outside"; where: ChatOutside }

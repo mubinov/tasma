@@ -13,7 +13,7 @@ import { limitReason } from "../../src/chats/agent-limits.js";
 import type { AgentLimits } from "../../src/chats/agent-limits.js";
 import { ChatStartRefusal } from "../../src/chats/runner.js";
 import { logOf, logUntil, requestsOf, send, target, until } from "../helpers.js";
-import { forever, line, PERMISSION, QUESTION, SESSION, text, updateLine } from "../agents/fake-agent.js";
+import { forever, line, PERMISSION, QUESTION, SESSION, text, tooLongLine, updateLine } from "../agents/fake-agent.js";
 import type { Script } from "../agents/fake-agent.js";
 import {
   chatState,
@@ -1180,7 +1180,7 @@ describe("createChatRunner failures", () => {
     const { runner, processes } = await world({
       script: {
         async prompt(_params, agent) {
-          agent.raw("[1]\n");
+          agent.raw(tooLongLine());
           return forever();
         },
       },
@@ -1253,7 +1253,7 @@ describe("createChatRunner failures", () => {
     const live = await runner.start(START);
     await logUntil(live, "turn-end");
 
-    processes[0]?.raw("[1]\n");
+    processes[0]?.raw(tooLongLine());
 
     await endedByRunner(processes[0]);
     await until(() => runner.running(live) === undefined, "the chat stopped running");

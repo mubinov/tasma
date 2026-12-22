@@ -9,6 +9,7 @@ import type {
   AnyMessage,
   ContentBlock,
   CreateElicitationResponse,
+  NewSessionRequest,
   RequestPermissionResponse,
   SessionConfigOption,
   Stream,
@@ -20,6 +21,8 @@ import { endGroup } from "./process.js";
 
 const AUTH_REQUIRED = RequestError.authRequired().code;
 
+const INVALID_REQUEST = RequestError.invalidRequest().code;
+
 const REQUEST_CANCELLED = RequestError.requestCancelled().code;
 
 const RESOURCE_NOT_FOUND = RequestError.resourceNotFound().code;
@@ -27,8 +30,7 @@ const RESOURCE_NOT_FOUND = RequestError.resourceNotFound().code;
 /** The steering extension of the adapter of Claude. */
 const STEER_METHOD = "_session/steering";
 
-/** The standard field of `session/new` and `session/resume`, which the types of the SDK do not have. */
-type SystemPromptField = { systemPrompt?: { mode: "append"; content: { type: "text"; text: string }[] } };
+type SystemPromptField = Pick<NewSessionRequest, "systemPrompt">;
 
 export type AgentEnd = { code: number | null; signal: NodeJS.Signals | null } | { error: Error };
 
@@ -135,6 +137,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+/** Whether the agent refused the request as invalid, for example a prompt with a command that it does not take. */
+export function isInvalidRequest(error: unknown): boolean {
+  return error instanceof RequestError && error.code === INVALID_REQUEST;
+}
+
 /**
  * The SDK sends an error that a handler of the agent throws as `Internal error`,
  * its message in `data.details`. Codex gives the text of its error in
@@ -233,23 +240,6 @@ function waitForAnswer(handler: AgentRequestHandler, params: AcpObject, signal: 
 }
 
 /**
- * Gives the client one message of the agent per macrotask. The SDK starts the
- * handler of each message without waiting for the one before it, and the
- * handler of each method is a different number of microtasks away, so without
- * this a handler can run before the handler of a message that came first. A
- * handler runs within microtasks of its message, and so before the next one.
- */
-function oneByOne(stream: Stream): Stream {
-  const ordered = new TransformStream<AnyMessage, AnyMessage>({
-    async transform(message, controller) {
-      controller.enqueue(message);
-      await new Promise((resolve) => setImmediate(resolve));
-    },
-  });
-  return { writable: stream.writable, readable: stream.readable.pipeThrough(ordered) };
-}
-
-/**
  * Connects to the agent. Each handler gets its messages in the order of the
  * wire, and a request to the agent settles after the handlers of the messages
  * before its answer.
@@ -261,7 +251,7 @@ export function connectAgent(stream: Stream, handlers: AgentHandlers): AgentConn
       (await waitForAnswer(handlers.permission, params, signal)) as RequestPermissionResponse)
     .onRequest("elicitation/create", async ({ params, signal }) =>
       (await waitForAnswer(handlers.question, params as AcpObject, signal)) as CreateElicitationResponse)
-    .connect(oneByOne(stream));
+    .connect(stream);
 
   async function call<T>(request: Promise<T>): Promise<T> {
     try {

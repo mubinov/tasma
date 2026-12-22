@@ -44,6 +44,9 @@ function pipe() {
     start(started) {
       controller = started;
     },
+    cancel() {
+      closed = true;
+    },
   });
   const writable = new WritableStream<Uint8Array>({
     write(chunk) {
@@ -216,6 +219,11 @@ export function text(chunk: string): SessionUpdate {
 /** One JSON-RPC message as a line of the wire. */
 export function line(message: object): string {
   return `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`;
+}
+
+/** A line over the 32 MiB that the SDK reads as one message: the client closes the connection at it. */
+export function tooLongLine(): string {
+  return `${"x".repeat(32 * 1024 * 1024 + 1)}\n`;
 }
 
 /** A session update as a line of the wire. */

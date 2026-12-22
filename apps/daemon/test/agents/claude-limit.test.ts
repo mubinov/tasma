@@ -179,6 +179,16 @@ describe("claudeLimits: failures", () => {
     expect(limits.failure(rejection(`Internal error: ${LIMIT_TEXT}`))).toEqual({ resetsAt: "2026-01-15T17:30:00.000Z" });
   });
 
+  it("gives the limit with its reset time for the quota error of the adapter", () => {
+    const error = new RequestError(-32003, LIMIT_TEXT, {
+      resetsAt: TEXT_TIME,
+      errorKind: "rate_limit",
+      rateLimit: { status: "rejected", rateLimitType: "five_hour", resetsAt: Date.parse(TEXT_TIME) / 1000 },
+    });
+
+    expect(watch().failure(error)).toEqual({ resetsAt: TEXT_TIME });
+  });
+
   it.each<[string, unknown]>([
     ["a rate limit rejection with another text", rejection("Internal error: Rate limited. Try again later.")],
     ["an overloaded rejection with a limit text", rejection(`Internal error: ${LIMIT_TEXT}`, { errorKind: "overloaded" })],

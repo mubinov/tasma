@@ -18,6 +18,7 @@ import {
   QUESTION,
   SESSION,
   text,
+  tooLongLine,
   updateLine,
 } from "./fake-agent.js";
 import type { Script } from "./fake-agent.js";
@@ -514,7 +515,7 @@ describe("connectAgent", () => {
     it("with AgentClosed when the client closes the connection on a message it refuses", async () => {
       const { session } = await started({
         async prompt(_params, agent) {
-          agent.raw("[1]\n");
+          agent.raw(tooLongLine());
           return forever();
         },
       });

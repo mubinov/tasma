@@ -4664,6 +4664,137 @@ it("stops the follow while keyboard focus is in a message, and starts it again o
   expect(scrolls).toEqual([{ top: box.scrollHeight, behavior: "instant" }]);
 });
 
+it("keeps the button to the end disabled while text grows above a focused element at the end of the view", async () => {
+  const { scrolls, box } = stubThreadLayout();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  stubFocusVisible(true);
+  const entries = chatEntries([
+    userMessage("Write the list."),
+    textChunk("One.", "m1"),
+    userMessage("Here is the seed list."),
+  ]);
+  const log = logOf(entries);
+
+  await renderPanel(log);
+  await waitForOpenScroll(scrolls, CONTENT_HEIGHT);
+  await frame();
+  const viewport = threadViewport();
+  /** Each `Two.` of the reply above the message of the user makes the content 100 px taller. */
+  const growth = (): number => 100 * (viewport.querySelector('[data-message-id="a2"]')!.textContent.split("Two.").length - 1);
+  Object.defineProperty(box, "scrollHeight", { get: () => CONTENT_HEIGHT + growth() });
+  scrollToContentEnd(box);
+  const control = document.createElement("button");
+  viewport.getBoundingClientRect = () => ({ top: 0, bottom: box.clientHeight }) as DOMRect;
+  viewport.querySelector(".aui-thread-viewport-footer")!.getBoundingClientRect = () => ({ top: box.clientHeight - 50 }) as DOMRect;
+  control.getBoundingClientRect = () => {
+    const top = CONTENT_HEIGHT - 100 + growth() - box.scrollTop;
+    return { top, bottom: top + 20 } as DOMRect;
+  };
+  control.style.outlineWidth = "2px";
+  control.style.outlineOffset = "2px";
+  viewport.querySelector('[data-message-id="u3"]')!.append(control);
+  act(() => {
+    control.focus();
+  });
+  const toEnd = screen.getByRole<HTMLButtonElement>("button", { name: "Scroll to bottom" });
+  expect(toEnd.disabled).toBe(true);
+  let changes = 0;
+  const observer = new MutationObserver((records) => {
+    changes += records.length;
+  });
+  observer.observe(toEnd, { attributes: true, attributeFilter: ["disabled"] });
+  onTestFinished(() => {
+    observer.disconnect();
+  });
+  scrolls.length = 0;
+
+  log.answer(entries.length, {
+    cursor: entries.length + 1,
+    entries: chatEntries([textChunk(" Two.", "m1")], entries.length + 1),
+  });
+  await waitFor(() => {
+    expect(growth()).toBe(100);
+  });
+  await settle();
+
+  expect(scrolls).toEqual([{ top: CONTENT_HEIGHT + 100 - box.clientHeight, behavior: "instant" }]);
+  expect(changes).toBe(0);
+  expect(toEnd.disabled).toBe(true);
+});
+
+it("lifts a focused element of a message from under the composer to above it", async () => {
+  const { scrolls, box } = stubThreadLayout();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  stubFocusVisible(true);
+  await renderPanel(logOf(chatEntries([
+    userMessage("Write the list."),
+    textChunk("One.", "m1"),
+    userMessage("Here is the seed list."),
+  ])));
+  await waitForOpenScroll(scrolls, CONTENT_HEIGHT);
+  await frame();
+  const viewport = threadViewport();
+  const footerTop = box.clientHeight - 150;
+  viewport.getBoundingClientRect = () => ({ top: 0, bottom: box.clientHeight }) as DOMRect;
+  viewport.querySelector(".aui-thread-viewport-footer")!.getBoundingClientRect = () => ({ top: footerTop }) as DOMRect;
+  const control = document.createElement("button");
+  control.getBoundingClientRect = () => {
+    const top = CONTENT_HEIGHT - 300 - box.scrollTop;
+    return { top, bottom: top + 20 } as DOMRect;
+  };
+  control.style.outlineWidth = "2px";
+  control.style.outlineOffset = "2px";
+  viewport.querySelector('[data-message-id="u3"]')!.append(control);
+  const behindEnd = CONTENT_HEIGHT - box.clientHeight - 250;
+  box.scrollTop = behindEnd;
+  act(() => {
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  scrolls.length = 0;
+
+  act(() => {
+    control.focus();
+  });
+  await settle();
+
+  expect(scrolls).toEqual([{ top: behindEnd + 125, behavior: "instant" }]);
+  expect(control.getBoundingClientRect().bottom + 4).toBe(footerTop - 1);
+});
+
+it("shows a focused element of a message from above the view at once, with its focus ring", async () => {
+  const { scrolls, box } = stubThreadLayout();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  stubFocusVisible(true);
+  await renderPanel(logOf(chatEntries([
+    userMessage("Write the list."),
+    textChunk("One.", "m1"),
+    userMessage("Here is the seed list."),
+  ])));
+  await waitForOpenScroll(scrolls, CONTENT_HEIGHT);
+  await frame();
+  const viewport = threadViewport();
+  viewport.getBoundingClientRect = () => ({ top: 0, bottom: box.clientHeight }) as DOMRect;
+  viewport.querySelector(".aui-thread-viewport-footer")!.getBoundingClientRect = () => ({ top: box.clientHeight - 150 }) as DOMRect;
+  const control = document.createElement("button");
+  control.getBoundingClientRect = () => {
+    const top = CONTENT_HEIGHT - box.clientHeight - 100 - box.scrollTop;
+    return { top, bottom: top + 20 } as DOMRect;
+  };
+  control.style.outlineWidth = "2px";
+  control.style.outlineOffset = "2px";
+  viewport.querySelector('[data-message-id="u3"]')!.append(control);
+  scrollToContentEnd(box);
+  scrolls.length = 0;
+
+  act(() => {
+    control.focus();
+  });
+  await settle();
+
+  expect(scrolls).toEqual([{ top: CONTENT_HEIGHT - box.clientHeight - 104, behavior: "instant" }]);
+  expect(control.getBoundingClientRect().top - 4).toBe(0);
+});
+
 it("marks no message of the thread with a placeholder height", async () => {
   await renderPanel(logOf(TEXT_LOG));
 

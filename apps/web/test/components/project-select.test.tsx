@@ -365,7 +365,9 @@ it.each([
   });
   expect(router.state.location.pathname).toBe("/tasks");
   expect(router.state.location.search).toEqual({ projects, labels: "web", q: "fix" });
-  expect(announced()).toEqual([words]);
+  await waitFor(() => {
+    expect(announced()).toEqual([words]);
+  });
 });
 
 it("filters the items by a name or a tag, without case", async () => {

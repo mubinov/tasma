@@ -10,6 +10,7 @@ import {
   isHidden,
   offering,
   optionFiles,
+  resumedValues,
   startDefaults,
   startOptions,
   valueToSend,
@@ -113,7 +114,7 @@ function saved(defaults: AgentDefaultsRead["defaults"]): AgentDefaultsRead {
 
 describe("applyPlan", () => {
   it("puts the model first, then the other options in list order, and an option the list lacks last", () => {
-    const plan = applyPlan(OPTIONS, {
+    const plan = applyPlan("claude", OPTIONS, {
       defaults: { effort: "high", mode: "auto", model: "large" },
       logged: {},
       chosen: {},
@@ -132,7 +133,7 @@ describe("applyPlan", () => {
     const second = { configId: "mode", value: "auto" };
     const effort = { configId: "effort", value: "low" };
 
-    const plan = applyPlan(OPTIONS, {
+    const plan = applyPlan("claude", OPTIONS, {
       defaults: { mode: "default", model: "large" },
       logged: { mode: "plan" },
       chosen: { mode: "bypassPermissions", model: "small" },
@@ -147,7 +148,7 @@ describe("applyPlan", () => {
   });
 
   it("gives the values of an option in the order: pick of the chat, logged value, default", () => {
-    const plan = applyPlan(OPTIONS, {
+    const plan = applyPlan("claude", OPTIONS, {
       defaults: { effort: "low", mode: "auto", model: "small" },
       logged: { effort: "high", mode: "acceptEdits", model: "large" },
       chosen: { mode: "bypassPermissions" },
@@ -159,6 +160,40 @@ describe("applyPlan", () => {
       { configId: "mode", picks: [], values: ["bypassPermissions", "acceptEdits", "auto"] },
       { configId: "effort", picks: [], values: ["high", "low"] },
     ]);
+  });
+
+  describe("for a session that opened in auto", () => {
+    const pick = { configId: "mode", value: "acceptEdits" };
+
+    it.each([
+      ["a value of another mode", { values: ["default"], picks: [] }],
+      ["a value of another mode after one that the session does not offer", { values: ["fast", "default"], picks: [] }],
+      ["a waiting pick of another mode", { values: ["auto"], picks: [pick] }],
+    ])("puts the mode before the model with %s", (_case, { values: [chosen = "", logged = ""], picks }) => {
+      const plan = applyPlan("claude", [modeOption("auto"), modelOption()], {
+        defaults: { model: "large" },
+        logged: logged === "" ? {} : { mode: logged },
+        chosen: { mode: chosen },
+        waiting: picks,
+      });
+
+      expect(plan.map((step) => step.configId)).toEqual(["mode", "model"]);
+    });
+
+    it.each([
+      ["the value auto", { mode: "auto" }],
+      ["a hidden value", { mode: "plan" }],
+      ["no value of the mode", {}],
+    ])("puts the model first with %s", (_case, mode) => {
+      const plan = applyPlan("claude", [modeOption("auto"), modelOption()], {
+        defaults: { ...mode, model: "large" },
+        logged: {},
+        chosen: {},
+        waiting: [],
+      });
+
+      expect(plan[0]?.configId).toBe("model");
+    });
   });
 });
 
@@ -321,6 +356,43 @@ describe("startDefaults", () => {
       ignored: [],
     });
     expect(startDefaults("codex", CODEX_OPTIONS, saved({}))).toEqual({ defaults: {}, ignored: [] });
+  });
+});
+
+describe("startDefaults of a session that opens in auto", () => {
+  const AUTO = [modeOption("auto"), modelOption()];
+
+  const FAULT: AgentDefaultsRead["diagnostics"] = [
+    { code: "config-unreadable", message: "this file is not JSON", path: DEFAULTS_PATH },
+  ];
+
+  it.each<[string, AgentDefaultsRead, Record<string, string>]>([
+    ["a read with a fault", { defaults: {}, diagnostics: FAULT }, { mode: "default" }],
+    ["a saved mode that is never a default", saved({ claude: { mode: "bypassPermissions" } }), { mode: "default" }],
+    ["a saved mode that the session does not offer", saved({ claude: { mode: "fast" } }), { mode: "default" }],
+    ["a saved mode default", saved({ claude: { mode: "default" } }), { mode: "default" }],
+    ["another saved mode", saved({ claude: { mode: "acceptEdits" } }), { mode: "acceptEdits" }],
+    ["nothing saved", saved({}), {}],
+    ["a saved model alone", saved({ claude: { model: "large" } }), { model: "large" }],
+  ])("gives the mode for %s", (_case, read, expected) => {
+    expect(startDefaults("claude", AUTO, read).defaults).toEqual(expected);
+  });
+
+  it("gives codex no mode", () => {
+    expect(startDefaults("codex", AUTO, { defaults: {}, diagnostics: FAULT }).defaults).toEqual({});
+  });
+});
+
+describe("resumedValues", () => {
+  it.each([
+    ["the mode default for a logged mode that a session in auto does not offer", "claude", "auto", { mode: "fast", model: "large" }, { mode: "default", model: "large" }],
+    ["the mode default for a logged plan, which is hidden", "claude", "auto", { mode: "plan" }, { mode: "default" }],
+    ["the logged mode that the session offers", "claude", "auto", { mode: "acceptEdits" }, { mode: "acceptEdits" }],
+    ["the logged mode for a session in another mode", "claude", "acceptEdits", { mode: "fast" }, { mode: "fast" }],
+    ["no mode for a log with no mode", "claude", "auto", { model: "large" }, { model: "large" }],
+    ["the logged mode of codex", "codex", "auto", { mode: "fast" }, { mode: "fast" }],
+  ] as const)("gives %s", (_case, agent, opened, logged, expected) => {
+    expect(resumedValues(agent, [modeOption(opened), modelOption()], logged)).toEqual(expected);
   });
 });
 

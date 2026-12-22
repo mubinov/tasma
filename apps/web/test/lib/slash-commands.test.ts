@@ -19,16 +19,24 @@ function names(commands: readonly ChatCommand[]): string[] {
 }
 
 describe("HIDDEN_COMMANDS and menuCommands", () => {
-  const LIST = [command("review"), command("logout"), command("plan"), command("status"), command("$planner")];
+  const LIST = [
+    command("review"),
+    command("logout"),
+    command("plan"),
+    command("plugin"),
+    command("remote-control"),
+    command("status"),
+    command("$planner"),
+  ];
 
-  it("hide no Claude command", () => {
-    expect(HIDDEN_COMMANDS.claude).toEqual([]);
+  it("hide Claude plugin and remote-control, by the exact name", () => {
+    expect(HIDDEN_COMMANDS.claude).toEqual(["plugin", "remote-control"]);
     expect(names(menuCommands("claude", LIST))).toEqual(["review", "logout", "plan", "status", "$planner"]);
   });
 
   it("hide Codex logout and plan, by the exact name", () => {
     expect(HIDDEN_COMMANDS.codex).toEqual(["logout", "plan"]);
-    expect(names(menuCommands("codex", LIST))).toEqual(["review", "status", "$planner"]);
+    expect(names(menuCommands("codex", LIST))).toEqual(["review", "plugin", "remote-control", "status", "$planner"]);
   });
 });
 

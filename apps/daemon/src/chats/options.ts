@@ -88,14 +88,39 @@ export function optionsEvent(configOptions: SessionConfigOption[]): ChatEvent {
   return { kind: "update", update: { sessionUpdate: "config_option_update", configOptions } };
 }
 
-/** The options of the agent with category `model` go first: a change of the model rebuilds the other options. */
-function applyOrder(options: SessionConfigOption[], configId: string): number {
-  const index = options.findIndex((option) => option.id === configId);
-  if (index === -1) return Number.MAX_SAFE_INTEGER;
-  return options[index]!.category === "model" ? -1 : index;
+/** The mode that a session opened in. */
+function openedMode(options: readonly AcpObject[]): unknown {
+  return options.find((option) => option.id === "mode")?.currentValue;
+}
+
+/**
+ * Whether a session of claude opened in `auto` and cannot get `mode`, the mode
+ * of the user: there is none, the session does not offer it, or it is hidden.
+ * The session then gets `default`, so that the loss of a mode never turns off
+ * permission requests.
+ */
+function autoInPlaceOf(agent: ChatAgent, options: readonly AcpObject[], mode: string | undefined): boolean {
+  if (agent !== "claude" || openedMode(options) !== "auto") return false;
+  return mode === undefined || isHidden(agent, "mode", mode) || offering(options, "mode", mode) === undefined;
 }
 
 type Pick = { configId: string; value: string };
+
+/**
+ * The options of the agent with category `model` go first: a change of the
+ * model rebuilds the other options. Before them goes another mode for a session
+ * that opened in `auto`: at a model with no Auto, Claude changes `auto` to
+ * `acceptEdits` by itself, with a notice to the user.
+ */
+function applyOrder(agent: ChatAgent, options: SessionConfigOption[], step: PlanStep<Pick>): number {
+  const { configId, picks, values } = step;
+  const index = options.findIndex((option) => option.id === configId);
+  if (index === -1) return Number.MAX_SAFE_INTEGER;
+  if (options[index]!.category === "model") return -1;
+  const leavesAuto = configId === "mode" && openedMode(options) === "auto"
+    && valueToSend(agent, options, configId, [...picks.map((pick) => pick.value), ...values]) !== undefined;
+  return leavesAuto ? -2 : index;
+}
 
 /** The step of one option for a session that opens: its waiting picks, and its values, highest layer first. */
 export type PlanStep<P extends Pick> = { configId: string; picks: P[]; values: string[] };
@@ -108,6 +133,7 @@ export type PlanStep<P extends Pick> = { configId: string; picks: P[]; values: s
  * first value that it takes.
  */
 export function applyPlan<P extends Pick>(
+  agent: ChatAgent,
   options: SessionConfigOption[],
   values: {
     defaults: Record<string, string>;
@@ -126,16 +152,27 @@ export function applyPlan<P extends Pick>(
   for (const layer of [values.chosen, values.logged, values.defaults]) {
     for (const [configId, value] of Object.entries(layer)) stepOf(configId).values.push(value);
   }
-  const order = (step: PlanStep<P>) => applyOrder(options, step.configId);
+  const order = (step: PlanStep<P>) => applyOrder(agent, options, step);
   return [...steps.values()].sort((one, other) => order(one) - order(other));
+}
+
+/** The logged values for a resumed session that opened with `options`, as `autoInPlaceOf` changes the mode. */
+export function resumedValues(
+  agent: ChatAgent,
+  options: readonly AcpObject[],
+  logged: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
+  if (logged.mode === undefined || !autoInPlaceOf(agent, options, logged.mode)) return logged;
+  return { ...logged, mode: "default" };
 }
 
 /**
  * The defaults of the agent for a new session that opened with `options`, from
  * a read of the defaults file. A saved value that the rules leave unsaved goes
- * to `ignored`. A session of claude that opened in the mode `default` gets the
- * start mode `auto` while the read has no fault and holds no mode of claude,
- * unsaved values included; nothing writes the start mode to a file.
+ * to `ignored`. While the read has no fault and holds no mode of claude,
+ * unsaved values included, a session of claude that opened in the mode
+ * `default` gets the start mode `auto`. Else `autoInPlaceOf` changes the
+ * mode. Nothing writes these two modes to a file.
  */
 export function startDefaults(
   agent: ChatAgent,
@@ -152,9 +189,11 @@ export function startDefaults(
       defaults[configId] = value;
     }
   }
-  const manual = options.find((option) => option.id === "mode")?.currentValue === "default";
-  if (agent === "claude" && manual && read.diagnostics.length === 0 && !Object.hasOwn(saved, "mode")) {
-    defaults.mode = "auto";
+  const noneSaved = read.diagnostics.length === 0 && !Object.hasOwn(saved, "mode");
+  if (noneSaved) {
+    if (agent === "claude" && openedMode(options) === "default") defaults.mode = "auto";
+  } else if (autoInPlaceOf(agent, options, defaults.mode)) {
+    defaults.mode = "default";
   }
   return { defaults, ignored };
 }

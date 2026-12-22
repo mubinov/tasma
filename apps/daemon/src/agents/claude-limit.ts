@@ -8,7 +8,7 @@ import type { LimitWatch } from "./adapter.js";
 import { isRecord } from "./process.js";
 import { MONTHS, resetInstant } from "./reset-time.js";
 
-/** `USAGE_LIMIT_ERROR_PREFIXES` of `@anthropic-ai/claude-agent-sdk` 0.3.293. */
+/** `USAGE_LIMIT_ERROR_PREFIXES` of `@anthropic-ai/claude-agent-sdk` 0.3.341. */
 export const USAGE_LIMIT_PREFIXES: readonly string[] = [
   "You've hit your",
   "You've reached your",

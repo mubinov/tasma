@@ -4,7 +4,10 @@ import type { ChatCommand } from "./chat-fold";
 import { spoken } from "./chat-messages";
 
 /** The commands of each agent that the menu never shows. */
-export const HIDDEN_COMMANDS: Readonly<Record<ChatAgent, readonly string[]>> = { claude: [], codex: ["logout", "plan"] };
+export const HIDDEN_COMMANDS: Readonly<Record<ChatAgent, readonly string[]>> = {
+  claude: ["plugin", "remote-control"],
+  codex: ["logout", "plan"],
+};
 
 const SPOKEN_DESCRIPTION_LIMIT = 100;
 

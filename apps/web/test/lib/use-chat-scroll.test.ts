@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../../src/lib/chat-fold";
 import { chatOpenMessageId, chatUserSeq, useChatScroll } from "../../src/lib/use-chat-scroll";
 import { atSeq } from "../chat-fixtures";
-import { stubFocusVisible } from "../helpers";
+import { stubFocusVisible, stubResizeObservers } from "../helpers";
 
 function userAt(seq: number): ChatMessage {
   return { role: "user", id: `u${seq}`, seq, at: atSeq(seq), text: "Rename the parser." };
@@ -72,14 +72,20 @@ describe("useChatScroll", () => {
   let focused: boolean;
   let box: Box;
   let viewport: HTMLElement;
+  /** The footer of the thread, with the composer input. */
+  let footer: HTMLElement;
+  let resize: ReturnType<typeof stubResizeObservers>;
   let scrollTo: ReturnType<typeof vi.fn<(options: ScrollToOptions) => void>>;
   const scrollToBottom = vi.fn<(config: { behavior: ScrollBehavior }) => void>();
   const onFollow = vi.fn<(follow: boolean) => void>();
 
-  /** A message of the viewport, with a button, at `top` in the content of the viewport. */
-  function addMessage(id: string, top = OPEN_TOP): { message: HTMLElement; control: HTMLButtonElement } {
+  /** A message of the viewport, with a control, at `top` in the content of the viewport. */
+  function addMessage(
+    id: string,
+    top = OPEN_TOP,
+    control: HTMLElement = document.createElement("button"),
+  ): { message: HTMLElement; control: HTMLElement } {
     const message = document.createElement("div");
-    const control = document.createElement("button");
     message.dataset.messageId = id;
     message.append(control);
     Object.defineProperties(message, {
@@ -138,8 +144,16 @@ describe("useChatScroll", () => {
     });
   }
 
+  /** `stubFocusVisible` wraps the `matches` that it finds, so a second stub starts from the real one. */
+  function changeFocusVisible(visible: boolean): void {
+    vi.restoreAllMocks();
+    vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
+    stubFocusVisible(visible);
+  }
+
   beforeEach(() => {
     vi.useFakeTimers();
+    resize = stubResizeObservers();
     focused = true;
     vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
     box = { clientHeight: 600, scrollHeight: 2000, scrollTop: 0 };
@@ -153,6 +167,13 @@ describe("useChatScroll", () => {
       scrollTop: { get: () => box.scrollTop },
       scrollTo: { value: scrollTo },
     });
+    footer = document.createElement("div");
+    const card = document.createElement("div");
+    const input = document.createElement("textarea");
+    input.setAttribute("aria-label", "Message input");
+    card.append(input);
+    footer.append(card);
+    viewport.append(footer);
     document.body.append(viewport);
     scrollToBottom.mockClear();
     onFollow.mockClear();
@@ -162,6 +183,7 @@ describe("useChatScroll", () => {
     cleanup();
     viewport.remove();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 
@@ -372,13 +394,6 @@ describe("useChatScroll", () => {
       return hook;
     }
 
-    /** `stubFocusVisible` wraps the `matches` that it finds, so a second stub starts from the real one. */
-    function changeFocusVisible(visible: boolean): void {
-      vi.restoreAllMocks();
-      vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
-      stubFocusVisible(visible);
-    }
-
     it("stops the follow on keyboard focus in a message", () => {
       const { control } = addMessage("a2");
       stubFocusVisible(true);
@@ -553,9 +568,619 @@ describe("useChatScroll", () => {
     });
   });
 
+  describe("the hold of the focused element in view", () => {
+    /** The viewport shows from 100 px to 700 px of the window. */
+    const VIEW = { top: 100, bottom: 700 };
+
+    /** The focus ring reaches 4 px outside each control. */
+    const RING = 4;
+
+    let controlTop: number;
+    let footerTop: number;
+
+    /** A message whose control of `height` px is at `top()` in the content of the viewport. */
+    function placed(
+      id: string,
+      top: () => number,
+      height = 20,
+      control?: HTMLElement,
+    ): { message: HTMLElement; control: HTMLElement } {
+      const added = addMessage(id, OPEN_TOP, control);
+      added.control.getBoundingClientRect = () => {
+        const y = VIEW.top + top() - box.scrollTop;
+        return { top: y, bottom: y + height } as DOMRect;
+      };
+      added.control.style.outlineWidth = "2px";
+      added.control.style.outlineOffset = "2px";
+      return added;
+    }
+
+    /** A mount scrolled to 700 px, with keyboard focus on a control at `controlTop`. */
+    function mountHolding(height?: number, control?: HTMLElement) {
+      const added = placed("u3", () => controlTop, height, control);
+      const hook = mount();
+      box.scrollTop = 700;
+      scrollTo.mockClear();
+      focus(added.control);
+      const atFocus = scrollTo.mock.calls.slice();
+      scrollTo.mockClear();
+      return { ...hook, ...added, atFocus };
+    }
+
+    function grow(above: number, target: Element): void {
+      controlTop += above;
+      resize.report(target);
+    }
+
+    function viewTop(element: Element): number {
+      return element.getBoundingClientRect().top;
+    }
+
+    beforeEach(() => {
+      viewport.getBoundingClientRect = () => VIEW as DOMRect;
+      controlTop = 1000;
+      footerTop = VIEW.bottom;
+      footer.getBoundingClientRect = () => ({ top: footerTop }) as DOMRect;
+      footer.firstElementChild!.getBoundingClientRect = () => ({ top: footerTop + 16 }) as DOMRect;
+      stubFocusVisible(true);
+    });
+
+    describe("under the footer of the thread", () => {
+      beforeEach(() => {
+        footerTop = 650;
+      });
+
+      it.each([
+        ["whole", 1260, 735],
+        ["in part", 1240, 715],
+        ["with only its focus ring", 1228, 703],
+      ])("lifts an element under the footer %s to 1 px above it at the focus, then holds it there", (_case, top, lifted) => {
+        controlTop = top;
+        const { message, control, atFocus } = mountHolding();
+
+        expect(atFocus).toEqual([[{ top: lifted, behavior: "instant" }]]);
+        expect(viewTop(control) + 20 + RING).toBe(footerTop - 1);
+
+        grow(300, message);
+
+        expect(scrollTo.mock.calls).toEqual([[{ top: lifted + 300, behavior: "instant" }]]);
+        expect(viewTop(control) + 20 + RING).toBe(footerTop - 1);
+      });
+
+      it("keeps the focus ring above the footer after the late scroll event of a show that the browser rounds", () => {
+        controlTop = 1300.6;
+        scrollTo.mockImplementation((options) => {
+          box.scrollTop = Math.floor(options.top ?? box.scrollTop);
+        });
+        const { message, control } = mountHolding();
+        expect(box.scrollTop).toBe(775);
+
+        fire("scroll");
+        grow(0.9, message);
+
+        expect(viewTop(control) + 20 + RING).toBeLessThan(footerTop);
+      });
+
+      it("does not move an element whose focus ring ends 1 px above the footer", () => {
+        controlTop = 1225;
+        const { message, atFocus } = mountHolding();
+
+        grow(300, message);
+
+        expect(atFocus).toEqual([]);
+        expect(scrollTo.mock.calls).toEqual([[{ top: 1000, behavior: "instant" }]]);
+      });
+
+      it("keeps the focus ring of a lifted element above the footer while the element moves down by less than 1 px", () => {
+        controlTop = 1260;
+        const { message, control } = mountHolding();
+
+        grow(0.9, message);
+
+        expect(scrollTo).not.toHaveBeenCalled();
+        expect(viewTop(control) + 20 + RING).toBeLessThan(footerTop);
+      });
+
+      it("sends a scroll event directly after the lift, so a listener sees the new place", () => {
+        controlTop = 1260;
+        const tops: number[] = [];
+        viewport.addEventListener("scroll", () => {
+          tops.push(box.scrollTop);
+        });
+
+        mountHolding();
+
+        expect(tops).toEqual([735]);
+      });
+
+      it("lifts a tall element no higher than its focus ring at the top of the view", () => {
+        controlTop = 730;
+        const { control, atFocus } = mountHolding(560);
+
+        expect(atFocus).toEqual([[{ top: 726, behavior: "instant" }]]);
+        expect(viewTop(control) - RING).toBe(VIEW.top);
+      });
+
+      it("shows the top of a tall element that the top of the view cuts, with its focus ring", () => {
+        controlTop = 690;
+        const { control, atFocus } = mountHolding(600);
+
+        expect(atFocus).toEqual([[{ top: 686, behavior: "instant" }]]);
+        expect(viewTop(control) - RING).toBe(VIEW.top);
+      });
+
+      it("lifts the element that the focus moves to", () => {
+        const { message } = mountHolding();
+        const other = placed("a4", () => 1280);
+
+        focus(other.control);
+
+        expect(scrollTo.mock.calls).toEqual([[{ top: 755, behavior: "instant" }]]);
+        expect(viewTop(other.control) + 20 + RING).toBe(footerTop - 1);
+        grow(0, message);
+        expect(scrollTo).toHaveBeenCalledTimes(1);
+      });
+
+      it("lifts the element that a scroll toward the end brings in under the footer", () => {
+        controlTop = 1300;
+        const { message, control } = mountHolding();
+        box.scrollTop = 300;
+        fire("scroll");
+
+        box.scrollTop = 750;
+        fire("scroll");
+
+        expect(scrollTo.mock.calls).toEqual([[{ top: 775, behavior: "instant" }]]);
+        expect(viewTop(control) + 20 + RING).toBe(footerTop - 1);
+        grow(300, message);
+        expect(scrollTo.mock.calls.at(-1)).toEqual([{ top: 1075, behavior: "instant" }]);
+      });
+
+      it("does not lift the element that a scroll toward the start puts under the footer, and holds it there", () => {
+        const { message, control } = mountHolding();
+
+        box.scrollTop = 450;
+        fire("scroll");
+
+        expect(scrollTo).not.toHaveBeenCalled();
+        grow(300, message);
+        expect(scrollTo.mock.calls).toEqual([[{ top: 750, behavior: "instant" }]]);
+        expect(viewTop(control)).toBe(650);
+      });
+
+      it("lifts nothing at each step of a scroll toward the start", () => {
+        const { control } = mountHolding();
+
+        for (const top of [600, 500, 450, 400]) {
+          box.scrollTop = top;
+          fire("scroll");
+        }
+
+        expect(scrollTo).not.toHaveBeenCalled();
+        expect(viewTop(control)).toBe(700);
+      });
+
+      it("does not lift an element that gets focus that is not keyboard focus", () => {
+        const { message } = mountHolding();
+        const other = placed("a4", () => 1260);
+        changeFocusVisible(false);
+
+        focus(other.control);
+        grow(300, message);
+
+        expect(scrollTo).not.toHaveBeenCalled();
+      });
+
+      it("does not lift the element after a scroll gesture of the reader", () => {
+        controlTop = 1300;
+        const { message } = mountHolding();
+
+        message.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true }));
+        box.scrollTop = 750;
+        fire("scroll");
+
+        expect(scrollTo).not.toHaveBeenCalled();
+      });
+
+      it("shows an element below the view 1 px above the footer at the focus, then holds it there", () => {
+        controlTop = 1300;
+        const { message, control, atFocus } = mountHolding();
+
+        expect(atFocus).toEqual([[{ top: 775, behavior: "instant" }]]);
+        expect(viewTop(control) + 20 + RING).toBe(footerTop - 1);
+
+        grow(300, message);
+
+        expect(scrollTo.mock.calls).toEqual([[{ top: 1075, behavior: "instant" }]]);
+        expect(viewTop(control) + 20 + RING).toBe(footerTop - 1);
+      });
+    });
+
+    describe("out of view at the focus", () => {
+      it.each([
+        ["below the view", 1700, 1125, 675],
+        ["above the view", 200, 196, 104],
+        ["that the top of the view cuts", 690, 686, 104],
+        ["whose focus ring the top of the view cuts", 702, 698, 104],
+      ])("shows an element %s at once, then holds it there", (_case, top, shown, place) => {
+        controlTop = top;
+        const { message, control, atFocus } = mountHolding();
+
+        expect(atFocus).toEqual([[{ top: shown, behavior: "instant" }]]);
+        expect(viewTop(control)).toBe(place);
+
+        grow(300, message);
+
+        expect(scrollTo.mock.calls).toEqual([[{ top: shown + 300, behavior: "instant" }]]);
+        expect(viewTop(control)).toBe(place);
+      });
+
+      it("does not move an element whose focus ring starts at the top of the view", () => {
+        controlTop = 704;
+        const { atFocus } = mountHolding();
+
+        expect(atFocus).toEqual([]);
+      });
+
+      it("sends a scroll event directly after the scroll that shows the element", () => {
+        controlTop = 200;
+        const tops: number[] = [];
+        viewport.addEventListener("scroll", () => {
+          tops.push(box.scrollTop);
+        });
+
+        mountHolding();
+
+        expect(tops).toEqual([196]);
+      });
+
+      it("shows the element that the focus moves to, then holds it there", () => {
+        let otherTop = 200;
+        const { message } = mountHolding();
+        const other = placed("a1", () => otherTop);
+
+        focus(other.control);
+        expect(scrollTo.mock.calls).toEqual([[{ top: 196, behavior: "instant" }]]);
+
+        otherTop += 300;
+        resize.report(message);
+        expect(scrollTo.mock.calls.at(-1)).toEqual([{ top: 496, behavior: "instant" }]);
+        expect(viewTop(other.control)).toBe(104);
+      });
+
+      it("does not show an element that gets focus that is not keyboard focus", () => {
+        controlTop = 200;
+        const { control } = placed("u3", () => controlTop);
+        mount();
+        box.scrollTop = 700;
+        scrollTo.mockClear();
+        changeFocusVisible(false);
+
+        focus(control);
+
+        expect(scrollTo).not.toHaveBeenCalled();
+      });
+
+      it("does not show the element again when the window gets focus back", () => {
+        const { message } = mountHolding();
+        message.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
+        box.scrollTop = 0;
+        fire("scroll");
+
+        act(() => {
+          viewport.dispatchEvent(new FocusEvent("focusout", { relatedTarget: null }));
+        });
+        fire("focusin");
+
+        expect(scrollTo).not.toHaveBeenCalled();
+      });
+
+      it.each<[string, () => HTMLElement]>([
+        ["the composer", addComposerControl],
+        ["an element outside the viewport", () => document.body.appendChild(document.createElement("button"))],
+      ])("shows the element again when the focus comes back to it from %s", (_case, create) => {
+        const { control } = mountHolding();
+        const other = create();
+        box.scrollTop = 0;
+        fire("scroll");
+
+        focus(other);
+        focus(control);
+
+        expect(scrollTo.mock.calls).toEqual([[{ top: 425, behavior: "instant" }]]);
+        other.remove();
+      });
+    });
+
+    it("scrolls by the growth above the element, so the element keeps its place in the view", () => {
+      const { message, control } = mountHolding();
+
+      grow(300, message);
+      grow(50, message);
+
+      expect(scrollTo.mock.calls).toEqual([[{ top: 1000, behavior: "instant" }], [{ top: 1050, behavior: "instant" }]]);
+      expect(viewTop(control)).toBe(400);
+    });
+
+    it("keeps the first place when the browser rounds each scroll", () => {
+      const { message, control } = mountHolding();
+      scrollTo.mockImplementation((options) => {
+        box.scrollTop = Math.floor(options.top ?? box.scrollTop);
+      });
+
+      for (let growth = 0; growth < 5; growth += 1) {
+        grow(300.6, message);
+      }
+
+      expect(Math.abs(viewTop(control) - 400)).toBeLessThan(1);
+    });
+
+    describe("at a change of the content", () => {
+      /** Adds text above the control, `above` px high, and waits for the mutation observers. */
+      async function write(message: HTMLElement, above: number): Promise<void> {
+        controlTop += above;
+        await act(async () => {
+          message.prepend("More text.");
+          await Promise.resolve();
+        });
+      }
+
+      it("scrolls by the growth above the element, with no report of the resize", async () => {
+        const { message, control } = mountHolding();
+
+        await write(message, 300);
+
+        expect(scrollTo.mock.calls).toEqual([[{ top: 1000, behavior: "instant" }]]);
+        expect(viewTop(control)).toBe(400);
+      });
+
+      it("sends a scroll event after its own scroll, before a microtask that an earlier observer queued", async () => {
+        const events: string[] = [];
+        new MutationObserver(() => {
+          events.push("mutation");
+          queueMicrotask(() => {
+            events.push("microtask");
+          });
+        }).observe(viewport, { childList: true, subtree: true });
+        const { message } = mountHolding();
+        await act(async () => {});
+        events.length = 0;
+        box.scrollHeight = box.scrollTop + box.clientHeight;
+        viewport.addEventListener("scroll", () => {
+          events.push(`scroll ${box.scrollHeight - box.scrollTop - box.clientHeight}`);
+        });
+
+        box.scrollHeight += 300;
+        await write(message, 300);
+
+        expect(events).toEqual(["mutation", "scroll 0", "microtask"]);
+      });
+
+      it("does not scroll again at the report of the same resize", async () => {
+        const { message } = mountHolding();
+
+        await write(message, 300);
+        resize.report(message);
+
+        expect(scrollTo.mock.calls).toEqual([[{ top: 1000, behavior: "instant" }]]);
+      });
+
+      it("does not scroll after the hold ended", async () => {
+        const { message } = mountHolding();
+        const composer = addComposerControl();
+
+        focus(composer);
+        await write(message, 300);
+
+        expect(scrollTo).not.toHaveBeenCalled();
+      });
+    });
+
+    it("sends a scroll event directly after its own scroll at a resize, so a listener sees the view at the end", () => {
+      const { message } = mountHolding();
+      box.scrollHeight = box.scrollTop + box.clientHeight;
+      const distancesToEnd: number[] = [];
+      viewport.addEventListener("scroll", () => {
+        distancesToEnd.push(box.scrollHeight - box.scrollTop - box.clientHeight);
+      });
+
+      box.scrollHeight += 300;
+      grow(300, message);
+
+      expect(distancesToEnd).toEqual([0]);
+    });
+
+    it("does not scroll when the content grows below the element", () => {
+      const { message } = mountHolding();
+
+      grow(0, message);
+
+      expect(scrollTo).not.toHaveBeenCalled();
+    });
+
+    it("holds the place that a scroll of the reader gives", () => {
+      const { message } = mountHolding();
+
+      box.scrollTop = 600;
+      fire("scroll");
+      grow(300, message);
+
+      expect(scrollTo.mock.calls).toEqual([[{ top: 900, behavior: "instant" }]]);
+    });
+
+    it("stops the hold when the reader scrolls the element out of view", () => {
+      const { message } = mountHolding();
+
+      box.scrollTop = 0;
+      fire("scroll");
+      grow(300, message);
+
+      expect(scrollTo).not.toHaveBeenCalled();
+    });
+
+    describe("at a scroll gesture of the reader", () => {
+      function press(control: HTMLElement, key: string): void {
+        control.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      }
+
+      it.each<[string, (message: HTMLElement, control: HTMLElement) => void]>([
+        ["a wheel", (message) => message.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }))],
+        ["a pointerdown", (message) => message.dispatchEvent(new Event("pointerdown", { bubbles: true }))],
+        ...["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End"].map(
+          (key): [string, (message: HTMLElement, control: HTMLElement) => void] => [
+            `the key ${key}`,
+            (_message, control) => {
+              press(control, key);
+            },
+          ],
+        ),
+      ])("ends the hold at %s, also for the scroll that follows", (_case, gesture) => {
+        const { message, control } = mountHolding();
+
+        gesture(message, control);
+        box.scrollTop = 600;
+        fire("scroll");
+        grow(300, message);
+
+        expect(scrollTo).not.toHaveBeenCalled();
+      });
+
+      describe.each<[string, () => HTMLElement]>([
+        ["a link", () => Object.assign(document.createElement("a"), { href: "#seeds" })],
+        ["a scroll region", () => Object.assign(document.createElement("pre"), { tabIndex: 0 })],
+      ])("on %s", (_case, create) => {
+        it.each([false, true])("ends the hold at Space with shiftKey %s, also for the scroll that follows", (shiftKey) => {
+          const { message, control } = mountHolding(undefined, create());
+
+          control.dispatchEvent(new KeyboardEvent("keydown", { key: " ", shiftKey, bubbles: true }));
+          box.scrollTop = 600;
+          fire("scroll");
+          grow(300, message);
+
+          expect(scrollTo).not.toHaveBeenCalled();
+        });
+      });
+
+      it.each(["Enter", " ", "a"])("keeps the hold at the key %j on a button", (key) => {
+        const { message, control } = mountHolding();
+
+        press(control, key);
+        grow(300, message);
+
+        expect(scrollTo.mock.calls).toEqual([[{ top: 1000, behavior: "instant" }]]);
+      });
+
+      it("holds again at the next focus change", () => {
+        const { message } = mountHolding();
+        const other = placed("a4", () => controlTop + 200);
+        message.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
+        box.scrollTop = 900;
+        fire("scroll");
+
+        focus(other.control);
+        grow(300, message);
+
+        expect(scrollTo.mock.calls).toEqual([[{ top: 1200, behavior: "instant" }]]);
+        expect(viewTop(other.control)).toBe(400);
+      });
+    });
+
+    it("measures nothing at the scroll event of its own scroll", () => {
+      const { message, control } = mountHolding();
+      grow(300, message);
+
+      controlTop += 100;
+      fire("scroll");
+      resize.report(message);
+
+      expect(scrollTo.mock.calls).toEqual([[{ top: 1000, behavior: "instant" }], [{ top: 1100, behavior: "instant" }]]);
+      expect(viewTop(control)).toBe(400);
+    });
+
+    it("measures nothing at a second scroll event of its own scroll", () => {
+      const { message, control } = mountHolding();
+      grow(300, message);
+      fire("scroll");
+
+      controlTop += 100;
+      fire("scroll");
+      resize.report(message);
+
+      expect(scrollTo.mock.calls).toEqual([[{ top: 1000, behavior: "instant" }], [{ top: 1100, behavior: "instant" }]]);
+      expect(viewTop(control)).toBe(400);
+    });
+
+    it("measures at a scroll of the reader back to the place of its own scroll", () => {
+      const { message } = mountHolding();
+      grow(300, message);
+      fire("scroll");
+      box.scrollTop = 900;
+      fire("scroll");
+
+      box.scrollTop = 1000;
+      fire("scroll");
+      grow(100, message);
+
+      expect(scrollTo.mock.calls).toEqual([[{ top: 1000, behavior: "instant" }], [{ top: 1100, behavior: "instant" }]]);
+    });
+
+    it("measures at a scroll of the reader after the event of its own scroll", () => {
+      const { message } = mountHolding();
+      grow(300, message);
+      fire("scroll");
+
+      box.scrollTop = 900;
+      fire("scroll");
+      grow(100, message);
+
+      expect(scrollTo.mock.calls).toEqual([[{ top: 1000, behavior: "instant" }], [{ top: 1000, behavior: "instant" }]]);
+    });
+
+    it("holds the element of another message that the focus moves to", () => {
+      let otherTop = 1200;
+      const { message } = mountHolding();
+      const other = placed("a4", () => otherTop);
+
+      focus(other.control);
+      otherTop += 300;
+      resize.report(message);
+
+      expect(scrollTo.mock.calls).toEqual([[{ top: 1000, behavior: "instant" }]]);
+      expect(viewTop(other.control)).toBe(600);
+    });
+
+    it("does not hold an element that left the page with no focusout", () => {
+      const { message } = mountHolding();
+
+      message.remove();
+      grow(300, message);
+
+      expect(scrollTo).not.toHaveBeenCalled();
+    });
+
+    it("ends the hold when the focus moves to the composer", () => {
+      const { message } = mountHolding();
+      const composer = addComposerControl();
+
+      focus(composer);
+      grow(300, message);
+
+      expect(scrollTo).not.toHaveBeenCalled();
+      expect(resize.observed(message)).toBe(false);
+    });
+
+    it("ends the hold when the viewport goes away", () => {
+      const { message, rerender } = mountHolding();
+
+      rerender({ viewport: null });
+
+      expect(resize.observed(message)).toBe(false);
+    });
+  });
+
   describe("unmount", () => {
-    it("removes its listeners and its timer", () => {
-      const { control } = addMessage("a2");
+    it("removes its listeners, its timer and its observer", () => {
+      const { message, control } = addMessage("a2");
       stubFocusVisible(true);
       const { unmount } = mount();
       focus(control);
@@ -563,10 +1188,12 @@ describe("useChatScroll", () => {
       const timers = vi.getTimerCount();
       fire("focusout");
       expect(vi.getTimerCount()).toBe(timers + 1);
+      expect(resize.observed(message)).toBe(true);
 
       unmount();
 
       expect(vi.getTimerCount()).toBe(timers);
+      expect(resize.observed(message)).toBe(false);
       fire("scroll");
       fire("focusout");
       expect(vi.getTimerCount()).toBe(timers);

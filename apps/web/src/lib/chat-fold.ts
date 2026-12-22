@@ -505,13 +505,26 @@ function addChunk(step: Step, type: "text" | "reasoning", update: AcpObject): vo
   }
 
   const messageId = stringOf(update.messageId);
-  changeOpen(step, (parts) => {
+  const continued = (parts: readonly ChatPart[]): readonly ChatPart[] | undefined => {
     const last = parts.at(-1);
-    if ((last?.type === "text" || last?.type === "reasoning") && last.type === type && last.messageId === messageId) {
-      return parts.with(-1, { ...last, text: last.text + text });
+    return (last?.type === "text" || last?.type === "reasoning") && last.type === type && last.messageId === messageId
+      ? parts.with(-1, { ...last, text: last.text + text })
+      : undefined;
+  };
+
+  // The agent ends the text that it writes before it reads a new message, so the text continues above that message.
+  const { messages, entry } = step;
+  if (messageId !== undefined && messages.at(-1)?.role === "user") {
+    const above = messages.findLast((message) => message.role === "assistant");
+    const parts = above && continued(above.parts);
+    if (above && parts) {
+      messages[messages.indexOf(above)] = { ...above, lastAt: entry.at, parts };
+      return;
     }
-    return [...parts, { type, text, ...(messageId === undefined ? {} : { messageId }) }];
-  });
+  }
+
+  changeOpen(step, (parts) =>
+    continued(parts) ?? [...parts, { type, text, ...(messageId === undefined ? {} : { messageId }) }]);
 }
 
 function setPlan(step: Step, update: AcpObject): void {

@@ -13,13 +13,20 @@ import { CLAUDE_BACKGROUND_RULE } from "../../src/agents/claude-background.js";
 import { FILE_LINK_RULE } from "../../src/agents/chat-rules.js";
 import { SESSION_ENV, target, untilGone, untilPid } from "../helpers.js";
 
-/** Counts the evaluations of the adapter entry. The real entry would serve ACP over the stdio of the test worker. */
-const entry = vi.hoisted(() => ({ evaluated: 0 }));
+/**
+ * What `serve()` calls in the two packages that it loads. The real ones would read the managed settings of
+ * this machine, and serve ACP over the stdio of the test worker.
+ */
+const packages = vi.hoisted(() => ({ resolveSettings: vi.fn(), serveAcp: vi.fn() }));
 
-vi.mock("@agentclientprotocol/claude-agent-acp/dist/index.js", () => {
-  entry.evaluated += 1;
-  return {};
-});
+vi.mock("@anthropic-ai/claude-agent-sdk", () => ({ resolveSettings: packages.resolveSettings }));
+
+vi.mock("@agentclientprotocol/claude-agent-acp", () => ({ serveAcp: packages.serveAcp }));
+
+/** The `_meta.claudeCode.options` that keep Remote Control off. */
+const NO_REMOTE_CONTROL = { extraArgs: { settings: '{"remoteControlAtStartup":false}' } };
+
+const IDLE_COMPACT_DELAY = { CLAUDE_AGENT_ACP_IDLE_COMPACT_DELAY_MS: "2147483647" };
 
 /** A child that the next spawn gives in place of a real one. */
 const spawning = vi.hoisted(() => ({ next: undefined as ChildProcess | undefined }));
@@ -159,17 +166,21 @@ describe("claudeAdapter.launch", () => {
       HOME: "/home/alice",
       ANTHROPIC_MODEL: "opus",
       CLAUDE_CODE_EXECUTABLE: bin.claude,
+      ...IDLE_COMPACT_DELAY,
     });
   });
 
   it("runs the adapter under bun with no bunfig.toml and no .env of the chat folder", async () => {
     const bin = await binWith(0o755);
-    const adapter = createClaudeAdapter({ host: { runtime: "bun", resolve: () => "file:///opt/app/adapter/dist/index.js" } });
+    const resolve = vi.fn(() => "file:///opt/app/adapter/package.json");
+    const adapter = createClaudeAdapter({ host: { runtime: "bun", resolve } });
 
     const launch = launched({ PATH: bin.dir }, adapter);
 
+    expect(resolve).toHaveBeenCalledExactlyOnceWith("@agentclientprotocol/claude-agent-acp/package.json");
     expect(launch.command).toBe(process.execPath);
     expect(launch.args).toEqual(["--no-env-file", "--config=/dev/null", "/opt/app/adapter/dist/index.js"]);
+    expect(launch.env).toEqual({ PATH: bin.dir, CLAUDE_CODE_EXECUTABLE: bin.claude, ...IDLE_COMPACT_DELAY });
   });
 
   it("runs the agent mode of the compiled daemon with the environment of the daemon, and resolves nothing", async () => {
@@ -182,7 +193,7 @@ describe("claudeAdapter.launch", () => {
     expect(launch).toEqual({
       command: process.execPath,
       args: ["--agent", "claude"],
-      env: { PATH: bin.dir, HOME: "/home/alice", CLAUDE_CODE_EXECUTABLE: bin.claude },
+      env: { PATH: bin.dir, HOME: "/home/alice", CLAUDE_CODE_EXECUTABLE: bin.claude, ...IDLE_COMPACT_DELAY },
     });
     expect(resolve).not.toHaveBeenCalled();
   });
@@ -227,12 +238,122 @@ describe("claudeAdapter.launch", () => {
 });
 
 describe("claudeAdapter.serve", () => {
-  it("evaluates the entry of the adapter package, which serves ACP in this process", async () => {
-    expect(entry.evaluated).toBe(0);
+  const EVENTS = ["unhandledRejection", "SIGTERM", "SIGINT"] as const;
 
+  const MANAGED = "TASMA_TEST_MANAGED";
+
+  /**
+   * Runs `serve()` with `settings` as the managed settings. The console and the exit of this process are spies,
+   * and the end of the test removes what `serve()` leaves in the process.
+   */
+  async function serving(settings: () => Promise<unknown>) {
+    const { log, info, warn, debug } = console;
+    const before = new Map(EVENTS.map((event) => [event, process.rawListeners(event)]));
+    const added = (event: (typeof EVENTS)[number]) => {
+      const listeners = process.rawListeners(event) as ((reason?: unknown) => void)[];
+      return listeners.filter((listener) => !before.get(event)?.includes(listener));
+    };
+    const written = vi.spyOn(console, "error").mockImplementation(() => {});
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as unknown as typeof process.exit);
+    const resume = vi.spyOn(process.stdin, "resume").mockReturnThis();
+    onTestFinished(() => {
+      for (const event of EVENTS) for (const listener of added(event)) process.off(event, listener);
+      Object.assign(console, { log, info, warn, debug });
+      delete process.env[MANAGED];
+      vi.restoreAllMocks();
+      packages.resolveSettings.mockReset();
+      packages.serveAcp.mockReset();
+    });
+
+    let close!: () => void;
+    const closed = new Promise<void>((resolve) => (close = resolve));
+    const dispose = vi.fn(async () => {});
+    let managedAtStart: string | undefined;
+    packages.resolveSettings.mockImplementation(settings);
+    packages.serveAcp.mockImplementation(() => {
+      managedAtStart = process.env[MANAGED];
+      return { closed, dispose };
+    });
     await claudeAdapter.serve?.();
 
-    expect(entry.evaluated).toBe(1);
+    return { written, exit, resume, close, dispose, managedAtStart, added };
+  }
+
+  const loaded = (didNotLoad: false | string[] = false, env?: Record<string, string>) =>
+    async () => ({ effective: { env }, machinePolicy: { didNotLoad } });
+
+  it("serves ACP v1 over the stdio of this process, with the managed variables in its environment", async () => {
+    const { written, exit, resume, managedAtStart } = await serving(loaded(false, { [MANAGED]: "gateway" }));
+
+    expect(packages.resolveSettings).toHaveBeenCalledExactlyOnceWith({ settingSources: [] });
+    expect(packages.serveAcp).toHaveBeenCalledExactlyOnceWith(undefined, { protocols: "v1" });
+    expect(managedAtStart).toBe("gateway");
+    expect(resume).toHaveBeenCalledOnce();
+    expect(written).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it("starts with one line on stderr when the managed settings cannot be read", async () => {
+    const { written } = await serving(() => Promise.reject(new Error("EMFILE: too many open files")));
+
+    expect(written.mock.calls).toEqual([["The managed settings of Claude Code did not load: EMFILE: too many open files"]]);
+    expect(packages.serveAcp).toHaveBeenCalledOnce();
+  });
+
+  it("names the sources of managed settings that did not load on stderr, and applies the others", async () => {
+    const { written, managedAtStart } = await serving(loaded(["profile", "file"], { [MANAGED]: "gateway" }));
+
+    expect(written.mock.calls).toEqual([["The managed settings of Claude Code did not load from: profile, file"]]);
+    expect(managedAtStart).toBe("gateway");
+  });
+
+  it("sends the console to stderr, because stdout carries ACP", async () => {
+    const { written } = await serving(loaded());
+
+    console.log("a");
+    console.info("b");
+    console.warn("c");
+    console.debug("d");
+
+    expect(written.mock.calls).toEqual([["a"], ["b"], ["c"], ["d"]]);
+  });
+
+  it("writes an unhandled rejection to stderr, and does not exit", async () => {
+    const { written, exit, added } = await serving(loaded());
+    const reason = new Error("the model is gone");
+
+    for (const listener of added("unhandledRejection")) listener(reason);
+
+    expect(written.mock.calls).toEqual([["Unhandled rejection:", reason]]);
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it.each(["close", "SIGTERM", "SIGINT"] as const)("disposes of the agent and exits with code 0 at %s", async (end) => {
+    const { exit, close, dispose, added } = await serving(loaded());
+
+    if (end === "close") close();
+    else for (const listener of added(end)) listener();
+
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledExactlyOnceWith(0));
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(dispose.mock.invocationCallOrder[0]).toBeLessThan(exit.mock.invocationCallOrder[0]!);
+  });
+
+  it("exits with code 0 also when the dispose fails, and writes the error to stderr", async () => {
+    const { written, exit, close, dispose } = await serving(loaded());
+    const error = new Error("the session is gone");
+    dispose.mockRejectedValue(error);
+
+    close();
+
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledExactlyOnceWith(0));
+    expect(written.mock.calls).toEqual([["The Claude agent did not close cleanly:", error]]);
+  });
+});
+
+describe("claudeAdapter.refusesCommands", () => {
+  it("takes an invalid request at a prompt that starts with a command for the refusal of the command", () => {
+    expect(claudeAdapter.refusesCommands).toBe(true);
   });
 });
 
@@ -576,6 +697,7 @@ describe("claudeAdapter.skillListed", () => {
 describe("claudeAdapter.projectSessionMeta", () => {
   it("appends the background rule, the file link rule and the context of the project to the system prompt of a project chat", () => {
     expect(claudeAdapter.projectSessionMeta?.("ALPHA")).toEqual({
+      claudeCode: { options: NO_REMOTE_CONTROL },
       systemPrompt: {
         append: `${CLAUDE_BACKGROUND_RULE}\n\n${FILE_LINK_RULE}\n\n`
           + "This chat runs in the Tasma app, a local task manager. The chat belongs to the Tasma project with the tag "
@@ -596,7 +718,7 @@ describe("claudeAdapter.projectSessionMeta", () => {
 describe("claudeAdapter.optionsSessionMeta", () => {
   it("opens a session that the CLI does not save, with the user settings alone", () => {
     expect(claudeAdapter.optionsSessionMeta).toEqual({
-      claudeCode: { options: { persistSession: false, settingSources: ["user"] } },
+      claudeCode: { options: { persistSession: false, settingSources: ["user"], ...NO_REMOTE_CONTROL } },
     });
   });
 });
@@ -604,6 +726,7 @@ describe("claudeAdapter.optionsSessionMeta", () => {
 describe("claudeAdapter background commands", () => {
   it("appends the rule of the two marks and then the file link rule to the system prompt of each step chat", () => {
     expect(claudeAdapter.sessionMeta).toEqual({
+      claudeCode: { options: NO_REMOTE_CONTROL },
       systemPrompt: {
         append: "Rule of this application: every time you start a command in the background (the Bash tool with "
           + "run_in_background, or the Monitor tool), give it a description that begins with one of two marks. Use [job] "

@@ -118,6 +118,10 @@ describe("codexAdapter", () => {
     expect(codexAdapter.closeBeforeEnd).toBe(true);
   });
 
+  it("does not take an invalid request at a prompt for the refusal of a command", () => {
+    expect(codexAdapter.refusesCommands).toBeUndefined();
+  });
+
   it("reads each error of Codex for a thread it does not have as a lost session", () => {
     expect(codexAdapter.sessionLost?.("no rollout found for thread id 0199a4f2-7c1e-7d40-9b6a-3f2e8c5d1a70")).toBe(true);
     expect(codexAdapter.sessionLost?.("thread not loaded: 0199a4f2-7c1e-7d40-9b6a-3f2e8c5d1a70")).toBe(true);
