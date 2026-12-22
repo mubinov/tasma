@@ -122,10 +122,9 @@ type LiveChatBase<C extends Chat | ProjectChat> = {
   /** Calls on one handle write in call order. */
   append(event: ChatEvent): Promise<ChatEntry>;
   /**
-   * When the fold has a turn, a job, an own turn or an open request, writes a
-   * cancelled resolution of the daemon for each open request, and then
-   * `interrupted`. It reads the fold in its turn of the write order, so it sees
-   * every write called before it.
+   * When `chatBusy` is true of the fold, writes a cancelled resolution of the
+   * daemon for each open request, and then `interrupted`. It reads the fold in
+   * its turn of the write order, so it sees every write called before it.
    */
   interrupt(): Promise<void>;
   setSession(session: string): Promise<void>;

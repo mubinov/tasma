@@ -34,10 +34,12 @@ import {
 import {
   button,
   composer,
+  composerButtons,
   findComposer,
   logOf,
   MESSAGES_PATH,
   MODE_TRIGGER,
+  modeTrigger,
   notices,
   posts,
   readStarted,
@@ -74,10 +76,6 @@ const MODE_LOG = chatEntries([
 ]);
 
 const AUTO_LIST = optionsUpdate(modeOption("auto"));
-
-function modeTrigger(): HTMLElement {
-  return screen.getByRole("button", MODE_TRIGGER);
-}
 
 /** Picks the value by its name in the mode menu. */
 async function pickMode(user: ReturnType<typeof userEvent.setup>, name: string): Promise<void> {
@@ -1026,6 +1024,22 @@ describe("the effort picker", () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(modelTrigger());
     });
+  });
+
+  it.each([
+    ["trigger", async () => { await focusTrigger({ name: "High effort" }); }],
+    ["menu", async () => { await openFromKeyboard(userEvent.setup(), { name: "High effort" }, "Effort"); }],
+  ])("gives the focus of the %s of an Effort picker that leaves at the end of a turn to the Model picker", async (_case, focus) => {
+    const log = logOf(chatEntries([optionsUpdate(modelOption("default"), effortOption("high")), userMessage("Build.")]));
+    await renderPanel(log);
+    await focus();
+
+    log.answer(2, { cursor: 4, entries: chatEntries([optionsUpdate(modelOption("model-c")), turnEnd()], 3) });
+
+    await waitFor(() => {
+      expect(composerButtons()).toEqual(["Send message"]);
+    });
+    expect(document.activeElement).toBe(modelTrigger());
   });
 
   it("gives the focus of a Mode picker that leaves to the Model picker that takes its place", async () => {

@@ -25,7 +25,18 @@ import type { ChatRunner } from "../../src/chats/runner.js";
 import { createProjectHost } from "../../src/projects/host.js";
 import { WriteQueue } from "../../src/tasks/serialize.js";
 import { freePort, logOf, plant, projectConfig, projectsRoot, target, taskFile, taskText } from "../helpers.js";
-import { answerText, CODE_WORD, filesMessage, lastNonUpdate, runs, TURN_MS, turnsEnded, within } from "./real-chat.js";
+import {
+  answerText,
+  CODE_WORD,
+  filesMessage,
+  lastNonUpdate,
+  runs,
+  subagentCounts,
+  subagentsPrompt,
+  TURN_MS,
+  turnsEnded,
+  within,
+} from "./real-chat.js";
 
 const PING = "Reply with the single word: pong";
 
@@ -374,6 +385,34 @@ describe.skipIf(process.env.TASMA_REAL_CLAUDE !== "1")("a chat with the real Cla
     expect(lastNonUpdate(second)).toMatchObject({ kind: "turn-end" });
     expect(answerText(second).toLowerCase()).toContain("pong");
   }, 5 * TURN_MS);
+
+  it("lists two background subagents, and then an empty list", async () => {
+    const { runner } = await world(claudeAdapter, { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token() });
+    const live = await runner.start({
+      tag: "ALPHA", task: "ALPHA-1", step: "dev:build", agent: "claude", text: subagentsPrompt("sleep 40"), client: "test",
+    });
+
+    expect(await within(3 * TURN_MS, async () => {
+      const counts = subagentCounts(await allowOpen(runner, live));
+      return counts.includes(2) && counts.at(-1) === 0;
+    })).toBe(true);
+  }, 4 * TURN_MS);
+
+  it("ends two background subagents at a stop", async () => {
+    const command = `ping -c 120 -W ${String(1000 + Math.floor(Math.random() * 9000))} 127.0.0.1`;
+    const { runner } = await world(claudeAdapter, { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token() });
+    const live = await runner.start({
+      tag: "ALPHA", task: "ALPHA-1", step: "dev:build", agent: "claude", text: subagentsPrompt(command), client: "test",
+    });
+    expect(await within(2 * TURN_MS, async () => {
+      await allowOpen(runner, live);
+      return live.fold.subagents.length === 2 && await runs(command);
+    })).toBe(true);
+
+    await runner.cancel(live, { client: "test" });
+
+    expect(await within(15_000, async () => live.fold.subagents.length === 0 && !(await runs(command)))).toBe(true);
+  }, 3 * TURN_MS);
 
   it("starts a new chat in the mode that the defaults of the agent hold", async () => {
     const { runner, root } = await world(claudeAdapter, { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token() });

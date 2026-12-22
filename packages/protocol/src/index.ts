@@ -60,6 +60,7 @@ export type {
   ChatStartInput,
   ChatState,
   ChatStatus,
+  ChatSubagent,
   PermissionAnswer,
   ProjectChat,
   ProjectChatListItem,

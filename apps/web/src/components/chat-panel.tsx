@@ -16,7 +16,7 @@ import {
 } from "@kit/components/assistant-ui/elements/thread.aui";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
-import { chatBusy, turnRuns, type Chat, type ChatStatus, type Client, type ProjectChat } from "@tasma/protocol";
+import { chatBusy, turnRuns, type Chat, type ChatStatus, type ChatSubagent, type Client, type ProjectChat } from "@tasma/protocol";
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useChatLog } from "../api/chat-log";
 import { chatQuery, type ChatPlace } from "../api/queries";
@@ -65,6 +65,7 @@ import { SentFiles } from "./sent-files";
 import { SlashCommandMenu, type SlashCommandInput } from "./slash-command-menu";
 import { Tooltip } from "./tooltip";
 import { VoiceActions } from "./voice-input";
+import { WorkingAgents } from "./working-agents";
 
 type ChatPanelProps = {
   tag: string;
@@ -108,6 +109,7 @@ type ComposerExtras = ChatOptionPicks & {
   files: ComposerFiles;
   commands: SlashCommandInput;
   mentions: MentionInput;
+  subagents: readonly ChatSubagent[];
 };
 
 function isComposerExtras(extras: unknown): extras is ComposerExtras {
@@ -161,7 +163,7 @@ function ChatComposerBelow(): ReactNode {
   );
 }
 
-function ChatPickerLine({ picks, pick, onLineLost }: ComposerExtras): ReactNode {
+function ChatPickerLine({ picks, pick, onLineLost, subagents }: ComposerExtras): ReactNode {
   const pickerLost = pickerFocusLost(onLineLost);
 
   return (
@@ -180,6 +182,7 @@ function ChatPickerLine({ picks, pick, onLineLost }: ComposerExtras): ReactNode 
           onFocusLost={pickerLost}
         />
       ))}
+      {subagents.length > 0 && <WorkingAgents subagents={subagents} onFocusLost={pickerLost} />}
     </PickerLine>
   );
 }
@@ -444,7 +447,7 @@ function ChatTranscript(
 ): ReactNode {
   const { view, ready: caughtUp, failures, resets } = useChatLog(client, tag, task, chat, record.seq);
   const ready = caughtUp && resets === 0;
-  const { status, ownTurn } = view.fold;
+  const { status, ownTurn, subagents } = view.fold;
   const running = turnRuns(view.fold);
   const statusKey = JSON.stringify(status);
   const busy = chatBusy(view.fold);
@@ -497,6 +500,7 @@ function ChatTranscript(
         files: COMPOSER_FILES,
         commands: { agent, commands: view.commands, running },
         mentions,
+        subagents,
       };
   const runtime = useExternalStoreRuntime({
     // One view for the whole log: a message that the kit first sees as running shows its text only
@@ -504,8 +508,8 @@ function ChatTranscript(
     messages: ready ? view.messages : NO_MESSAGES,
     convertMessage: (message: ChatMessage) => chatThreadMessage(message, folder, agent, place),
     // The whole turn, also while it waits at a request: the kit shows Stop when the message input is empty.
-    // A job wait shows no Stop.
-    isRunning: ready && running,
+    // Stop also ends the subagents, so it shows while they work. A job wait shows no Stop.
+    isRunning: ready && (running || subagents.length > 0),
     // With a queue, the kit sends each message here and never to `onNew`, also during a turn.
     queue: {
       items: NO_QUEUE_ITEMS,

@@ -175,3 +175,12 @@ export async function settle(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
 }
+
+export function modeTrigger(): HTMLElement {
+  return screen.getByRole("button", MODE_TRIGGER);
+}
+
+/** The labels of Stop and Send of the composer, in page order. */
+export function composerButtons(): (string | null)[] {
+  return screen.queryAllByRole("button", { name: /^(Stop generating|Send message)$/ }).map((one) => one.getAttribute("aria-label"));
+}

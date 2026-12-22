@@ -4,6 +4,7 @@
 
 import { openTreeWorkflows } from "@tasma/engine";
 import type { StepOwner } from "@tasma/engine";
+import type { ChatSubagent } from "@tasma/protocol";
 import type { RunningCommand } from "../agents/adapter.js";
 import type { ProjectHost } from "../projects/host.js";
 
@@ -53,8 +54,8 @@ async function ownerOf(
 }
 
 /** Escaped, so that a quote in a name cannot end it. */
-function quoted(commands: RunningCommand[]): string {
-  return commands.map((command) => JSON.stringify(command.name)).join(", ");
+function quoted(named: readonly { name: string }[]): string {
+  return named.map(({ name }) => JSON.stringify(name)).join(", ");
 }
 
 /** The reason of the failure of a chat whose `job` commands still ran `holdMs` after the last activity. */
@@ -69,6 +70,12 @@ export function holdReason(jobs: RunningCommand[], others: RunningCommand[], hol
 /** The reason of the failure of a chat whose agent still ran an own turn `holdMs` after the last activity. */
 export function ownTurnReason(holdMs: number): string {
   return `The agent ran a turn by itself with no update for ${String(holdMs / HOUR_MS)} hours, so Tasma stopped the agent. Send a message to continue.`;
+}
+
+/** The reason of the failure of a chat whose subagents still worked `holdMs` after the last activity. */
+export function subagentsReason(subagents: readonly ChatSubagent[], holdMs: number): string {
+  const held = subagents.length === 1 ? "The subagent" : "The subagents";
+  return `${held} ${quoted(subagents)} ran for ${String(holdMs / HOUR_MS)} hours with no update, so Tasma stopped the agent. Send a message to continue.`;
 }
 
 /** The text that the next prompt of a chat begins with, after an idle stop ended `commands`. */

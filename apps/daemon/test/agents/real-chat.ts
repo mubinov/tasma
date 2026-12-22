@@ -99,6 +99,19 @@ export function lastNonUpdate(log: ChatEvent[]): ChatEvent | undefined {
   return log.findLast((event) => event.kind !== "update");
 }
 
+/** The message that starts two background subagents, each of which runs `command`. */
+export function subagentsPrompt(command: string): string {
+  return [
+    "Start 2 subagents in the background, and end your turn without waiting for them.",
+    `Each subagent runs the shell command \`${command}\` in the foreground, waits until it ends, and then replies with the single word: finished`,
+  ].join(" ");
+}
+
+/** The number of subagents in each `subagents` event of `log`. */
+export function subagentCounts(log: ChatEvent[]): number[] {
+  return log.flatMap((event) => (event.kind === "subagents" ? [event.subagents.length] : []));
+}
+
 /** The text of the answers of the agent in `log`. */
 export function answerText(log: ChatEvent[]): string {
   return log.flatMap((event) => {

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { MockInstance } from "vitest";
 import { createChat, TaskStoreError } from "@tasma/engine";
 import type { ChatLog, ChatLogEntry, ProjectChatLog } from "@tasma/engine";
-import { chatBusy } from "@tasma/protocol";
+import { CHAT_START, chatBusy } from "@tasma/protocol";
 import type { ChatEntry, ChatEvent, ChatFile, FeedEvent } from "@tasma/protocol";
 import type { IncomingFile } from "../../src/chats/files.js";
 import { createChatRegistry, isProjectChat } from "../../src/chats/registry.js";
@@ -103,6 +103,11 @@ const UPDATE: ChatEvent = { kind: "update", update: { sessionUpdate: "agent_mess
 
 const TURN_END: ChatEvent = { kind: "turn-end", stopReason: "end_turn" };
 
+const SUBAGENTS: ChatEvent = {
+  kind: "subagents",
+  subagents: [{ id: "child-1", name: "Read the parser", startedAt: "2026-09-01T10:00:00.000Z" }],
+};
+
 type World = { chats: ChatRegistry; writes: WriteQueue; events: FeedEvent[]; server: TestServer };
 
 /** A tree holding project ALPHA with the tasks ALPHA-1 and ALPHA-2. */
@@ -199,7 +204,7 @@ describe("creating a chat", () => {
       stateSeq: 1,
       state: "working",
     });
-    expect(live.fold).toEqual({ turn: true, job: false, ownTurn: false, open: [], status: { state: "working" } });
+    expect(live.fold).toEqual({ ...CHAT_START, turn: true, status: { state: "working" } });
     expect(live.diagnostics).toEqual([]);
     await expect(live.read(0)).resolves.toMatchObject([{ seq: 1, event: { kind: "user", ...MESSAGE } }]);
     expect(events).toEqual([chatEvent(1, "working")]);
@@ -754,6 +759,7 @@ describe("the inactive mark of a chat", () => {
     ["a question waits after the turn end", [TURN_END, QUESTION]],
     ["a job runs", [TURN_END, { kind: "background", job: true, ownTurn: false }]],
     ["an own turn runs", [TURN_END, { kind: "background", job: false, ownTurn: true }]],
+    ["a subagent works", [TURN_END, SUBAGENTS]],
   ])("is refused with turn-running while %s, and writes and publishes nothing", async (_case, appended) => {
     const root = await tree();
     const { chats, events } = await world(root);
@@ -1208,14 +1214,14 @@ describe("recovering a chat that an earlier daemon left in a turn or with an ope
   it.each<[string, ChatEvent]>([
     ["a job", { kind: "background", job: true, ownTurn: false }],
     ["an own turn", { kind: "background", job: false, ownTurn: true }],
-  ])("interrupts a log that ends with %s, and publishes the change of state", async (_case, background) => {
-    const { chats, events, root } = await planted([background, TURN_END]);
+    ["a subagent that works", SUBAGENTS],
+  ])("interrupts a log that ends with %s, and publishes the change of state", async (_case, active) => {
+    const { chats, events, root } = await planted([active, TURN_END]);
 
     const live = await chats.get("ALPHA", "ALPHA-1", 1);
 
     expect(live.chat.state).toBe("needs-you");
-    expect(live.fold.job).toBe(false);
-    expect(live.fold.ownTurn).toBe(false);
+    expect(live.fold).toEqual(CHAT_START);
     expect((await logOfChat(root)).at(-1)).toEqual(INTERRUPTED);
     expect(events).toEqual([chatEvent(1, "needs-you")]);
   });
@@ -1233,7 +1239,7 @@ describe("recovering a chat that an earlier daemon left in a turn or with an ope
 
     const { chats: listed } = await chats.list("ALPHA", "ALPHA-1");
 
-    expect(listed[0]?.fold).toEqual({ turn: false, job: false, ownTurn: false, open: [], status: { state: "needs-you" } });
+    expect(listed[0]?.fold).toEqual(CHAT_START);
     expect((await logOfChat(root)).slice(-3)).toEqual([
       PERMISSION,
       { kind: "permission-resolved", request: "r-1", outcome: { outcome: "cancelled" } },

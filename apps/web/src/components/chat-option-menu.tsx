@@ -3,11 +3,11 @@ import { useId, type ReactNode } from "react";
 import type { ChatOption } from "../lib/chat-fold";
 import { chatOptionValueName, pickerLabel, pickerText, type Picker } from "../lib/chat-messages";
 import { CaretDownIcon, CircleNotchIcon } from "../lib/icons";
-import { PICKER_LINE_MARK, PICKER_TRIGGER_MARK, type PickerFocusLost } from "../lib/picker-line";
+import { PICKER_FOCUS_MARK, PICKER_LINE_MARK, PICKER_TRIGGER_MARK, type PickerFocusLost } from "../lib/picker-line";
 import { pickerKeyShortcuts, SHORTCUT_MODIFIER_CAPS } from "../lib/picker-shortcut";
 import { useFocusLost } from "../lib/use-focus-lost";
 import { usePickerMenu } from "../lib/use-picker-menu";
-import { MENU_RADIO_ITEM_CLASS, POPUP_CLASS, POSITIONER_CLASS } from "./control-classes";
+import { MENU_RADIO_ITEM_CLASS, PICKER_CARET_CLASS, POPUP_CLASS, POSITIONER_CLASS } from "./control-classes";
 import { RadioIndicator } from "./radio-indicator";
 import { Tooltip } from "./tooltip";
 
@@ -16,8 +16,6 @@ import { Tooltip } from "./tooltip";
 const PICKER_TRIGGER_CLASS
   = "group/picker inline-flex min-h-7 min-w-0 max-w-full items-center gap-1.25 rounded-control px-1.5 py-0.75 "
     + "text-left text-sm not-aria-disabled:hover:bg-surface-2 aria-expanded:bg-surface-2";
-
-const CARET_CLASS = "shrink-0 text-dim group-aria-expanded/picker:rotate-180 group-aria-expanded/picker:text-text";
 
 const MENU_POPUP_CLASS = `max-h-(--available-height) max-w-(--available-width) overflow-y-auto ${POPUP_CLASS}`;
 
@@ -99,6 +97,7 @@ export function PickerControl(
         <Menu.Trigger
           ref={triggerRef}
           {...PICKER_TRIGGER_MARK}
+          {...PICKER_FOCUS_MARK}
           aria-label={label}
           aria-keyshortcuts={pickerKeyShortcuts(picker)}
           aria-disabled={disabled || undefined}
@@ -114,14 +113,14 @@ export function PickerControl(
             : (
                 <>
                   {value}
-                  <CaretDownIcon size={14} aria-hidden="true" className={CARET_CLASS} />
+                  <CaretDownIcon size={14} aria-hidden="true" className={PICKER_CARET_CLASS} />
                 </>
               )}
         </Menu.Trigger>
       </Tooltip>
       <Menu.Portal>
         <Menu.Positioner side="top" align="start" sideOffset={4} className={POSITIONER_CLASS}>
-          <Menu.Popup {...popup} aria-labelledby={titleId} className={`${widthClass} ${MENU_POPUP_CLASS}`}>
+          <Menu.Popup {...popup} {...PICKER_FOCUS_MARK} aria-labelledby={titleId} className={`${widthClass} ${MENU_POPUP_CLASS}`}>
             {/* The menu takes its name from the title, so a screen reader must not read the row inside it again. */}
             <div aria-hidden="true" className="flex items-center gap-3 px-2 pt-0.5 pb-1.5 font-chrome text-xs-plus font-medium text-dim">
               <span id={titleId}>{picker.name}</span>

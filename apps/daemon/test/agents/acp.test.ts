@@ -82,7 +82,7 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 }
 
 describe("connectAgent", () => {
-  it("declares the form questions and the terminal output, and opens a session in the folder", async () => {
+  it("declares the form questions, the subagents and the terminal output, and opens a session in the folder", async () => {
     const { fake, session } = await started();
 
     expect(session.sessionId).toBe(SESSION);
@@ -92,6 +92,7 @@ describe("connectAgent", () => {
         fs: { readTextFile: false, writeTextFile: false },
         terminal: false,
         elicitation: { form: {} },
+        subagents: {},
         _meta: { terminal_output: true },
         // A default the schema check of the agent's SDK adds.
         auth: { terminal: false },
@@ -412,6 +413,26 @@ describe("connectAgent", () => {
 
     await until(() => fake.cancels.length === 1, "the agent got the cancel");
     expect(fake.cancels).toEqual([{ sessionId: SESSION }]);
+  });
+
+  it("sends session/cancel with the id of a subagent", async () => {
+    const { fake, session } = await started();
+
+    session.cancelSubagent("child-1");
+
+    await until(() => fake.cancels.length === 1, "the agent got the cancel");
+    expect(fake.cancels).toEqual([{ sessionId: "child-1" }]);
+  });
+
+  it("gives each update with the id of its session", async () => {
+    const ids: string[] = [];
+    const { fake } = await started({}, { ...recorder().handlers, update: (_update, sessionId) => ids.push(sessionId) });
+
+    await fake.update(text("one"));
+    await fake.update(text("two"), "child-1");
+
+    await until(() => ids.length === 2, "the updates reached the client");
+    expect(ids).toEqual([SESSION, "child-1"]);
   });
 
   it("cancels after the connection closed with no throw and no unhandled rejection", async () => {

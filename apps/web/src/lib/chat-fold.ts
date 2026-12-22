@@ -8,6 +8,7 @@ import {
   type ChatFile,
   type ChatFold,
   type ChatOutside,
+  type ChatSubagent,
 } from "@tasma/protocol";
 
 export type ChatView = {
@@ -52,7 +53,11 @@ export type ChatUserMessage = {
   text: string;
   /** The stored files of the message, in the order of the event. Absent when the event has none. */
   files?: readonly ChatFile[];
-  /** The requests of the agent that were open when the message came, when there are any. */
+  /**
+   * The requests of the main agent that were open when the message came into a
+   * turn that ran, when there are any. The agent reads the message after their
+   * answers. A request of a subagent does not hold the message.
+   */
   openRequests?: readonly string[];
 };
 
@@ -96,9 +101,11 @@ export type ChatTool = {
    * A turn ended while the tool was pending or in progress. A tool that the
    * turn end lists in `jobs` runs a job in the background: it gets the flag
    * only when the job wait ends, the agent stops, or a later turn end does not
-   * list it.
+   * list it. A tool of a subagent gets it only once that subagent has ended.
    */
   stopped: boolean;
+  /** The id of the subagent that asked for permission to run the tool. */
+  subagent?: string;
   /** The `at` of the entry that added the tool, or of the last answer to its permission or its question. */
   startedAt: string;
   /** The ACP `rawInput`. */
@@ -132,6 +139,8 @@ export type ChatPermission = {
 
 export type ChatQuestion = {
   request: string;
+  /** The id of the subagent that asks. */
+  subagent?: string;
   message: string;
   /** The `title` of the schema. */
   title?: string;
@@ -195,17 +204,13 @@ export const CHAT_VIEW_START: ChatView = {
 };
 
 /**
- * One entry as the fold applies it: the list it changes, whether a turn ran
- * before it, whether that turn was an own turn, whether a `[job]` ran, and the
- * requests that were open.
+ * One entry as the fold applies it: the list it changes, and the fold of the
+ * protocol before the entry.
  */
 type Step = {
   messages: ChatMessage[];
   entry: ChatEntry;
-  running: boolean;
-  ownTurn: boolean;
-  job: boolean;
-  open: readonly string[];
+  fold: ChatFold;
 };
 
 /** A part that a search found, with the value that the search took from it. */
@@ -240,7 +245,7 @@ export function foldChatEntries(view: ChatView, entries: readonly ChatEntry[]): 
       continue;
     }
     messages ??= [...view.messages];
-    applyEvent({ messages, entry, running: turnRuns(fold), ownTurn: fold.ownTurn, job: fold.job, open: fold.open });
+    applyEvent({ messages, entry, fold });
     options = foldOptions(options, entry.event);
     commands = foldCommands(commands, entry.event);
     usage = foldUsage(usage, entry.event);
@@ -364,6 +369,9 @@ function applyEvent(step: Step): void {
   switch (event.kind) {
     case "user": {
       const files: unknown = event.files;
+      const openRequests = turnRuns(step.fold)
+        ? step.fold.open.filter((request) => !askedBySubagent(messages, request))
+        : [];
       closeOpen(messages);
       messages.push({
         role: "user",
@@ -372,7 +380,7 @@ function applyEvent(step: Step): void {
         at: entry.at,
         text: event.text,
         ...(Array.isArray(files) ? { files: files.flatMap(storedFile) } : {}),
-        ...(step.open.length > 0 ? { openRequests: step.open } : {}),
+        ...(openRequests.length > 0 ? { openRequests } : {}),
       });
       break;
     }
@@ -397,22 +405,36 @@ function applyEvent(step: Step): void {
       if (event.stopReason !== "end_turn") {
         addNotice(step, { kind: "stopped", stopReason: event.stopReason });
       }
-      endTurn(messages, event.jobs);
+      endTurn(messages, { jobs: event.jobs, requests: event.requests, subagents: step.fold.subagents });
+      break;
+    case "subagents":
+      if (event.stopReason !== undefined) {
+        addNotice(step, { kind: "stopped", stopReason: event.stopReason });
+      }
+      // The end of a turn or of a job stops the tools that still run then.
+      if (!turnRuns(step.fold) && !step.fold.job) {
+        changeParts(messages, (part) => (
+          part.type === "tool" && part.tool.subagent !== undefined && !worksFor(part.tool, event.subagents) ? stopPart(part) : part
+        ));
+      }
       break;
     case "background":
       if (event.stopReason !== undefined) {
         addNotice(step, { kind: "stopped", stopReason: event.stopReason });
       }
       // The event before the turn end of a turn of a message leaves the message for the notice of that turn end.
-      if (step.ownTurn && !event.ownTurn) {
+      if (!turnRuns(step.fold) && event.ownTurn) {
+        // A request of a subagent with no turn opens a message, which is not of the own turn.
+        closeOpen(messages);
+      } else if (step.fold.ownTurn && !event.ownTurn) {
         // A background subagent outlives the own turn, and still waits for the answer to its request.
-        if (step.open.length > 0) {
+        if (step.fold.open.length > 0) {
           closeOpen(messages);
         } else {
-          endTurn(messages);
+          endTurn(messages, { subagents: step.fold.subagents });
         }
-      } else if (step.job && !event.job && !step.running) {
-        changeParts(messages, stopPart);
+      } else if (step.fold.job && !event.job && !turnRuns(step.fold)) {
+        changeParts(messages, (part) => (part.type === "tool" && worksFor(part.tool, step.fold.subagents) ? part : stopPart(part)));
       }
       break;
     case "failed":
@@ -482,7 +504,7 @@ function changeOpen(step: Step, change: (parts: readonly ChatPart[]) => readonly
     lastAt: entry.at,
     parts: change([]),
     open,
-    running: open && step.running,
+    running: open && turnRuns(step.fold),
   });
 }
 
@@ -645,12 +667,22 @@ function mergeTerminals(terminals: ChatTool["terminals"], meta: unknown): ChatTo
   return next;
 }
 
+/** The id of the listed subagent whose session sent the request. */
+function subagentOf(step: Step, acp: AcpObject): string | undefined {
+  return step.fold.subagents.find(({ id }) => id === acp.sessionId)?.id;
+}
+
 function openPermission(step: Step, request: string, permission: AcpObject): void {
   const toolCall = recordOf(permission.toolCall);
   const id = stringOf(toolCall.toolCallId) ?? request;
   const options = Array.isArray(permission.options) ? permission.options.flatMap(permissionOption) : [];
+  const subagent = subagentOf(step, permission);
 
-  changeTool(step, id, (tool) => ({ ...mergeTool(tool, toolCall), permission: { request, options, state: "open" } }));
+  changeTool(step, id, (tool) => ({
+    ...mergeTool(tool, toolCall),
+    ...(subagent === undefined ? {} : { subagent }),
+    permission: { request, options, state: "open" },
+  }));
 }
 
 function permissionOption(option: unknown): ChatPermissionOption[] {
@@ -686,11 +718,13 @@ function openQuestion(step: Step, request: string, acp: AcpObject): void {
   const schema = recordOf(acp.requestedSchema);
   const required = Array.isArray(schema.required) ? schema.required.filter((name) => typeof name === "string") : [];
   const { title, description } = schema;
+  const subagent = subagentOf(step, acp);
   const fields = Object.entries(recordOf(schema.properties)).map(([name, property]) =>
     questionField(name, recordOf(property), required.includes(name)),
   );
   const question: ChatQuestion = {
     request,
+    ...(subagent === undefined ? {} : { subagent }),
     message: stringOf(acp.message) ?? "",
     ...(typeof title === "string" ? { title } : {}),
     ...(typeof description === "string" ? { description } : {}),
@@ -835,10 +869,23 @@ function withQuestion(part: ChatPart, question: ChatQuestion, at: string): ChatP
   return part.type === "tool" ? { type: "tool", tool: { ...part.tool, question, startedAt: at } } : { type: "question", question };
 }
 
-/** Ends the open requests of all messages, stops their running tools except `jobs`, and closes the open message. */
-function endTurn(messages: ChatMessage[], jobs: readonly string[] = []): void {
-  changeParts(messages, (part) => endPart(part, jobs));
+/** What outlives a turn: the tools that run `jobs`, the open `requests`, and the tools of `subagents`. */
+type Kept = { jobs?: readonly string[]; requests?: readonly string[]; subagents?: readonly ChatSubagent[] };
+
+/** Ends the open requests of all messages, stops their running tools, and closes the open message. */
+function endTurn(messages: ChatMessage[], { jobs = [], requests = [], subagents = [] }: Kept = {}): void {
+  changeParts(messages, (part) => {
+    if (requests.some((request) => holdsRequest(part, request))) {
+      return part;
+    }
+    return endPart(part, (tool) => jobs.includes(tool.id) || worksFor(tool, subagents));
+  });
   closeOpen(messages);
+}
+
+/** Whether the tool is of one of the subagents. */
+function worksFor(tool: ChatTool, subagents: readonly ChatSubagent[]): boolean {
+  return subagents.some(({ id }) => id === tool.subagent);
 }
 
 /** Changes each part of each agent message. A message with no changed part keeps its identity. */
@@ -871,7 +918,22 @@ function stopPart(part: ChatPart): ChatPart {
   return tool === part.tool ? part : { type: "tool", tool };
 }
 
-function endPart(part: ChatPart, jobs: readonly string[]): ChatPart {
+/** Whether a subagent sent the request. */
+function askedBySubagent(messages: readonly ChatMessage[], request: string): boolean {
+  return findPart(messages, (part) => {
+    const subagent = part.type === "tool" ? part.tool.subagent : questionOf(part)?.subagent;
+    return holdsRequest(part, request) ? subagent : undefined;
+  }) !== undefined;
+}
+
+function holdsRequest(part: ChatPart, request: string): boolean {
+  if (part.type === "question") {
+    return part.question.request === request;
+  }
+  return part.type === "tool" && (part.tool.permission?.request === request || part.tool.question?.request === request);
+}
+
+function endPart(part: ChatPart, goesOn: (tool: ChatTool) => boolean): ChatPart {
   if (part.type === "question" && part.question.state === "open") {
     return { type: "question", question: { ...part.question, state: "ended" } };
   }
@@ -879,7 +941,7 @@ function endPart(part: ChatPart, jobs: readonly string[]): ChatPart {
     return part;
   }
 
-  let tool = jobs.includes(part.tool.id) ? part.tool : stopTool(part.tool);
+  let tool = goesOn(part.tool) ? part.tool : stopTool(part.tool);
   if (tool.permission?.state === "open") {
     tool = { ...tool, permission: { ...tool.permission, state: "ended" } };
   }

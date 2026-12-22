@@ -119,6 +119,8 @@ export function createClaudeAdapter(
       claudeCode: { options: { persistSession: false, settingSources: ["user"], ...NO_REMOTE_CONTROL } },
     },
     backgroundCommands: (log) => claudeBackground({ log, lsof, timeoutMs: lsofTimeoutMs }),
+    subagentRoles: true,
+    continuesAfterSubagents: true,
     limits: () => claudeLimits(),
     notLoggedIn: 'Claude is not logged in. Run "claude /login" in a terminal.',
     sessionGone: "Claude no longer has the conversation of this chat. Start a new chat for this step.",

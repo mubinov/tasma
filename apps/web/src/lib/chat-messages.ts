@@ -554,10 +554,17 @@ export function chatAnnouncements(
   if (!before.fold.ownTurn && after.fold.ownTurn) {
     words.push(`${name} continues by itself`);
   }
-  if (turnRuns(before.fold) && !turnRuns(after.fold) && after.fold.job) {
-    words.push(`${name} waits for a background job`);
+  if (turnRuns(before.fold) && !turnRuns(after.fold) && after.fold.open.length === 0) {
+    if (after.fold.subagents.length > 0 && !notices.some(isStop)) {
+      words.push(`${name} waits for its agents`);
+    } else if (after.fold.job) {
+      words.push(`${name} waits for a background job`);
+    }
   }
-  if (agentActive(before.fold) && !agentActive(after.fold) && status.state === "needs-you" && notices.length === 0 && !limited) {
+  // The stop of a turn was announced at its end, and its subagents end later.
+  const stoppedBefore = before.fold.subagents.length > 0 && endsWithStop(before.messages);
+  const finished = agentActive(before.fold) && !agentActive(after.fold) && status.state === "needs-you";
+  if (finished && notices.length === 0 && !limited && !stoppedBefore) {
     words.push(`${name} finished the turn`);
   }
   if (announceOptions) {
@@ -571,6 +578,17 @@ export function chatAnnouncements(
   }
 
   return words;
+}
+
+function isStop(notice: ChatNotice): boolean {
+  return notice.kind === "stopped" && notice.stopReason === "cancelled";
+}
+
+/** Whether the notice of a stop is the last thing in the chat. */
+function endsWithStop(messages: readonly ChatMessage[]): boolean {
+  const last = messages.at(-1);
+  const part = last?.role === "assistant" ? last.parts.at(-1) : undefined;
+  return part?.type === "notice" && isStop(part.notice);
 }
 
 function agentParts(messages: readonly ChatMessage[]): ChatPart[] {

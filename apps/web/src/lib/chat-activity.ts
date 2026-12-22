@@ -47,7 +47,7 @@ export function chatActivityText(
 }
 
 /** Rounded down: whole seconds during the first minute, then whole minutes. */
-function duration(ms: number): string {
+export function duration(ms: number): string {
   const seconds = Math.floor(ms / 1_000);
   if (seconds < 60) {
     return `${String(seconds)}s`;

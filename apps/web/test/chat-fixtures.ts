@@ -1,4 +1,4 @@
-import type { AcpObject, ChatEntry, ChatEvent, ChatFile } from "@tasma/protocol";
+import type { AcpObject, ChatEntry, ChatEvent, ChatFile, ChatSubagent } from "@tasma/protocol";
 
 // Chat logs with the shapes that claude-agent-acp 0.117.1 sends to the daemon.
 // The adapter streams each tool use: a `tool_call` with the empty input, an
@@ -59,8 +59,13 @@ export function toolCallUpdate(fields: AcpObject): ChatEvent {
   return agentUpdate({ sessionUpdate: "tool_call_update", ...fields });
 }
 
-export function permissionRequest(request: string, toolCall: AcpObject, options: readonly AcpObject[]): ChatEvent {
-  return { kind: "permission", request, permission: { sessionId: SESSION_ID, toolCall, options } };
+export function permissionRequest(
+  request: string,
+  toolCall: AcpObject,
+  options: readonly AcpObject[],
+  sessionId = SESSION_ID,
+): ChatEvent {
+  return { kind: "permission", request, permission: { sessionId, toolCall, options } };
 }
 
 export function permissionResolved(request: string, outcome: AcpObject): ChatEvent {
@@ -75,9 +80,25 @@ export function questionResolved(request: string, answer: AcpObject): ChatEvent 
   return { kind: "question-resolved", request, answer, client: "web-1" };
 }
 
-export function turnEnd(stopReason = "end_turn", jobs?: string[]): ChatEvent {
-  return { kind: "turn-end", stopReason, ...(jobs === undefined ? {} : { jobs }) };
+export function turnEnd(stopReason = "end_turn", jobs?: string[], requests?: string[]): ChatEvent {
+  return {
+    kind: "turn-end",
+    stopReason,
+    ...(jobs === undefined ? {} : { jobs }),
+    ...(requests === undefined ? {} : { requests }),
+  };
 }
+
+export const PARSER_AGENT: ChatSubagent = { id: "child-1", name: "Read the parser", role: "Explore", startedAt: atSeq(2) };
+
+export const PRINTER_AGENT: ChatSubagent = { id: "child-2", name: "Read the printer", startedAt: atSeq(3) };
+
+export function subagents(...working: ChatSubagent[]): ChatEvent {
+  return { kind: "subagents", subagents: working };
+}
+
+/** The empty list after a stop with only subagents at work. */
+export const SUBAGENTS_STOPPED: ChatEvent = { kind: "subagents", subagents: [], stopReason: "cancelled" };
 
 export function background(fields: { job?: boolean; ownTurn?: boolean; stopReason?: string } = {}): ChatEvent {
   return { kind: "background", job: false, ownTurn: false, ...fields };

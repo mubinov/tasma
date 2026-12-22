@@ -189,7 +189,8 @@ describe("createChatRunner.start", () => {
     for (const [kind, params] of [["permission", PERMISSION], ["question", QUESTION]] as const) {
       const request = requestOf((await logUntil(live, kind)).filter((event) => event.kind === kind));
       const open = runner.running(live)?.open;
-      expect([...open ?? []]).toEqual([[request, { kind, params, answer: expect.any(Function) as unknown }]]);
+      const answer = expect.any(Function) as unknown;
+      expect([...open ?? []]).toEqual([[request, { kind, params, subagent: false, answer }]]);
       if (kind === "permission") await runner.answerPermission(live, request, { optionId: "allow", client: "app" });
       else await runner.answerQuestion(live, request, { action: "decline", client: "app" });
       expect(open?.has(request)).toBe(false);

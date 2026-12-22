@@ -29,15 +29,19 @@ import {
   modeOption,
   modeUpdate,
   optionsUpdate,
+  PARSER_AGENT,
   PERMISSION_LOG,
   permissionRequest,
   permissionResolved,
+  PRINTER_AGENT,
   planUpdate,
   QUESTION_LOG,
   questionRequest,
   questionResolved,
   QUESTIONS_LOG,
   REFUSAL_LOG,
+  subagents,
+  SUBAGENTS_STOPPED,
   TERMINAL_LOG,
   TEXT_FILE,
   TEXT_LOG,
@@ -129,13 +133,14 @@ describe("foldChatEntries: user", () => {
 
   it("keeps the requests that were open when the message came", () => {
     const view = foldEvents([
+      userMessage("Go."),
       permissionRequest("r1", { toolCallId: "t1" }, []),
       questionRequest("q1", { message: "Which name?", requestedSchema: {} }),
       permissionResolved("r1", { outcome: "selected", optionId: "allow-once" }),
       userMessage("Go on."),
     ]);
 
-    expect(view.messages.at(-1)).toEqual({ role: "user", id: "u4", seq: 4, at: atSeq(4), text: "Go on.", openRequests: ["q1"] });
+    expect(view.messages.at(-1)).toEqual({ role: "user", id: "u5", seq: 5, at: atSeq(5), text: "Go on.", openRequests: ["q1"] });
   });
 
   it("keeps the files of the message in their order, and gives a message with no files no files field", () => {
@@ -1812,6 +1817,125 @@ describe("foldChatEntries: options", () => {
     const view = foldEvents([optionsUpdate(modeOption("default")), modeUpdate("auto")], before);
 
     expect(view.messages).toEqual(before.messages);
+  });
+});
+
+describe("foldChatEntries with subagents", () => {
+  it("keeps the requests that the turn end names open, with their tools running, and ends the others", () => {
+    const view = foldEvents([
+      userMessage("Go"),
+      subagents(PARSER_AGENT),
+      permissionRequest("r1", { toolCallId: "t1", title: "Fetch", status: "in_progress" }, BASH_OPTIONS),
+      permissionRequest("r2", { toolCallId: "t2", title: "Build", status: "in_progress" }, BASH_OPTIONS),
+      questionRequest("r3", { message: "Which one?" }),
+      questionRequest("r4", { message: "Which other one?" }),
+      toolCall({ toolCallId: "t5", title: "Ask", status: "in_progress" }),
+      questionRequest("r5", { message: "Which tool?", toolCallId: "t5" }),
+      turnEnd("end_turn", undefined, ["r1", "r3", "r5"]),
+    ]);
+
+    expect(toolOf(view, "t1")).toMatchObject({ stopped: false, permission: { state: "open" } });
+    expect(toolOf(view, "t2")).toMatchObject({ stopped: true, permission: { state: "ended" } });
+    expect(toolOf(view, "t5")).toMatchObject({ stopped: false, question: { state: "open" } });
+    expect(questionsOf(view).map(({ state }) => state)).toEqual(["open", "ended"]);
+    expect(view.messages.at(-1)).toMatchObject({ open: false, running: false });
+
+    const answered = foldEvents([permissionResolved("r1", { outcome: "selected", optionId: "allow-once" })], view);
+    expect(toolOf(answered, "t1").permission?.state).toBe("selected");
+  });
+
+  it("adds the notice of a stopped turn for a list with a stop reason, and nothing for another list", () => {
+    const view = foldEvents([userMessage("Go"), textChunk("Both read."), subagents(PARSER_AGENT), turnEnd()]);
+
+    expect(foldEvents([subagents()], view).messages).toEqual(view.messages);
+    expect(foldEvents([SUBAGENTS_STOPPED], view).messages.at(-1)).toMatchObject({
+      open: false,
+      parts: [{ type: "notice", notice: { kind: "stopped", stopReason: "cancelled" } }],
+    });
+  });
+
+  describe("with a tool that a subagent asked permission for", () => {
+    const ASK = permissionRequest("r1", { toolCallId: "t1", title: "Build", status: "in_progress" }, BASH_OPTIONS, PARSER_AGENT.id);
+    const ALLOW = permissionResolved("r1", { outcome: "selected", optionId: "allow-once" });
+    const DONE = toolCallUpdate({ toolCallId: "t1", status: "completed" });
+    const TURN = [userMessage("Go"), subagents(PARSER_AGENT)];
+    const ALLOWED_AFTER_TURN = [...TURN, ASK, turnEnd("end_turn", undefined, ["r1"]), ALLOW];
+
+    it.each<[string, readonly ChatEvent[]]>([
+      ["a turn", [...TURN, ASK, ALLOW, turnEnd()]],
+      ["an own turn", [...TURN, turnEnd(), background({ ownTurn: true }), ASK, ALLOW, background()]],
+      ["a job", [...TURN, ASK, ALLOW, background({ job: true }), turnEnd(), background()]],
+    ])("keeps the tool running at the end of %s, and its last update completes it", (_case, events) => {
+      const view = foldEvents(events);
+      expect(toolOf(view, "t1")).toMatchObject({ status: "in_progress", stopped: false });
+
+      expect(toolOf(foldEvents([DONE], view), "t1")).toMatchObject({ status: "completed", stopped: false });
+    });
+
+    it("stops the tool when its subagent leaves the list with no turn, and not when another one does", () => {
+      const view = foldEvents([...ALLOWED_AFTER_TURN, subagents(PARSER_AGENT, PRINTER_AGENT), subagents(PARSER_AGENT)]);
+      expect(toolOf(view, "t1").stopped).toBe(false);
+
+      expect(toolOf(foldEvents([subagents()], view), "t1").stopped).toBe(true);
+      expect(toolOf(foldEvents([SUBAGENTS_STOPPED], view), "t1").stopped).toBe(true);
+    });
+
+    it.each<[string, ChatEvent, ChatEvent]>([
+      ["a turn", userMessage("Next"), turnEnd()],
+      ["an own turn", background({ ownTurn: true }), background()],
+      ["a job", background({ job: true }), background()],
+    ])("stops the tool of an ended subagent only at the end of %s that runs", (_case, start, end) => {
+      const view = foldEvents([...ALLOWED_AFTER_TURN, start, subagents()]);
+      expect(toolOf(view, "t1").stopped).toBe(false);
+
+      expect(toolOf(foldEvents([end], view), "t1").stopped).toBe(true);
+    });
+
+    it("stops the tool when the chat is interrupted", () => {
+      expect(toolOf(foldEvents([...ALLOWED_AFTER_TURN, { kind: "interrupted" }]), "t1").stopped).toBe(true);
+    });
+  });
+
+  describe("with an own turn after a request that came after the turn end", () => {
+    const AFTER_TURN = [userMessage("Go"), textChunk("Started."), subagents(PARSER_AGENT), turnEnd()];
+    const PERMISSION = permissionRequest("r1", { toolCallId: "t1", title: "Build", status: "in_progress" }, BASH_OPTIONS, PARSER_AGENT.id);
+    const QUESTION = questionRequest("r1", { message: "Which one?", sessionId: PARSER_AGENT.id });
+    const OWN_TURN = [background({ ownTurn: true }), subagents(), textChunk("The build passed.")];
+
+    it.each<[string, readonly ChatEvent[]]>([
+      ["an answered permission request", [
+        PERMISSION,
+        permissionResolved("r1", { outcome: "selected", optionId: "allow-once" }),
+        toolCallUpdate({ toolCallId: "t1", status: "completed" }),
+      ]],
+      ["an answered question", [QUESTION, questionResolved("r1", { action: "accept", content: {} })]],
+      ["an open permission request", [PERMISSION]],
+    ])("shows the own turn in its own running message after %s", (_case, request) => {
+      const view = foldEvents([...AFTER_TURN, ...request, ...OWN_TURN]);
+
+      expect(view.messages).toHaveLength(4);
+      expect(agentAt(view, 2)).toMatchObject({ open: false, running: false });
+      expect(agentAt(view, 3)).toMatchObject({ open: true, running: true, parts: [{ type: "text", text: "The build passed." }] });
+    });
+
+    it("shows the report of the own turn below the message with the notice of a stop", () => {
+      const view = foldEvents([
+        ...AFTER_TURN,
+        PERMISSION,
+        permissionResolved("r1", { outcome: "cancelled" }),
+        SUBAGENTS_STOPPED,
+        background({ ownTurn: true }),
+        textChunk("The agent was stopped."),
+      ]);
+
+      expect(view.messages).toHaveLength(4);
+      expect(partsAt(view, 2).map((part) => part.type)).toEqual(["tool", "notice"]);
+      expect(agentAt(view, 3)).toMatchObject({ running: true, parts: [{ type: "text", text: "The agent was stopped." }] });
+    });
+  });
+
+  it("gives the list of the protocol fold", () => {
+    expect(foldEvents([userMessage("Go"), subagents(PARSER_AGENT)]).fold.subagents).toEqual([PARSER_AGENT]);
   });
 });
 

@@ -351,6 +351,13 @@ describe("claudeAdapter.serve", () => {
   });
 });
 
+describe("claudeAdapter with subagents", () => {
+  it("gives roles to its subagents, and continues by itself after them", () => {
+    expect(claudeAdapter.subagentRoles).toBe(true);
+    expect(claudeAdapter.continuesAfterSubagents).toBe(true);
+  });
+});
+
 describe("claudeAdapter.refusesCommands", () => {
   it("takes an invalid request at a prompt that starts with a command for the refusal of the command", () => {
     expect(claudeAdapter.refusesCommands).toBe(true);

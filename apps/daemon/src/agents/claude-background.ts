@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import type { AcpObject } from "@tasma/protocol";
 import type { BackgroundCommands, BackgroundState, RunningCommand } from "./adapter.js";
-import { commandName, oneLine } from "./background-name.js";
+import { oneLine, shortName } from "./background-name.js";
 
 export const CLAUDE_BACKGROUND_RULE = "Rule of this application: every time you start a command in the background (the Bash tool with run_in_background, or the Monitor tool), give it a description that begins with one of two marks. Use [job] when the command ends by itself, for example tests or a build. Use [service] when the command runs until something stops it, for example a dev server or a watcher.";
 
@@ -56,7 +56,7 @@ function described(command: Command): RunningCommand {
   const description = oneLine(command.description);
   const mark = MARK.exec(description);
   const rest = mark === null ? description : description.slice(mark[0].length);
-  return { mark: mark?.[1] as RunningCommand["mark"], name: commandName(rest === "" ? command.commandLine : rest) };
+  return { mark: mark?.[1] as RunningCommand["mark"], name: shortName(rest === "" ? command.commandLine : rest) };
 }
 
 /**

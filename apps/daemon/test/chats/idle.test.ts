@@ -10,6 +10,7 @@ import {
   ownTurnReason,
   PROJECT_CHAT_IDLE_MS,
   stopNote,
+  subagentsReason,
 } from "../../src/chats/idle.js";
 import { createProjectHost } from "../../src/projects/host.js";
 import { onWorkflow, plant, plantWorkflow, projectsRoot, taskFile, taskText, workflowDir } from "../helpers.js";
@@ -185,6 +186,22 @@ describe("idleTimer", () => {
     vi.advanceTimersByTime(5000);
 
     expect(state.expired).toBe(0);
+  });
+});
+
+describe("subagentsReason", () => {
+  const subagent = (name: string) => ({ id: name, name, startedAt: "2026-01-02T10:00:00.000Z" });
+
+  it("names one subagent and the hold time", () => {
+    expect(subagentsReason([subagent("Read the parser")], JOB_HOLD_MS)).toBe(
+      'The subagent "Read the parser" ran for 2 hours with no update, so Tasma stopped the agent. Send a message to continue.',
+    );
+  });
+
+  it("names each of more subagents", () => {
+    expect(subagentsReason([subagent("A"), subagent("B")], JOB_HOLD_MS)).toBe(
+      'The subagents "A", "B" ran for 2 hours with no update, so Tasma stopped the agent. Send a message to continue.',
+    );
   });
 });
 

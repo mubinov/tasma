@@ -8,14 +8,32 @@ import type { LiveChat } from "../../src/chats/registry.js";
 import { logOf, logUntil, storeFile, until } from "../helpers.js";
 import { actAsAdapter, modelOption, modeOption, text } from "../agents/fake-agent.js";
 import type { Script } from "../agents/fake-agent.js";
-import { chatState, endedByRunner, fakeAdapter, filtered, foldersOf, gate, heldReads, heldTurns, NEXT, PICK, PNG, requestOf, START, world } from "./runner-world.js";
+import {
+  CANCEL,
+  chatState,
+  COMMAND_END,
+  endedByRunner,
+  fakeAdapter,
+  filtered,
+  foldersOf,
+  gate,
+  heldReads,
+  heldTurns,
+  JOB,
+  MARKER,
+  NEXT,
+  PICK,
+  PLAN,
+  PNG,
+  requestOf,
+  START,
+  world,
+} from "./runner-world.js";
 import type { World, WorldOptions } from "./runner-world.js";
 
 const META = { systemPrompt: { append: "Mark each command." } };
 
 const LIMIT_MS = 50;
-
-const JOB = { mark: "job", name: "Test loop" } as const satisfies RunningCommand;
 
 const SERVICE = { mark: "service", name: "Dev server" } as const satisfies RunningCommand;
 
@@ -36,16 +54,6 @@ const OWN_TURN_WITH_JOB: ChatEvent = { kind: "background", job: true, ownTurn: t
 const CLEAR: ChatEvent = { kind: "background", job: false, ownTurn: false };
 
 const STOPPED: ChatEvent = { ...CLEAR, stopReason: "cancelled" };
-
-const CANCEL = { client: "web" };
-
-/** What Claude sends at the end of an own turn. */
-const MARKER: SessionUpdate = { sessionUpdate: "usage_update", used: 1, size: 2, cost: { amount: 0.01, currency: "USD" } };
-
-const PLAN: SessionUpdate = { sessionUpdate: "plan", entries: [] };
-
-/** The end of a command, with no turn of a message. */
-const COMMAND_END = { sessionUpdate: "tool_call_update", toolCallId: "call-7", status: "completed" } as const satisfies SessionUpdate;
 
 /** What Claude sends before the answer of a model change that leaves a mode the model does not support. */
 const NOTICE = text("The mode changed to Accept edits.");

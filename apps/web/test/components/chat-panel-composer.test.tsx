@@ -17,8 +17,14 @@ import {
   BASH_OPTIONS,
   chatEntries,
   commandsUpdate,
+  modeOption,
+  optionsUpdate,
+  PARSER_AGENT,
   PERMISSION_LOG,
   permissionRequest,
+  PRINTER_AGENT,
+  subagents,
+  SUBAGENTS_STOPPED,
   TEXT_LOG,
   textChunk,
   turnEnd,
@@ -27,12 +33,14 @@ import {
 import {
   button,
   composer,
+  composerButtons,
   findComposer,
   findPermissionOption,
   header,
   heading,
   logOf,
   MESSAGES_PATH,
+  modeTrigger,
   notices,
   ownTurnStarts,
   PERMISSION_PATH,
@@ -154,11 +162,6 @@ it("puts a refused message back in the composer, and opens its notice", async ()
     }),
   ]);
 });
-
-/** The labels of Stop and Send of the composer, in page order. */
-function composerButtons(): (string | null)[] {
-  return screen.queryAllByRole("button", { name: /^(Stop generating|Send message)$/ }).map((one) => one.getAttribute("aria-label"));
-}
 
 const TURN_PLACEHOLDER = "Queue another message";
 
@@ -309,6 +312,110 @@ it("moves focus from Stop to the heading when a refused send puts its text back 
   });
   expect(composerButtons()).toEqual(["Send message"]);
   expect(document.activeElement).toBe(heading());
+});
+
+describe("with subagents", () => {
+  const WAITS = [userMessage("Build."), textChunk("Two agents read."), subagents(PARSER_AGENT, PRINTER_AGENT), turnEnd()];
+
+  it("shows the count, Stop and the working state after the turn, and adds no message", async () => {
+    await renderPanel(logOf(chatEntries(WAITS)));
+
+    expect(await screen.findByRole("button", { name: "2 agents working" })).toBeTruthy();
+    expect(composerButtons()).toEqual(["Stop generating"]);
+    expect(within(header()).getByText("Agent works")).toBeTruthy();
+    expect(document.querySelectorAll('[data-role="assistant"]')).toHaveLength(1);
+  });
+
+  it("shows no count with no subagent", async () => {
+    await renderPanel(logOf(chatEntries([userMessage("Build.")])));
+    await screen.findByRole("button", { name: "Stop generating" });
+
+    expect(screen.queryByRole("button", { name: /working$/u })).toBeNull();
+  });
+
+  it("posts the cancel from Stop with only subagents at work, and then shows the notice of the stop", async () => {
+    const user = userEvent.setup();
+    const log = writableLogOf(chatEntries(WAITS), CANCEL_PATH);
+    await renderPanel(log);
+
+    await user.click(await screen.findByRole("button", { name: "Stop generating" }));
+    await waitFor(() => {
+      expect(posts(log)).toEqual([{ method: "POST", path: CANCEL_PATH, body: { client: CHAT_CLIENT } }]);
+    });
+    log.answer(4, { cursor: 5, entries: chatEntries([SUBAGENTS_STOPPED], 5) });
+
+    expect(await screen.findByText("The turn was cancelled.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /working$/u })).toBeNull();
+    expect(composerButtons()).toEqual(["Send message"]);
+    expect(within(header()).getByText("Needs you")).toBeTruthy();
+  });
+
+  describe("the focus when the last subagent ends and the agent stops working", () => {
+    const WAITS_WITH_MODE = [optionsUpdate(modeOption("auto")), ...WAITS];
+
+    async function focusCount(): Promise<HTMLElement> {
+      const count = await screen.findByRole("button", { name: "2 agents working" });
+      act(() => {
+        count.focus();
+      });
+      return count;
+    }
+
+    async function openAgents(): Promise<void> {
+      await focusCount();
+      await userEvent.setup().keyboard("{Enter}");
+      const popup = await screen.findByRole("dialog", { name: "Working agents" });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(popup);
+      });
+    }
+
+    it.each([
+      ["the button", focusCount, subagents()],
+      ["the popup", openAgents, subagents()],
+      ["the button after a stop", focusCount, SUBAGENTS_STOPPED],
+    ])("goes from %s to the last picker", async (_case, focus, end) => {
+      const log = logOf(chatEntries(WAITS_WITH_MODE));
+      await renderPanel(log);
+      await focus();
+
+      log.answer(5, { cursor: 6, entries: chatEntries([end], 6) });
+
+      await waitFor(() => {
+        expect(composerButtons()).toEqual(["Send message"]);
+      });
+      expect(document.activeElement).toBe(modeTrigger());
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("goes from the list in the popup to the last picker", async () => {
+      const log = logOf(chatEntries(WAITS_WITH_MODE));
+      await renderPanel(log);
+      await openAgents();
+      await userEvent.setup().tab();
+      expect(document.activeElement).toBe(screen.getByRole("list", { name: "Working agents" }));
+
+      log.answer(5, { cursor: 6, entries: chatEntries([subagents()], 6) });
+
+      await waitFor(() => {
+        expect(composerButtons()).toEqual(["Send message"]);
+      });
+      expect(document.activeElement).toBe(modeTrigger());
+    });
+
+    it("goes from the button to the message field with no picker", async () => {
+      const log = logOf(chatEntries(WAITS));
+      await renderPanel(log);
+      await focusCount();
+
+      log.answer(4, { cursor: 5, entries: chatEntries([subagents()], 5) });
+
+      await waitFor(() => {
+        expect(composerButtons()).toEqual(["Send message"]);
+      });
+      expect(document.activeElement).toBe(composer());
+    });
+  });
 });
 
 describe("with a background job and an own turn", () => {

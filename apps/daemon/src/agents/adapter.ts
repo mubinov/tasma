@@ -120,6 +120,10 @@ export type AgentAdapter = {
   optionsSessionMeta?: AcpObject;
   /** The background commands of one agent process. `log` takes each line for the log of the daemon. */
   backgroundCommands?(log: (cause: string) => void): BackgroundCommands;
+  /** The `description` of a subagent of the agent is its role. Without it, it can be a prompt. */
+  subagentRoles?: true;
+  /** The agent starts an own turn by itself after its last background subagent ends. */
+  continuesAfterSubagents?: true;
   /** One watch for each agent process. */
   limits?(): LimitWatch;
   /**

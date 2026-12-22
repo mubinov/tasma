@@ -8,7 +8,7 @@
 
 import type { AcpObject } from "@tasma/protocol";
 import type { BackgroundCommands, BackgroundState, RunningCommand } from "./adapter.js";
-import { commandName } from "./background-name.js";
+import { shortName } from "./background-name.js";
 
 export const CODEX_BACKGROUND_RULE = "Rule of this application: when you start a shell command that you do not wait for, so that it can still run after your reply, end the command line with a shell comment that holds one of two marks. Use `# [job]` when the command ends by itself, for example tests or a build: `npm test # [job]`. Use `# [service]` when the command runs until something stops it, for example a dev server or a watcher: `npm run dev # [service]`. Put nothing after the mark. Give no mark to a command that you wait for. Start a marked command directly, with no `&` and no `nohup`: the tool keeps it running.";
 
@@ -21,8 +21,8 @@ type Command = RunningCommand & { ended: boolean; listed: boolean };
 
 function described(title: string): RunningCommand {
   const mark = MARK.exec(title);
-  if (mark === null) return { mark: undefined, name: commandName(title) };
-  return { mark: mark[1] as RunningCommand["mark"], name: commandName(title.slice(0, mark.index)) };
+  if (mark === null) return { mark: undefined, name: shortName(title) };
+  return { mark: mark[1] as RunningCommand["mark"], name: shortName(title.slice(0, mark.index)) };
 }
 
 /** The background commands of one agent process. */

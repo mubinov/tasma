@@ -15,7 +15,7 @@ import {
   projectChatSettled,
   turnRuns,
 } from "@tasma/protocol";
-import type { AgentState, Chat, ChatEvent, ChatFold, ChatStatus, ProjectChat, Workflow } from "@tasma/protocol";
+import type { AgentState, Chat, ChatEvent, ChatFold, ChatStatus, ChatSubagent, ProjectChat, Workflow } from "@tasma/protocol";
 
 const USER: ChatEvent = { kind: "user", text: "Start", client: "app" };
 
@@ -51,11 +51,11 @@ function questionResolved(request: string): ChatEvent {
 
 describe("foldChat", () => {
   it("starts in needs-you with no turn and no open request", () => {
-    expect(CHAT_START).toEqual({ turn: false, job: false, ownTurn: false, open: [], status: { state: "needs-you" } });
+    expect(CHAT_START).toEqual({ turn: false, job: false, ownTurn: false, subagents: [], open: [], status: { state: "needs-you" } });
   });
 
   it("starts a turn at a user message", () => {
-    expect(fold(USER)).toEqual({ turn: true, job: false, ownTurn: false, open: [], status: { state: "working" } });
+    expect(fold(USER)).toEqual({ turn: true, job: false, ownTurn: false, subagents: [], open: [], status: { state: "working" } });
   });
 
   it("changes nothing at an update", () => {
@@ -81,11 +81,11 @@ describe("foldChat", () => {
   });
 
   it("opens a permission request, which needs the user", () => {
-    expect(fold(USER, permission("r1"))).toEqual({ turn: true, job: false, ownTurn: false, open: ["r1"], status: { state: "needs-you" } });
+    expect(fold(USER, permission("r1"))).toEqual({ turn: true, job: false, ownTurn: false, subagents: [], open: ["r1"], status: { state: "needs-you" } });
   });
 
   it("opens a question, which needs the user", () => {
-    expect(fold(USER, question("r1"))).toEqual({ turn: true, job: false, ownTurn: false, open: ["r1"], status: { state: "needs-you" } });
+    expect(fold(USER, question("r1"))).toEqual({ turn: true, job: false, ownTurn: false, subagents: [], open: ["r1"], status: { state: "needs-you" } });
   });
 
   it("closes a resolved permission request, and the turn works again", () => {
@@ -93,6 +93,7 @@ describe("foldChat", () => {
       turn: true,
       job: false,
       ownTurn: false,
+      subagents: [],
       open: [],
       status: { state: "working" },
     });
@@ -103,6 +104,7 @@ describe("foldChat", () => {
       turn: true,
       job: false,
       ownTurn: false,
+      subagents: [],
       open: [],
       status: { state: "working" },
     });
@@ -117,7 +119,7 @@ describe("foldChat", () => {
     const one = foldChat(both, permissionResolved("r1"));
 
     expect(both.status).toEqual({ state: "needs-you" });
-    expect(one).toEqual({ turn: true, job: false, ownTurn: false, open: ["r2"], status: { state: "needs-you" } });
+    expect(one).toEqual({ turn: true, job: false, ownTurn: false, subagents: [], open: ["r2"], status: { state: "needs-you" } });
     expect(foldChat(one, questionResolved("r2")).status).toEqual({ state: "working" });
   });
 
@@ -126,6 +128,7 @@ describe("foldChat", () => {
       turn: false,
       job: false,
       ownTurn: false,
+      subagents: [],
       open: [],
       status: { state: "needs-you" },
     });
@@ -136,6 +139,7 @@ describe("foldChat", () => {
       turn: false,
       job: false,
       ownTurn: false,
+      subagents: [],
       open: [],
       status: { state: "needs-you" },
     });
@@ -150,14 +154,14 @@ describe("foldChat", () => {
   it("stops in failed, which a resolution does not leave", () => {
     const failed = fold(USER, permission("r1"), { kind: "failed", reason: "the agent process ended" });
 
-    expect(failed).toEqual({ turn: false, job: false, ownTurn: false, open: [], stopped: { state: "failed" }, status: { state: "failed" } });
+    expect(failed).toEqual({ turn: false, job: false, ownTurn: false, subagents: [], open: [], stopped: { state: "failed" }, status: { state: "failed" } });
     expect(foldChat(failed, permissionResolved("r1")).status).toEqual({ state: "failed" });
   });
 
   it("works again at a user message after failed", () => {
     const failed = fold(USER, { kind: "failed", reason: "the agent process ended" });
 
-    expect(foldChat(failed, USER)).toEqual({ turn: true, job: false, ownTurn: false, open: [], status: { state: "working" } });
+    expect(foldChat(failed, USER)).toEqual({ turn: true, job: false, ownTurn: false, subagents: [], open: [], status: { state: "working" } });
   });
 
   it("needs the user at resumed after failed", () => {
@@ -165,6 +169,7 @@ describe("foldChat", () => {
       turn: false,
       job: false,
       ownTurn: false,
+      subagents: [],
       open: [],
       status: { state: "needs-you" },
     });
@@ -177,6 +182,7 @@ describe("foldChat", () => {
       turn: false,
       job: false,
       ownTurn: false,
+      subagents: [],
       open: [],
       stopped: { state: "continued-outside", where: "terminal" },
       status: { state: "continued-outside", where: "terminal" },
@@ -190,7 +196,7 @@ describe("foldChat", () => {
   });
 
   it("keeps a running turn at resumed", () => {
-    expect(fold(USER, { kind: "resumed" })).toEqual({ turn: true, job: false, ownTurn: false, open: [], status: { state: "working" } });
+    expect(fold(USER, { kind: "resumed" })).toEqual({ turn: true, job: false, ownTurn: false, subagents: [], open: [], status: { state: "working" } });
   });
 });
 
@@ -221,13 +227,13 @@ describe("foldChat with a background job and an own turn", () => {
   });
 
   it("clears both values and starts a turn at a user message", () => {
-    expect(fold(OWN_TURN_WITH_JOB, USER)).toEqual({ turn: true, job: false, ownTurn: false, open: [], status: { state: "working" } });
+    expect(fold(OWN_TURN_WITH_JOB, USER)).toEqual({ turn: true, job: false, ownTurn: false, subagents: [], open: [], status: { state: "working" } });
   });
 
   it("takes both values from a background event, and keeps the turn", () => {
-    expect(fold(USER, WAIT)).toEqual({ turn: true, job: true, ownTurn: false, open: [], status: { state: "working" } });
-    expect(fold(OWN_TURN_WITH_JOB)).toEqual({ turn: false, job: true, ownTurn: true, open: [], status: { state: "working" } });
-    expect(fold(OWN_TURN_WITH_JOB, CLEAR)).toEqual({ turn: false, job: false, ownTurn: false, open: [], status: { state: "needs-you" } });
+    expect(fold(USER, WAIT)).toEqual({ turn: true, job: true, ownTurn: false, subagents: [], open: [], status: { state: "working" } });
+    expect(fold(OWN_TURN_WITH_JOB)).toEqual({ turn: false, job: true, ownTurn: true, subagents: [], open: [], status: { state: "working" } });
+    expect(fold(OWN_TURN_WITH_JOB, CLEAR)).toEqual({ turn: false, job: false, ownTurn: false, subagents: [], open: [], status: { state: "needs-you" } });
   });
 
   it("does not read the stop reason of a background event", () => {
@@ -237,8 +243,8 @@ describe("foldChat with a background job and an own turn", () => {
   });
 
   it("keeps both values at turn-end, so the chat stays working while a job runs", () => {
-    expect(fold(USER, WAIT, TURN_END)).toEqual({ turn: false, job: true, ownTurn: false, open: [], status: { state: "working" } });
-    expect(fold(USER, OWN_TURN_WITH_JOB, TURN_END)).toEqual({ turn: false, job: true, ownTurn: true, open: [], status: { state: "working" } });
+    expect(fold(USER, WAIT, TURN_END)).toEqual({ turn: false, job: true, ownTurn: false, subagents: [], open: [], status: { state: "working" } });
+    expect(fold(USER, OWN_TURN_WITH_JOB, TURN_END)).toEqual({ turn: false, job: true, ownTurn: true, subagents: [], open: [], status: { state: "working" } });
   });
 
   it.each<[string, ChatEvent, ChatFold["stopped"]]>([
@@ -292,6 +298,73 @@ describe("foldChat with a background job and an own turn", () => {
 
   it("works at resumed after a stop when a background event came after the stop", () => {
     expect(fold(USER, FAILED, WAIT, { kind: "resumed" }).status).toEqual({ state: "working" });
+  });
+});
+
+describe("foldChat with subagents", () => {
+  const PARSER: ChatSubagent = { id: "child-1", name: "Read the parser", role: "Explore", startedAt: "2026-01-02T10:00:00.000Z" };
+  const PRINTER: ChatSubagent = { id: "child-2", name: "Read the printer", startedAt: "2026-01-02T10:00:01.000Z" };
+  const AGENTS: ChatEvent = { kind: "subagents", subagents: [PARSER, PRINTER] };
+  const NO_AGENTS: ChatEvent = { kind: "subagents", subagents: [] };
+
+  it("takes the list of the event, and keeps the open requests", () => {
+    expect(fold(USER, permission("r1"), AGENTS)).toEqual({
+      turn: true,
+      job: false,
+      ownTurn: false,
+      subagents: [PARSER, PRINTER],
+      open: ["r1"],
+      status: { state: "needs-you" },
+    });
+    expect(fold(USER, AGENTS, { kind: "subagents", subagents: [PRINTER] }).subagents).toEqual([PRINTER]);
+  });
+
+  it("works while the list is not empty, with no turn that runs", () => {
+    const waits = fold(USER, AGENTS, TURN_END);
+
+    expect(waits.subagents).toEqual([PARSER, PRINTER]);
+    expect(waits.status).toEqual({ state: "working" });
+    expect([turnRuns(waits), agentActive(waits), chatBusy(waits)]).toEqual([false, true, true]);
+  });
+
+  it("needs the user once the list is empty, also with a stop reason", () => {
+    const ended = fold(USER, AGENTS, TURN_END, NO_AGENTS);
+
+    expect(ended.status).toEqual({ state: "needs-you" });
+    expect(chatBusy(ended)).toBe(false);
+    expect(fold(USER, AGENTS, TURN_END, { kind: "subagents", subagents: [], stopReason: "cancelled" })).toEqual(ended);
+  });
+
+  it("keeps the requests that the turn end names, and closes the others", () => {
+    const ended = fold(USER, AGENTS, permission("r1"), question("r2"), { kind: "turn-end", stopReason: "end_turn", requests: ["r2"] });
+
+    expect(ended.open).toEqual(["r2"]);
+    expect(ended.status).toEqual({ state: "needs-you" });
+    expect(foldChat(ended, questionResolved("r2")).status).toEqual({ state: "working" });
+  });
+
+  it.each<[string, ChatEvent]>([
+    ["interrupted", { kind: "interrupted" }],
+    ["failed", { kind: "failed", reason: "the agent process ended" }],
+    ["continued-outside", { kind: "continued-outside", where: "terminal" }],
+  ])("clears the list at %s", (_case, event) => {
+    expect(fold(USER, AGENTS, event).subagents).toEqual([]);
+  });
+
+  it.each<[string, ChatEvent]>([
+    ["user", USER],
+    ["permission", permission("r1")],
+    ["question", question("r1")],
+    ["permission-resolved", permissionResolved("r1")],
+    ["question-resolved", questionResolved("r1")],
+    ["turn-end", TURN_END],
+    ["background", CLEAR],
+    ["resumed", { kind: "resumed" }],
+    ["limit", { kind: "limit" }],
+    ["limit-cleared", { kind: "limit-cleared" }],
+    ["update", { kind: "update", update: { sessionUpdate: "agent_message_chunk" } }],
+  ])("keeps the list at %s", (_case, event) => {
+    expect(fold(AGENTS, event).subagents).toEqual([PARSER, PRINTER]);
   });
 });
 

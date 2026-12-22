@@ -5,6 +5,8 @@ const LINE = "data-picker-line";
 
 const TRIGGER = "data-picker-trigger";
 
+const FOCUS = "data-picker-focus";
+
 /** The attribute of the picker line under the composer card. */
 export const PICKER_LINE_MARK = { [LINE]: "" };
 
@@ -14,6 +16,11 @@ export const PICKER_LINE_SELECTOR = `[${LINE}]`;
 export const PICKER_TRIGGER_MARK = { [TRIGGER]: "" };
 
 export const PICKER_TRIGGER_SELECTOR = `[${TRIGGER}]`;
+
+/** The attribute of each button of the picker line and of its popup, which `pickerFocusLost` moves the focus from. */
+export const PICKER_FOCUS_MARK = { [FOCUS]: "" };
+
+export const PICKER_FOCUS_SELECTOR = `[${FOCUS}]`;
 
 /** Gets the trigger of a picker that left the page with the focus in it. */
 export type PickerFocusLost = (trigger: HTMLElement) => void;

@@ -94,8 +94,11 @@ export type FakeProcess = AgentProcess & {
   group: Promise<void>;
   /** The agent side of the connection, once the client has connected. */
   client: AgentContext;
-  /** Sends one session update to the client. Rejects when the connection is closed. */
-  update(update: SessionUpdate): Promise<void>;
+  /**
+   * Sends one update of `sessionId`, the main session by default, to the
+   * client. Rejects when the connection is closed.
+   */
+  update(update: SessionUpdate, sessionId?: string): Promise<void>;
   permission(params?: Partial<RequestPermissionRequest>, signal?: AbortSignal): Promise<unknown>;
   question(params?: Partial<CreateElicitationRequest>, signal?: AbortSignal): Promise<unknown>;
   /** Writes text to the client as it is, as a broken agent would. */
@@ -289,8 +292,8 @@ export function fakeAgent(script: Script = {}): {
           await ended;
         })();
       },
-      update(update) {
-        return fake.client.notify("session/update", { sessionId: SESSION, update });
+      update(update, sessionId = SESSION) {
+        return fake.client.notify("session/update", { sessionId, update });
       },
       permission(params, signal) {
         return fake.client.request("session/request_permission", { ...PERMISSION, ...params }, {

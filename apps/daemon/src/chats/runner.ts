@@ -8,6 +8,7 @@
 
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import type { RequestPermissionRequest, SessionConfigOption } from "@agentclientprotocol/sdk";
 import { attachmentsDirectory, readAttachment, TaskStoreError } from "@tasma/engine";
 import type {
@@ -27,6 +28,7 @@ import type {
   ChatFile,
   ChatLimit,
   ChatOptionChange,
+  ChatSubagent,
   Diagnostic,
   PermissionAnswer,
   ProjectChat,
@@ -47,6 +49,8 @@ import type {
 import { cachesFolder } from "../agents/process.js";
 import { readShellEnv } from "../agents/shell-env.js";
 import type { ShellEnv } from "../agents/shell-env.js";
+import { subagentTracker } from "../agents/subagents.js";
+import type { SubagentTracker } from "../agents/subagents.js";
 import type { Publish } from "../events/feed.js";
 import { causeOf, DaemonError } from "../http/failure.js";
 import { isDirectory, projectFolder } from "../projects/folder.js";
@@ -60,6 +64,7 @@ import {
   ownTurnReason,
   PROJECT_CHAT_IDLE_MS,
   stopNote,
+  subagentsReason,
 } from "./idle.js";
 import type { IdleLimit, IdleTimer } from "./idle.js";
 import { createOptionRefresh } from "./option-refresh.js";
@@ -79,6 +84,8 @@ const KIND_NAME = { permission: "permission request", question: "question" } as 
 
 const END_GRACE_MS = 10_000;
 
+const SUBAGENT_WAIT_MS = 10_000;
+
 /**
  * The daemon stop runs within the 10 s that `tasma daemon stop` and the app
  * give it: the drain, this limit and the end of the group of an agent take
@@ -88,6 +95,9 @@ const CLOSE_LIMIT_MS = 1000;
 
 /** The kinds of update that show an own turn when no turn of a message runs. */
 const AGENT_OUTPUT: ReadonlySet<unknown> = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call"]);
+
+/** The updates that hold the prompt and the reply of a subagent, which the log does not keep. */
+const SESSION_MESSAGES: ReadonlySet<unknown> = new Set(["session_message", "session_message_chunk"]);
 
 export class ChatStartRefusal extends Error {
   readonly code: "agent-not-supported" | "project-has-no-folder" | "option-refused";
@@ -106,6 +116,8 @@ export type OpenRequest = {
   kind: RequestKind;
   /** The params of the request, as the SDK gives them. */
   params: AcpObject;
+  /** A subagent sent the request, so it can outlive the turn. */
+  subagent: boolean;
   /** Sends the response to the agent. Only the runner calls it, once, after it takes the request out of `open`. */
   answer(result: AcpObject): void;
 };
@@ -201,13 +213,15 @@ export type ChatRunner = {
    */
   message(live: AnyLiveChat, input: UserMessage): Promise<void>;
   /**
-   * Cancels the turn that runs, also an own turn, and resolves its open requests
-   * in the name of `client`. Each message that the agent has not got yet is
-   * dropped, except in a chat with no answer of the agent, before the first
-   * prompt and while a prompt is built, as `LiveChat.unanswered` keeps them.
-   * Sends nothing to the agent when no turn runs, while a prompt is built,
-   * during the check after the prompt of a turn returned, and while a pick
-   * starts the agent again and no message has joined that start.
+   * Cancels the turn that runs, also an own turn, and each subagent that works,
+   * also with no turn, and resolves the open requests in the name of `client`.
+   * A subagent that starts later is cancelled too, until the next message or
+   * own turn. Each message that the agent has not got yet is dropped, except in
+   * a chat with no answer of the agent, before the first prompt and while a
+   * prompt is built, as `LiveChat.unanswered` keeps them. Sends no cancel of
+   * the turn to the agent when no turn runs, while a prompt is built, during
+   * the check after the prompt of a turn returned, and while a pick starts the
+   * agent again and no message has joined that start.
    */
   cancel(live: AnyLiveChat, input: ChatCancelInput): Promise<void>;
   answerPermission(live: AnyLiveChat, request: string, answer: PermissionAnswer): Promise<void>;
@@ -226,9 +240,9 @@ export type ChatRunner = {
   setOption(live: AnyLiveChat, change: ChatOptionChange): Promise<Diagnostic[]>;
   /**
    * Ends the agent of the chat, and resolves when every process of the chat
-   * has ended. The only event is a `background` event that clears a job or an
-   * own turn. Refused with `turn-running` while a turn runs or a request of the
-   * agent is open.
+   * has ended. The only events are a `background` event that clears a job or an
+   * own turn, and an empty `subagents` event. Refused with `turn-running` while
+   * a turn runs or a request of the agent is open.
    */
   stop(live: AnyLiveChat): Promise<void>;
   /**
@@ -238,10 +252,11 @@ export type ChatRunner = {
    * message is interrupted at once, with no cancel and no wait, until the
    * build of its first prompt starts. So is the turn of a pick that starts the agent again with
    * no message, until its session is open. Between turns, the open requests
-   * are cancelled in the name of `client`, and a `background` event clears a
-   * job or an own turn. The end of the process writes no event.
-   * Resolves when every process of the chat has ended. Until it settles, a
-   * message and a pick of the chat are refused with `turn-running`.
+   * are cancelled in the name of `client`, a `background` event clears a job or
+   * an own turn, and an empty `subagents` event clears the subagents. The end
+   * of the process writes no event. Resolves when every process of the chat
+   * has ended. Until it settles, a message and a pick of the chat are refused
+   * with `turn-running`.
    * Refused with `chat-not-running` when the daemon stops before it resolves.
    */
   end(live: LiveChat, input: ChatCancelInput): Promise<void>;
@@ -343,12 +358,26 @@ type Run = RunningChat & {
   job: boolean;
   /** The last `ownTurn` of a `background` event of this run. A `user` event clears it, as the fold does. */
   ownTurn: boolean;
+  /** Set with the process. */
+  subagents: SubagentTracker | undefined;
+  /** The list of the last `subagents` event of this run. */
+  loggedSubagents: readonly ChatSubagent[];
+  /** Set while the write of an empty list waits for the own turn that follows the last subagent. */
+  subagentWait: NodeJS.Timeout | undefined;
+  /**
+   * Set by a stop until the next message or the start of an own turn: each
+   * subagent that starts or changes is then cancelled. With `unlogged`, no
+   * event has the stop yet, so the next empty list gets the stop reason.
+   */
+  subagentStop: "logged" | "unlogged" | undefined;
+  /** The tool calls that a permission request of a subagent named. Their updates go to the log. */
+  askedCalls: Set<unknown>;
   /** The outputs of the agent with no turn of a message. A check of a marker that sees it change has an old result. */
   outputs: number;
   /** The messages that started a turn in this run. A check that sees it change has an old result. */
   messages: number;
-  /** Set from the return of a prompt of a turn until the turn ends or its next prompt is sent. */
-  endCheck: boolean;
+  /** The stop reason of a prompt of a turn, from its return until the turn ends or its next prompt is sent. */
+  returnedStopReason: string | undefined;
   /** Set during the check of a stop of an own turn. A check of a marker then writes nothing, so the notice stays. */
   stopCheck: boolean;
   /** Set by a stop of an own turn until the next marker or message. Output until then is late output of that turn. */
@@ -505,9 +534,14 @@ function newRun(live: AnyLiveChat): Run {
     jobsEnded: 0,
     job: false,
     ownTurn: false,
+    subagents: undefined,
+    loggedSubagents: [],
+    subagentWait: undefined,
+    subagentStop: undefined,
+    askedCalls: new Set(),
     outputs: 0,
     messages: 0,
-    endCheck: false,
+    returnedStopReason: undefined,
     stopCheck: false,
     ownTurnStopped: false,
     settingOption: false,
@@ -558,6 +592,8 @@ export function createChatRunner(options: {
   endGraceMs?: number;
   /** How long after the last activity a running `job` command keeps the agent. */
   jobHoldMs?: number;
+  /** How long the write of an empty subagent list waits for an own turn. */
+  subagentWaitMs?: number;
   /** How long the end of an agent process waits for the close of its session. */
   closeLimitMs?: number;
   /** The folder that holds the work folder of each refresh of the options. */
@@ -572,6 +608,7 @@ export function createChatRunner(options: {
   const { root, chats, adapters, env, defaults, agentOptions, agentCommands, publish, agentLimits } = options;
   const endGraceMs = options.endGraceMs ?? END_GRACE_MS;
   const jobHoldMs = options.jobHoldMs ?? JOB_HOLD_MS;
+  const subagentWaitMs = options.subagentWaitMs ?? SUBAGENT_WAIT_MS;
   const closeLimitMs = options.closeLimitMs ?? CLOSE_LIMIT_MS;
   const spawn = options.spawn ?? spawnAgent;
   const shellEnv = options.shellEnv ?? ((signal) => readShellEnv(env, { signal }));
@@ -675,6 +712,7 @@ export function createChatRunner(options: {
     if (runs.get(run.live) === run) runs.delete(run.live);
     run.open.clear();
     run.idle?.clear();
+    clearTimeout(run.subagentWait);
     for (const pick of run.waiting.splice(0)) pick.reject(error);
   }
 
@@ -832,17 +870,30 @@ export function createChatRunner(options: {
     return written;
   }
 
-  function cancelOpen(run: Run, client?: string): Promise<void>[] {
-    return [...run.open].map(([request, open]) => settle(run, request, open, CANCELLED[open.kind], client));
+  function cancelOpen(run: Run, client?: string, kept: readonly string[] = []): Promise<void>[] {
+    return [...run.open]
+      .filter(([request]) => !kept.includes(request))
+      .map(([request, open]) => settle(run, request, open, CANCELLED[open.kind], client));
   }
 
-  /** The agent still waits for an answer to each request that is open at the end of the turn. */
+  /**
+   * The agent still waits for an answer to each request that is open at the
+   * end of the turn. A request of a subagent stays open, unless the turn was cancelled.
+   */
   async function endTurn(run: Run, stopReason: string, jobs: string[] = []): Promise<void> {
     run.turning = false;
     if (run.quiet) return;
-    void Promise.allSettled(cancelOpen(run));
+    const requests = stopReason === "cancelled"
+      ? []
+      : [...run.open].flatMap(([request, { subagent }]) => (subagent ? [request] : []));
+    void Promise.allSettled(cancelOpen(run, undefined, requests));
     run.idle?.touch();
-    const written = append(run, { kind: "turn-end", stopReason, ...(jobs.length > 0 ? { jobs } : {}) });
+    const written = append(run, {
+      kind: "turn-end",
+      stopReason,
+      ...(jobs.length > 0 ? { jobs } : {}),
+      ...(requests.length > 0 ? { requests } : {}),
+    });
     run.turnEnded?.();
     await written;
   }
@@ -950,11 +1001,13 @@ export function createChatRunner(options: {
       run.commandPrompt = false;
       return;
     }
-    run.endCheck = true;
+    run.returnedStopReason = result.stopReason;
+    // The turn ended before the cancel reached it, so its end does not log the stop.
+    if (run.subagentStop === "logged" && result.stopReason !== "cancelled") run.subagentStop = "unlogged";
     const state = await backgroundState(run);
     // An injected message leaves `unsent` at the answer of its steer, which can come after the prompt result.
     await steersAnswered(run);
-    run.endCheck = false;
+    run.returnedStopReason = undefined;
     if (!run.commandPrompt && run.limitWatch?.turnEndFrees === true && result.stopReason !== "cancelled") {
       agentLimits?.noteOutput(run.live.chat.agent);
     }
@@ -975,6 +1028,61 @@ export function createChatRunner(options: {
     run.job = job;
     run.ownTurn = ownTurn;
     return append(run, { kind: "background", job, ownTurn, ...(stopReason === undefined ? {} : { stopReason }) });
+  }
+
+  /** Ends the wait for the own turn, and writes the list when it changed. The write starts in this step. */
+  function writeSubagents(run: Run, subagents: ChatSubagent[] = run.subagents!.working()): Promise<void> {
+    clearTimeout(run.subagentWait);
+    run.subagentWait = undefined;
+    if (run.quiet || isDeepStrictEqual(subagents, run.loggedSubagents)) return Promise.resolve();
+    run.loggedSubagents = subagents;
+    const tellsStop = subagents.length === 0 && run.subagentStop === "unlogged";
+    if (tellsStop) run.subagentStop = "logged";
+    return append(run, { kind: "subagents", subagents, ...(tellsStop ? { stopReason: "cancelled" } : {}) });
+  }
+
+  /**
+   * Writes the list after a change. Claude continues by itself a moment after
+   * its last subagent, so the empty list waits for that own turn, and the
+   * chat does not need the user between them.
+   */
+  function noteSubagents(run: Run, adapter: AgentAdapter): void {
+    const waits = adapter.continuesAfterSubagents === true && !run.turning && !run.ownTurn
+      && run.subagentStop === undefined && run.subagents!.working().length === 0;
+    if (waits) run.subagentWait ??= setTimeout(() => void writeSubagents(run), subagentWaitMs);
+    else void writeSubagents(run);
+  }
+
+  /**
+   * Cancels each subagent that works. `stop` is as in `Run`, and a stop that an
+   * event has stays logged. The list stays until the agent reports the ends.
+   */
+  function stopSubagents(run: Run, stop: "logged" | "unlogged"): void {
+    if (run.subagentStop !== "logged") run.subagentStop = stop;
+    for (const { id } of run.subagents!.working()) run.session!.cancelSubagent(id);
+  }
+
+  /** Reads an update that is about a subagent, or of one. Gives false for every other update. */
+  function takeSubagentUpdate(run: Run, adapter: AgentAdapter, update: AcpObject, sessionId: string): boolean {
+    const subagents = run.subagents!;
+    if (update.sessionUpdate === "subagent_update") {
+      if (subagents.note(update)) noteSubagents(run, adapter);
+      const id = update.sessionId as string;
+      if (run.subagentStop !== undefined && subagents.working().some((one) => one.id === id)) {
+        run.session!.cancelSubagent(id);
+      }
+      return true;
+    }
+    if (SESSION_MESSAGES.has(update.sessionUpdate)) return true;
+    if (!subagents.isSubagent(sessionId)) return false;
+    run.background?.note(update);
+    if (run.askedCalls.has(update.toolCallId)) void append(run, { kind: "update", update: adapter.filterUpdate(update) });
+    noteCommandEnd(run, update);
+    return true;
+  }
+
+  function noteCommandEnd(run: Run, update: AcpObject): void {
+    if (!run.turning && run.job && run.background?.commandEnded?.(update) === true) void settleJob(run);
   }
 
   /** Writes the state at the end of an own turn. A stop keeps its result after new output, and not after a message. */
@@ -1003,7 +1111,9 @@ export function createChatRunner(options: {
       return (params: AcpObject, answer: (result: AcpObject) => void): () => void => {
         const request = randomUUID();
         if (!run.quiet) {
-          run.open.set(request, { kind, params, answer });
+          const subagent = run.subagents!.isSubagent(params.sessionId as string);
+          if (subagent && kind === "permission") run.askedCalls.add((params as RequestPermissionRequest).toolCall.toolCallId);
+          run.open.set(request, { kind, params, subagent, answer });
           run.idle?.touch();
           void append(run, kind === "permission" ? { kind, request, permission: params } : { kind, request, question: params });
         }
@@ -1016,9 +1126,10 @@ export function createChatRunner(options: {
     }
 
     return {
-      update(update) {
+      update(update, sessionId) {
         if (run.quiet) return;
         run.idle?.touch();
+        if (takeSubagentUpdate(run, adapter, update, sessionId)) return;
         run.background?.note(update);
         const signal = run.limitWatch?.update?.(update);
         const folded = foldOptions(run.options, update);
@@ -1027,7 +1138,11 @@ export function createChatRunner(options: {
         const ownTurnPossible = !run.turning && run.background?.ownTurnEnded !== undefined;
         if (ownTurnPossible && !run.settingOption && AGENT_OUTPUT.has(update.sessionUpdate)) {
           run.outputs += 1;
-          if (!run.ownTurnStopped) void setBackground(run, run.job, true);
+          if (!run.ownTurnStopped) {
+            void setBackground(run, run.job, true);
+            run.subagentStop = undefined;
+            void writeSubagents(run);
+          }
         }
         const opening = !run.prompted && AGENT_OUTPUT.has(update.sessionUpdate);
         void append(run, { kind: "update", update: adapter.filterUpdate(update), ...(opening ? { opening } : {}) });
@@ -1048,7 +1163,7 @@ export function createChatRunner(options: {
           // Two jobs that end together give a marker with no output before the turn that reports them.
           if (run.ownTurn) void settleBackground(run);
         }
-        if (!run.turning && run.job && run.background?.commandEnded?.(update) === true) void settleJob(run);
+        noteCommandEnd(run, update);
       },
       permission: ask("permission"),
       question: ask("question"),
@@ -1306,7 +1421,10 @@ export function createChatRunner(options: {
    */
   function onExit(run: Run, end: AgentEnd): void {
     if (run.turning || !cleanExit(end)) void fail(run, endReason(end));
-    else void setBackground(run, false, false);
+    else {
+      void setBackground(run, false, false);
+      void writeSubagents(run, []);
+    }
     forget(run);
   }
 
@@ -1327,15 +1445,15 @@ export function createChatRunner(options: {
   }
 
   /**
-   * The idle stop. A running job, an own turn, or a job that ended since the
-   * last check gives one more limit, until `jobHoldMs` after the last activity.
-   * The write of `setBackground` is not awaited: a message can start a turn
-   * during an await, and `quit` then ends that turn with no event.
+   * The idle stop. A running job, an own turn, a subagent in the logged list,
+   * or a job that ended since the last check gives one more limit, until
+   * `jobHoldMs` after the last activity. The write of `setBackground` is not
+   * awaited: a message can start a turn during an await, and `quit` then ends
+   * that turn with no event.
    */
   async function idleCheck(run: Run, idle: IdleTimer): Promise<void> {
     const touches = idle.touches();
-    const state = await backgroundState(run);
-    if (state === undefined) return quit(run);
+    const state = (await backgroundState(run)) ?? { running: [], jobsEnded: 0 };
     if (run.quiet || runs.get(run.live) !== run || stopping.signal.aborted) return;
     if (run.turning || run.open.size > 0 || idle.touches() !== touches) return;
     const ended = run.jobsEnded;
@@ -1343,7 +1461,8 @@ export function createChatRunner(options: {
     const jobs = state.running.filter((command) => command.mark === "job");
     const others = state.running.filter((command) => command.mark !== "job");
     if (jobs.length === 0) void setBackground(run, false, run.ownTurn);
-    const held = (jobs.length > 0 || run.ownTurn) && idle.idleMs() < jobHoldMs;
+    const subagents = run.loggedSubagents;
+    const held = (jobs.length > 0 || run.ownTurn || subagents.length > 0) && idle.idleMs() < jobHoldMs;
     if (held || (jobs.length === 0 && ended > 0)) return idle.rearm();
     if (state.running.length > 0) {
       const kept = notes.get(run.live);
@@ -1352,6 +1471,7 @@ export function createChatRunner(options: {
     }
     if (jobs.length > 0) return fail(run, holdReason(jobs, others, jobHoldMs));
     if (run.ownTurn) return fail(run, ownTurnReason(jobHoldMs));
+    if (subagents.length > 0) return fail(run, subagentsReason(subagents, jobHoldMs));
     await quit(run);
   }
 
@@ -1368,6 +1488,7 @@ export function createChatRunner(options: {
     run.adapter = adapter;
     run.background = adapter.backgroundCommands?.((cause) => stderr.write(chatFault(run.live, cause)));
     run.limitWatch = adapter.limits?.();
+    run.subagents = subagentTracker({ roles: adapter.subagentRoles === true });
     const idle = idleTimer({
       limitMs,
       busy: () => run.turning || run.open.size > 0,
@@ -1534,6 +1655,7 @@ export function createChatRunner(options: {
     const entry = entryOf(input);
     run.unsent.push(entry);
     run.messageAfterCancel = true;
+    run.subagentStop = undefined;
     run.job = false;
     run.ownTurn = false;
     run.limit = undefined;
@@ -1549,11 +1671,13 @@ export function createChatRunner(options: {
     run.job = false;
     run.ownTurn = false;
     run.ownTurnStopped = false;
+    run.subagentStop = undefined;
     run.limit = undefined;
     run.messages += 1;
     run.idle?.touch();
     run.unsent.push(entryOf(input));
     const written = record(run, userEvent(input));
+    void writeSubagents(run);
     void runTurn(run, run.session!);
     await written;
   }
@@ -1609,13 +1733,14 @@ export function createChatRunner(options: {
    * Ends the agent of the run, and gives the writes that this end calls: the
    * interrupt of a turn that still runs, or for a run with no turn the
    * cancelled resolutions of the open requests, in the name of `client`, and
-   * the `background` event that clears its values. The end of the process
-   * writes no event.
+   * the events that clear its background values and its subagents. The end of
+   * the process writes no event.
    */
   function endNow(run: Run, client: string): Promise<unknown>[] {
     const writes: Promise<unknown>[] = [];
-    if (!run.turning) writes.push(...cancelOpen(run, client), setBackground(run, false, false));
-    else if (!run.quiet) {
+    if (!run.turning) {
+      writes.push(...cancelOpen(run, client), setBackground(run, false, false), writeSubagents(run, []));
+    } else if (!run.quiet) {
       silence(run);
       writes.push(haltOnFault(run, () => run.live.interrupt()));
     }
@@ -1761,18 +1886,23 @@ export function createChatRunner(options: {
         run.ownTurnStopped = true;
         // ACP wants `session/cancel` before the cancelled responses.
         run.session!.cancel();
+        stopSubagents(run, "logged");
         await Promise.all([...cancelOpen(run, client), settleBackground(run, "cancelled")]);
+        return;
+      }
+      if (run !== undefined && !run.turning && run.loggedSubagents.length > 0) {
+        stopSubagents(run, "unlogged");
+        await Promise.all([...cancelOpen(run, client), writeSubagents(run)]);
         return;
       }
       // A pick relaunch that no message joined has no turn of a message to cancel.
       if (!run?.turning || run.pickRelaunch) return;
       if (run.cancelReachesAgent) {
-        if (askCancel(run)) {
-          // The prompt has returned, and a `session/cancel` with no prompt can lose the later report of a job.
-          if (run.endCheck) return;
-          // ACP wants `session/cancel` before the cancelled responses.
-          run.session!.cancel();
-        }
+        // ACP wants `session/cancel` before the cancelled responses.
+        // After the prompt has returned, a `session/cancel` can lose the later report of a job.
+        if (askCancel(run) && run.returnedStopReason === undefined) run.session!.cancel();
+        // The end of the turn logs the stop only when it is `cancelled`.
+        stopSubagents(run, run.returnedStopReason === undefined || run.returnedStopReason === "cancelled" ? "logged" : "unlogged");
       } else {
         run.cancelledEarly = true;
         run.earlyCancels += 1;
@@ -1817,7 +1947,7 @@ export function createChatRunner(options: {
       if (run?.turning) throw turnRunning(live);
       if (run !== undefined) {
         if (run.open.size > 0) throw new DaemonError("turn-running", `${chatName(live)} has a request open`);
-        const cleared = setBackground(run, false, false);
+        const cleared = Promise.all([setBackground(run, false, false), writeSubagents(run, [])]);
         void quit(run);
         await cleared;
       }

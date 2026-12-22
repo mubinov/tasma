@@ -37,7 +37,18 @@ import {
   taskFile,
   taskText,
 } from "../helpers.js";
-import { answerText, CODE_WORD, filesMessage, lastNonUpdate, runs, TURN_MS, turnsEnded, within } from "./real-chat.js";
+import {
+  answerText,
+  CODE_WORD,
+  filesMessage,
+  lastNonUpdate,
+  runs,
+  subagentCounts,
+  subagentsPrompt,
+  TURN_MS,
+  turnsEnded,
+  within,
+} from "./real-chat.js";
 
 const WORD = `lantern-${String(Math.floor(Math.random() * 1_000_000))}`;
 
@@ -390,6 +401,28 @@ describe.skipIf(process.env.TASMA_REAL_CODEX !== "1")("a chat with the real Code
     expect(lastNonUpdate(await turnsEnded(live, 1))).toEqual({ kind: "turn-end", stopReason: "cancelled" });
     expect(Date.now() - cancelled).toBeLessThan(30_000);
   }, 2 * TURN_MS);
+
+  it("lists two background subagents, and then an empty list", async () => {
+    const { runner } = await world(codexAdapter);
+    const live = await start(runner, subagentsPrompt("sleep 40"));
+
+    expect(await within(3 * TURN_MS, async () => {
+      const counts = subagentCounts(await logOf(live));
+      return counts.includes(2) && counts.at(-1) === 0;
+    })).toBe(true);
+  }, 4 * TURN_MS);
+
+  it("ends two background subagents at a stop", async () => {
+    const marker = sleepMarker();
+    const { runner } = await world(codexAdapter);
+    const live = await start(runner, subagentsPrompt(marker));
+    expect(await within(2 * TURN_MS, async () => live.fold.subagents.length === 2 && await runs(marker))).toBe(true);
+
+    await runner.cancel(live, { client: "test" });
+
+    // Codex leaves the shell command of a stopped turn running, also of the main turn, until its process ends.
+    expect(await within(15_000, () => live.fold.subagents.length === 0)).toBe(true);
+  }, 3 * TURN_MS);
 
   it("resumes the conversation after a daemon restart, with the context of the first turn", async () => {
     const first = await world(codexAdapter);

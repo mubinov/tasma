@@ -58,12 +58,16 @@ import {
   modeOption,
   modeUpdate,
   optionsUpdate,
+  PARSER_AGENT,
   PERMISSION_LOG,
   permissionRequest,
   permissionResolved,
+  PRINTER_AGENT,
   QUESTION_LOG,
   questionRequest,
   REFUSAL_LOG,
+  subagents,
+  SUBAGENTS_STOPPED,
   TEXT_FILE,
   textChunk,
   toolCall,
@@ -738,6 +742,132 @@ describe("chatAnnouncements", () => {
     );
 
     expect(chatAnnouncements(before, after, "claude")).toEqual(["Claude finished the turn"]);
+  });
+
+  describe("with subagents", () => {
+    const USER = userMessage("Build.");
+    const REPLY = textChunk("Two agents read the files.");
+
+    it("says that the agent waits for its agents when its turn ends while they work", () => {
+      const [before, after] = views([USER, subagents(PARSER_AGENT)], [turnEnd()]);
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual(["Claude waits for its agents"]);
+    });
+
+    it("says that the agent waits for its agents when its own turn ends while they work", () => {
+      const [before, after] = views(
+        [USER, subagents(PARSER_AGENT), turnEnd(), background({ ownTurn: true })],
+        [background()],
+      );
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual(["Claude waits for its agents"]);
+    });
+
+    it("says only that the agent waits for its agents when a job runs too", () => {
+      const [before, after] = views([USER, subagents(PARSER_AGENT)], [background({ job: true }), turnEnd()]);
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual(["Claude waits for its agents"]);
+    });
+
+    it("says no wait when the turn ended as cancelled", () => {
+      const [before, after] = views([USER, subagents(PARSER_AGENT)], [turnEnd("cancelled")]);
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual(["The turn was cancelled."]);
+    });
+
+    it("says no wait while a request is open", () => {
+      const request = questionRequest("r1", { message: "Which one?" });
+      const [before, after] = views(
+        [USER, subagents(PARSER_AGENT), request],
+        [turnEnd("end_turn", undefined, ["r1"])],
+      );
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual([]);
+    });
+
+    it("says no wait for a job while a request is open", () => {
+      const [before, after] = views(
+        [USER, subagents(PARSER_AGENT), questionRequest("r1", { message: "Which one?" })],
+        [background({ job: true }), turnEnd("end_turn", undefined, ["r1"])],
+      );
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual([]);
+    });
+
+    it("does not say that a message waits for the answer to a request that outlived the turn", () => {
+      const [before, after] = views(
+        [USER, subagents(PARSER_AGENT), questionRequest("r1", { message: "Which one?" }), turnEnd("end_turn", undefined, ["r1"])],
+        [userMessage("Read the printer too.")],
+      );
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual([]);
+    });
+
+    it.each<[string, ChatEvent]>([
+      ["permission request", permissionRequest("r1", { toolCallId: "t1", title: "Build" }, [], PARSER_AGENT.id)],
+      ["question", questionRequest("r1", { sessionId: PARSER_AGENT.id, message: "Which one?" })],
+    ])("does not say that a message waits for the answer to a %s of a subagent while a turn runs", (_case, request) => {
+      const during = [USER, subagents(PARSER_AGENT), request];
+      const logs: ChatEvent[][] = [
+        during,
+        [...during, turnEnd("end_turn", undefined, ["r1"]), userMessage("Read the printer too.")],
+        [USER, subagents(PARSER_AGENT), turnEnd(), background({ ownTurn: true }), request, background(), userMessage("Read the printer too.")],
+      ];
+
+      for (const log of logs) {
+        const [before, after] = views(log, [userMessage("And the scanner.")]);
+        expect(chatAnnouncements(before, after, "claude")).toEqual([]);
+      }
+    });
+
+    it("says that a message waits for the answer to a request of the main agent while a subagent works", () => {
+      const [before, after] = views(
+        [USER, subagents(PARSER_AGENT), permissionRequest("r1", { toolCallId: "t1", title: "Build" }, [])],
+        [userMessage("Read the printer too.")],
+      );
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual(["Claude reads the message after you answer the request"]);
+    });
+
+    it("says nothing at a change of the count", () => {
+      const log = [USER, subagents(PARSER_AGENT), turnEnd()];
+      const [before, after] = views(log, [subagents(PARSER_AGENT, PRINTER_AGENT)]);
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual([]);
+    });
+
+    it("says that the agent finished when the last subagent ends", () => {
+      const [before, after] = views([USER, REPLY, subagents(PARSER_AGENT), turnEnd()], [subagents()]);
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual(["Claude finished the turn"]);
+    });
+
+    it("says the notice alone after a stop with only subagents", () => {
+      const [before, after] = views([USER, REPLY, subagents(PARSER_AGENT), turnEnd()], [SUBAGENTS_STOPPED]);
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual(["The turn was cancelled."]);
+    });
+
+    it.each<[string, readonly ChatEvent[], ChatEvent]>([
+      ["a turn", [USER, REPLY, subagents(PARSER_AGENT)], turnEnd("cancelled")],
+      ["an own turn", [USER, subagents(PARSER_AGENT), turnEnd(), background({ ownTurn: true }), REPLY], background({ stopReason: "cancelled" })],
+    ])("says one thing for a stop of %s whose empty list comes later", (_case, running, stop) => {
+      const before = fold(chatEntries(running));
+      const stopped = fold(chatEntries([stop], before.seq + 1), before);
+      const ended = fold(chatEntries([subagents()], stopped.seq + 1), stopped);
+
+      expect(chatAnnouncements(before, stopped, "claude")).toEqual(["The turn was cancelled."]);
+      expect(chatAnnouncements(stopped, ended, "claude")).toEqual([]);
+    });
+
+    it("says that the agent finished after a later turn that no stop ended", () => {
+      const [before, after] = views(
+        [USER, turnEnd("cancelled"), USER, REPLY, subagents(PARSER_AGENT), turnEnd()],
+        [subagents()],
+      );
+
+      expect(chatAnnouncements(before, after, "claude")).toEqual(["Claude finished the turn"]);
+    });
   });
 
   describe("with a background job and an own turn", () => {

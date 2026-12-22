@@ -9,6 +9,9 @@ export const TRIGGER_CLASS
 export const FIELD_TRIGGER_CLASS
   = "flex min-h-8 w-full min-w-0 items-center justify-between gap-1.5 rounded-control border border-line bg-surface py-1 pr-2 pl-2.5 text-left text-sm text-text hover:border-graphic data-[popup-open]:border-graphic";
 
+/** The caret of a trigger in the picker line, which has `group/picker`. */
+export const PICKER_CARET_CLASS = "shrink-0 text-dim group-aria-expanded/picker:rotate-180 group-aria-expanded/picker:text-text";
+
 // The motion of every menu and picker. The tooltip and the notices have their own `animate-enter`.
 export const POPUP_CLASS
   = "rounded-card border border-line bg-surface p-1.5 shadow-float transition-[opacity,translate] duration-(--duration-fast) ease-standard data-[starting-style]:-translate-y-1 data-[starting-style]:opacity-0 data-[ending-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[side=top]:data-[starting-style]:translate-y-1 data-[side=top]:data-[ending-style]:translate-y-1";

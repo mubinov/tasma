@@ -62,6 +62,8 @@ export type AgentSession = {
   steer(blocks: readonly ContentBlock[]): Promise<"injected" | "prompt-required">;
   /** Sends `session/cancel`. Never throws: a send that fails means that the connection closes. */
   cancel(): void;
+  /** As `cancel`, for the session of the subagent `id`. */
+  cancelSubagent(id: string): void;
   /** Sends `session/close`. Rejects as `prompt` does. */
   close(): Promise<void>;
 };
@@ -104,7 +106,8 @@ export type AgentConnection = {
 type AgentRequestHandler = (params: AcpObject, answer: (result: AcpObject) => void) => () => void;
 
 export type AgentHandlers = {
-  update(update: AcpObject): void;
+  /** `sessionId` is the session of the update: the main session or the session of a subagent. */
+  update(update: AcpObject, sessionId: string): void;
   permission: AgentRequestHandler;
   question: AgentRequestHandler;
 };
@@ -246,7 +249,7 @@ function waitForAnswer(handler: AgentRequestHandler, params: AcpObject, signal: 
  */
 export function connectAgent(stream: Stream, handlers: AgentHandlers): AgentConnection {
   const connection = client({ name: "tasma" })
-    .onNotification("session/update", ({ params }) => handlers.update(params.update as AcpObject))
+    .onNotification("session/update", ({ params }) => handlers.update(params.update as AcpObject, params.sessionId))
     .onRequest("session/request_permission", async ({ params, signal }) =>
       (await waitForAnswer(handlers.permission, params, signal)) as RequestPermissionResponse)
     .onRequest("elicitation/create", async ({ params, signal }) =>
@@ -259,6 +262,10 @@ export function connectAgent(stream: Stream, handlers: AgentHandlers): AgentConn
     } catch (error) {
       throw connection.signal.aborted ? new AgentClosed() : error;
     }
+  }
+
+  function cancelSession(sessionId: string): void {
+    void connection.agent.notify("session/cancel", { sessionId }).catch(() => undefined);
   }
 
   function sessionOf(sessionId: string, configOptions: SessionConfigOption[] | null | undefined): AgentSession {
@@ -286,9 +293,8 @@ export function connectAgent(stream: Stream, handlers: AgentHandlers): AgentConn
         if (outcome === "promptRequired") return "prompt-required";
         throw new Error(`the agent answered a steer with the outcome ${String(outcome)}`);
       },
-      cancel() {
-        void connection.agent.notify("session/cancel", { sessionId }).catch(() => undefined);
-      },
+      cancel: () => cancelSession(sessionId),
+      cancelSubagent: cancelSession,
       async close() {
         await call(connection.agent.request("session/close", { sessionId }));
       },
@@ -304,6 +310,7 @@ export function connectAgent(stream: Stream, handlers: AgentHandlers): AgentConn
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
           elicitation: { form: {} },
+          subagents: {},
           _meta: { terminal_output: true },
         },
       }));

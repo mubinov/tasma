@@ -6,7 +6,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, onTestFinished } from "vitest";
-import type { ContentBlock, PromptResponse, SessionConfigOption } from "@agentclientprotocol/sdk";
+import type { ContentBlock, PromptResponse, SessionConfigOption, SessionUpdate } from "@agentclientprotocol/sdk";
 import {
   attachmentPath,
   chatPath,
@@ -19,7 +19,7 @@ import {
 import type { AgentCommandsStore, AgentOptionsStore } from "@tasma/engine";
 import type { AcpObject, ChatEvent, ChatFile, FeedEvent } from "@tasma/protocol";
 import type { AgentProcess } from "../../src/agents/acp.js";
-import type { AgentAdapter, AgentEnv, AgentLaunch } from "../../src/agents/adapter.js";
+import type { AgentAdapter, AgentEnv, AgentLaunch, RunningCommand } from "../../src/agents/adapter.js";
 import type { ShellEnv } from "../../src/agents/shell-env.js";
 import type { AgentLimits } from "../../src/chats/agent-limits.js";
 import { createChatRegistry } from "../../src/chats/registry.js";
@@ -115,6 +115,8 @@ export type WorldOptions = {
   endGraceMs?: number;
   /** Without it, the runner uses its default hold of a running job. */
   jobHoldMs?: number;
+  /** Without it, the runner uses its default wait for the own turn after the last subagent. */
+  subagentWaitMs?: number;
   /** Without it, the runner uses its default wait for the close of a session. */
   closeLimitMs?: number;
   /** Without it, the runner keeps the options of the agents in the file of the tree. */
@@ -176,6 +178,7 @@ export async function world(options: WorldOptions = {}): Promise<World> {
     projectIdleMs: options.projectIdleMs,
     endGraceMs: options.endGraceMs,
     jobHoldMs: options.jobHoldMs,
+    subagentWaitMs: options.subagentWaitMs,
     closeLimitMs: options.closeLimitMs,
     stderr: { write: (line: string) => errors.push(line) },
     defaults: openAgentDefaults(root),
@@ -336,6 +339,18 @@ export function heldTurns(): { script: Script; finish: () => void } {
   };
   return { script, finish: () => turns.shift()?.({ stopReason: "end_turn" }) };
 }
+
+export const CANCEL = { client: "web" };
+
+export const JOB = { mark: "job", name: "Test loop" } as const satisfies RunningCommand;
+
+/** What Claude sends at the end of an own turn. */
+export const MARKER: SessionUpdate = { sessionUpdate: "usage_update", used: 1, size: 2, cost: { amount: 0.01, currency: "USD" } };
+
+export const PLAN: SessionUpdate = { sessionUpdate: "plan", entries: [] };
+
+/** The end of a command, with no turn of a message. */
+export const COMMAND_END = { sessionUpdate: "tool_call_update", toolCallId: "call-7", status: "completed" } as const satisfies SessionUpdate;
 
 export const NEXT = { text: "Now the printer", client: "web" } as const;
 

@@ -31,6 +31,9 @@ export type AcpObject = Readonly<Record<string, unknown>>;
  */
 export type ChatFile = AttachmentKind & { id: string; name: string; size: number };
 
+/** A subagent that works now. `id` is its ACP session id, `startedAt` the time when its current work started. */
+export type ChatSubagent = { id: string; name: string; role?: string; startedAt: string };
+
 /**
  * One event of a chat log. `files` of `user` holds the stored files of the
  * message in the order of the message; it is absent when the message has none.
@@ -41,7 +44,11 @@ export type ChatFile = AttachmentKind & { id: string; name: string; size: number
  * message or an answer; a resolution without it was made by the daemon.
  * `jobs` of `turn-end` holds the ACP `toolCallId` of
  * each open tool call that runs a `job` in the background when the turn ends;
- * it is absent when there is none. In `background`, `job` and `ownTurn` are as in
+ * it is absent when there is none. `requests` of `turn-end` holds the requests
+ * of subagents that stay open after the turn; it is absent when there is none.
+ * `subagents` holds the full list of the subagents that work, in the order of
+ * `startedAt`; its `stopReason` is present only on the empty list after a stop
+ * that no end of a turn or own turn holds. In `background`, `job` and `ownTurn` are as in
  * `ChatFold`, and `stopReason` is present only when the user stopped the own turn.
  * `unsent` of `failed` is present when the agent refused a command that a
  * message holds. It counts the messages of the chat after that message, which
@@ -59,8 +66,9 @@ export type ChatEvent
     | { kind: "permission-resolved"; request: string; outcome: AcpObject; client?: string }
     | { kind: "question"; request: string; question: AcpObject }
     | { kind: "question-resolved"; request: string; answer: AcpObject; client?: string }
-    | { kind: "turn-end"; stopReason: string; jobs?: string[] }
+    | { kind: "turn-end"; stopReason: string; jobs?: string[]; requests?: string[] }
     | { kind: "background"; job: boolean; ownTurn: boolean; stopReason?: string }
+    | { kind: "subagents"; subagents: ChatSubagent[]; stopReason?: string }
     | { kind: "failed"; reason: string; unsent?: number }
     | { kind: "interrupted" }
     | { kind: "resumed" }
@@ -340,6 +348,8 @@ export type ChatFold = {
   job: boolean;
   /** An own turn runs: a turn that the agent started by itself, with no prompt of Tasma. */
   ownTurn: boolean;
+  /** The subagents that work, in the order of `startedAt`. */
+  subagents: readonly ChatSubagent[];
   open: readonly string[];
   stopped?: ChatStatus;
   /** Kept until a message, `resumed` or `limit-cleared`. Only a `needs-you` or `failed` status shows it. */
@@ -351,7 +361,7 @@ const NEEDS_YOU: ChatStatus = { state: "needs-you" };
 
 const WORKING: ChatStatus = { state: "working" };
 
-const NOTHING_RUNS = { turn: false, job: false, ownTurn: false, open: [] };
+const NOTHING_RUNS = { turn: false, job: false, ownTurn: false, subagents: [], open: [] };
 
 /** The fold of an empty log. */
 export const CHAT_START: ChatFold = { ...NOTHING_RUNS, status: NEEDS_YOU };
@@ -361,13 +371,13 @@ export function turnRuns({ turn, ownTurn }: Pick<ChatFold, "turn" | "ownTurn">):
   return turn || ownTurn;
 }
 
-/** A turn runs, or the agent waits for its own `[job]`. */
-export function agentActive(fold: Pick<ChatFold, "turn" | "job" | "ownTurn">): boolean {
-  return turnRuns(fold) || fold.job;
+/** A turn runs, or the agent waits for its own `[job]` or for a subagent. */
+export function agentActive(fold: Pick<ChatFold, "turn" | "job" | "ownTurn" | "subagents">): boolean {
+  return turnRuns(fold) || fold.job || fold.subagents.length > 0;
 }
 
 /** The agent is active or a request is open. The runner can open a request outside a turn. */
-export function chatBusy(fold: Pick<ChatFold, "turn" | "job" | "ownTurn" | "open">): boolean {
+export function chatBusy(fold: Pick<ChatFold, "turn" | "job" | "ownTurn" | "subagents" | "open">): boolean {
   return agentActive(fold) || fold.open.length > 0;
 }
 
@@ -382,30 +392,26 @@ function settle(parts: Omit<ChatFold, "status">): ChatFold {
 /**
  * The fold after one more event. It accepts every event in every state, and an
  * event of a kind it does not know changes nothing. The end of a turn clears
- * the open requests, because a request of an ended turn cannot be answered.
+ * the open requests that it does not name, because a request of an ended turn
+ * cannot be answered.
  */
 export function foldChat(fold: ChatFold, event: ChatEvent): ChatFold {
-  const { turn, job, ownTurn, open, stopped, limit } = fold;
+  const { open, stopped, limit } = fold;
   switch (event.kind) {
     case "user":
-      return settle({ turn: true, job: false, ownTurn: false, open });
+      return settle({ turn: true, job: false, ownTurn: false, subagents: fold.subagents, open });
     case "permission":
     case "question":
-      return settle({
-        turn,
-        job,
-        ownTurn,
-        open: [...open.filter((id) => id !== event.request), event.request],
-        stopped,
-        limit,
-      });
+      return settle({ ...fold, open: [...open.filter((id) => id !== event.request), event.request] });
     case "permission-resolved":
     case "question-resolved":
-      return settle({ turn, job, ownTurn, open: open.filter((id) => id !== event.request), stopped, limit });
+      return settle({ ...fold, open: open.filter((id) => id !== event.request) });
     case "background":
-      return settle({ turn, job: event.job, ownTurn: event.ownTurn, open, stopped, limit });
+      return settle({ ...fold, job: event.job, ownTurn: event.ownTurn });
+    case "subagents":
+      return settle({ ...fold, subagents: event.subagents });
     case "turn-end":
-      return settle({ turn: false, job, ownTurn, open: [], stopped, limit });
+      return settle({ ...fold, turn: false, open: open.filter((id) => event.requests?.includes(id)) });
     case "interrupted":
       return settle({ ...NOTHING_RUNS, stopped, limit });
     case "failed":
@@ -413,13 +419,11 @@ export function foldChat(fold: ChatFold, event: ChatEvent): ChatFold {
     case "continued-outside":
       return settle({ ...NOTHING_RUNS, stopped: { state: "continued-outside", where: event.where }, limit });
     case "resumed":
-      return settle({ turn, job, ownTurn, open });
-    case "limit": {
-      const { resetsAt } = event;
-      return settle({ turn, job, ownTurn, open, stopped, limit: resetsAt === undefined ? {} : { resetsAt } });
-    }
+      return settle({ turn: fold.turn, job: fold.job, ownTurn: fold.ownTurn, subagents: fold.subagents, open });
+    case "limit":
+      return settle({ ...fold, limit: event.resetsAt === undefined ? {} : { resetsAt: event.resetsAt } });
     case "limit-cleared":
-      return settle({ turn, job, ownTurn, open, stopped });
+      return settle({ ...fold, limit: undefined });
     default:
       return fold;
   }
