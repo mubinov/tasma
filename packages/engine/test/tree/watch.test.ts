@@ -9,7 +9,7 @@ import type { IndexChange } from "../../src/index-cache/types.js";
 import type { WatchOpen } from "../../src/index-cache/watch.js";
 import { type ReadTree, readTree, type TreeArea, type TreeChange, WHOLE_TREE } from "../../src/tree/state.js";
 import { openTree, type TreeWatch } from "../../src/tree/watch.js";
-import { plant, projectConfig, projectDir, projectsRoot, taskFile, tasksDir, taskText, userConfig } from "../store/helpers.js";
+import { plant, projectConfig, projectDir, projectsRoot, schedulesPath, taskFile, tasksDir, taskText, userConfig } from "../store/helpers.js";
 import { Fake, HAS_BUN, nudge, until } from "../index-cache/helpers.js";
 import { plantWorkflow, workflowDir, workflowFile } from "../workflow/helpers.js";
 
@@ -476,6 +476,28 @@ describe("the tree watch on the file system", { timeout: 8000, retry: 3 }, () =>
     await until(() => saw(changes, { kind: "config" }), "the root edit was reported", () =>
       writeFile(userConfig(root), `priorities: [p${++round}]\n`),
     );
+  });
+
+  it("reports a schedules.yml that a hand edit makes, changes and removes", async () => {
+    const root = await projectsRoot("SAGA");
+    const { changes } = await watching(root);
+    const touch = nudge(projectDir(root));
+    let round = 0;
+    const save = () => writeFile(schedulesPath(root), `next_schedule_id: ${++round}\n`);
+    /** Waits out the events of the last edit, so the next report is of the next edit alone. */
+    const forget = async () => {
+      await settle();
+      changes.length = 0;
+    };
+
+    await until(() => saw(changes, { kind: "schedule", tag: "SAGA" }), "the new file was reported", save);
+    await forget();
+    await until(() => saw(changes, { kind: "schedule", tag: "SAGA" }), "the edit was reported", save);
+    await forget();
+    await until(() => saw(changes, { kind: "schedule", tag: "SAGA" }), "the removed file was reported", async () => {
+      await rm(schedulesPath(root), { force: true });
+      await touch();
+    });
   });
 
   it("reports a tasks folder that a hand edit removed", async () => {

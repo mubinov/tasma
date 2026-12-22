@@ -20,13 +20,16 @@ export const FEED_MAPPINGS: FeedMappings = {
     { queryKey: daemonKeys.chats() },
   ],
   // The prefix covers the tasks: their reads check the statuses of the project.
+  // A create, a rename and a delete of a project send no `schedule` event.
   "project": (event) => [
     { queryKey: daemonKeys.projects(), exact: true },
     { queryKey: daemonKeys.project(event.tag) },
     ...(event.change === "renamed" ? [{ queryKey: daemonKeys.project(event.to) }] : []),
     { queryKey: daemonKeys.chats() },
+    { queryKey: daemonKeys.schedules() },
     { queryKey: daemonKeys.setup() },
   ],
+  "schedule": () => [{ queryKey: daemonKeys.schedules() }],
   // A change of state, a new request, a move of `seen`, a mark as not active
   // and a change of `busy` send it. The list of all chats and the chats of the
   // task read again, and the record reads do not. The chat panel reads the

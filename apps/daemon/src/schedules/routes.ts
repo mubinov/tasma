@@ -12,6 +12,7 @@ import {
 import { isChatAgent, routes } from "@tasma/protocol";
 import type { Schedule, ScheduleInput, ScheduleReceipt, Success } from "@tasma/protocol";
 import { hiddenOption, isRecord } from "../chats/options.js";
+import type { Publish } from "../events/feed.js";
 import { DaemonError } from "../http/failure.js";
 import type { RouteEntry } from "../http/router.js";
 import { assertNoQuery } from "../tasks/filter.js";
@@ -50,7 +51,9 @@ function merged(schedule: Schedule, change: Record<string, unknown>): Record<str
  * engine checks every field at run time, so the casts state no more than the
  * wire type does.
  */
-export function scheduleRoutes({ root, writes }: { root?: string; writes: WriteQueue }): RouteEntry[] {
+export function scheduleRoutes(options: { root?: string; writes: WriteQueue; publish: Publish }): RouteEntry[] {
+  const { root, writes, publish } = options;
+
   return [
     {
       route: routes.listAllSchedules,
@@ -77,6 +80,7 @@ export function scheduleRoutes({ root, writes }: { root?: string; writes: WriteQ
         checkOptions(input);
         const { schedule, diagnostics } = await writes.run(project, () =>
           createSchedule({ project, root }, input as unknown as ScheduleInput));
+        publish({ kind: "schedule", tag: project });
         return { data: schedule, diagnostics };
       },
     },
@@ -96,7 +100,7 @@ export function scheduleRoutes({ root, writes }: { root?: string; writes: WriteQ
         const project = request.params.project!;
         const id = scheduleIdOf(request.params.schedule!);
         const change = toChange(request.body);
-        return writes.run(project, async () => {
+        const updated = await writes.run(project, async () => {
           const stored = await readSchedule({ project, root }, id);
           const input = merged(stored.schedule, change);
           // Without either key the edit adds no refused option, and a schedule
@@ -105,6 +109,8 @@ export function scheduleRoutes({ root, writes }: { root?: string; writes: WriteQ
           const { schedule, diagnostics } = await updateSchedule({ project, root }, id, input as ScheduleInput);
           return { data: schedule, diagnostics };
         });
+        publish({ kind: "schedule", tag: project });
+        return updated;
       },
     },
     {
@@ -114,6 +120,7 @@ export function scheduleRoutes({ root, writes }: { root?: string; writes: WriteQ
         const project = request.params.project!;
         const id = scheduleIdOf(request.params.schedule!);
         await writes.run(project, () => deleteSchedule({ project, root }, id));
+        publish({ kind: "schedule", tag: project });
         return { data: { tag: project, id }, diagnostics: [] };
       },
     },

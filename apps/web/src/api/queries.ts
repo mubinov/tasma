@@ -61,6 +61,8 @@ export const daemonKeys = {
   projectChatItem: (tag: string, chat: number) => [...daemonKeys.chats(), tag, chat] as const,
   agentState: () => [...daemonKeys.chats(), "state"] as const,
   agentOptions: (agent: ChatAgent) => [...daemonKeys.all, "agent-options", agent] as const,
+  // Not under a project: the list covers the schedules of all projects.
+  schedules: () => [...daemonKeys.all, "schedules"] as const,
   setup: () => [...daemonKeys.all, "setup"] as const,
   // Not under `setup()`: the gate reads every entry there, and opens Setup when a check of Claude fails.
   agentSetup: () => [...daemonKeys.all, "agent-setup"] as const,

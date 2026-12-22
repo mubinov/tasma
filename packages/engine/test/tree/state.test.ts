@@ -9,6 +9,7 @@ import {
   projectConfig,
   projectDir,
   projectsRoot,
+  schedulesPath,
   statePath,
   tasksDir,
   userConfig,
@@ -33,6 +34,10 @@ async function changesFrom(root: string, before: TreeState, area: TreeArea = WHO
 
 function project(tag: string, change: "created" | "changed" | "deleted"): TreeChange {
   return { kind: "project", tag, change };
+}
+
+function schedule(tag: string): TreeChange {
+  return { kind: "schedule", tag };
 }
 
 function workflow(name: string, change: "created" | "changed" | "deleted"): TreeChange {
@@ -168,13 +173,76 @@ describe("the diff of two states", () => {
     ]);
   });
 
-  it("passes over a task write, state.yml, a temporary file and a new chats folder", async () => {
+  it("reports a schedules.yml that is made, edited and removed, and no change of the project", async () => {
+    const root = await projectsRoot("SAGA");
+
+    await expect(changesOf(root, () => plant(schedulesPath(root), "schedules: []\n"))).resolves.toEqual([schedule("SAGA")]);
+    await expect(changesOf(root, () => writeFile(schedulesPath(root), "next_schedule_id: 2\n"))).resolves.toEqual([
+      schedule("SAGA"),
+    ]);
+    await expect(changesOf(root, () => rm(schedulesPath(root)))).resolves.toEqual([schedule("SAGA")]);
+  });
+
+  it("reports a chmod that makes a schedules.yml readable again", async () => {
+    const root = await projectsRoot("SAGA");
+    await plant(schedulesPath(root), "schedules: []\n");
+    await chmod(schedulesPath(root), 0o000);
+
+    await expect(changesOf(root, () => chmod(schedulesPath(root), 0o644))).resolves.toEqual([schedule("SAGA")]);
+  });
+
+  it("reports an edit of the file that a schedules.yml links to", async () => {
+    const root = await projectsRoot("SAGA");
+    const elsewhere = join(root, "elsewhere.yml");
+    await plant(elsewhere, "schedules: []\n");
+    await symlink(elsewhere, schedulesPath(root));
+
+    await expect(changesOf(root, () => writeFile(elsewhere, "next_schedule_id: 2\n"))).resolves.toEqual([schedule("SAGA")]);
+  });
+
+  it("reports one change for a schedules.yml saved through a temporary file and a rename", async () => {
+    const root = await projectsRoot("SAGA");
+    await plant(schedulesPath(root), "schedules: []\n");
+    const temp = join(projectDir(root), ".schedules.yml.0a1b.tmp");
+
+    const changes = await changesOf(root, async () => {
+      await writeFile(temp, "next_schedule_id: 2\n");
+      await rename(temp, schedulesPath(root));
+    });
+
+    expect(changes).toEqual([schedule("SAGA")]);
+  });
+
+  it("reports both an edit of config.yml and one of schedules.yml", async () => {
+    const root = await projectsRoot("SAGA");
+
+    const changes = await changesOf(root, async () => {
+      await plant(projectConfig(root), "name: Saga\n");
+      await plant(schedulesPath(root), "schedules: []\n");
+    });
+
+    expect(changes).toEqual([project("SAGA", "changed"), schedule("SAGA")]);
+  });
+
+  it("reports only the project for a folder that comes or goes with its schedules.yml", async () => {
+    const root = await projectsRoot("SAGA");
+
+    await expect(changesOf(root, () => plant(schedulesPath(root, "ACME"), "schedules: []\n"))).resolves.toEqual([
+      project("ACME", "created"),
+    ]);
+    await expect(changesOf(root, () => rm(projectDir(root, "ACME"), { recursive: true }))).resolves.toEqual([
+      project("ACME", "deleted"),
+    ]);
+  });
+
+  it("passes over a task write, state.yml, schedule-runs.json, a temporary file and a new chats folder", async () => {
     const root = await projectsRoot("SAGA");
     await mkdir(tasksDir(root));
 
     const changes = await changesOf(root, async () => {
       await plant(join(tasksDir(root), "SAGA-1.md"), "---\nid: SAGA-1\n---\n");
       await plant(statePath(root), "next_id: 2\n");
+      await plant(join(projectDir(root), "schedule-runs.json"), "{}\n");
       await plant(join(projectDir(root), ".state.yml.0a1b.tmp"), "next_id: 2\n");
       await mkdir(chatsDir(root));
     });
@@ -241,13 +309,15 @@ describe("the diff of two states", () => {
     ]);
   });
 
-  it("orders the changes: the config, then the projects by tag, then the workflows by name", async () => {
-    const root = await projectsRoot();
+  it("orders the changes: the config, then the projects by tag, then the schedules by tag, then the workflows by name", async () => {
+    const root = await projectsRoot("SAGA", "BETA");
 
     const changes = await changesOf(root, async () => {
       await plantWorkflow(root, "beta", "steps: []\n");
       await plantWorkflow(root, "alpha", "steps: []\n");
-      await mkdir(projectDir(root, "ZED"), { recursive: true });
+      await plant(schedulesPath(root, "SAGA"), "schedules: []\n");
+      await plant(schedulesPath(root, "BETA"), "schedules: []\n");
+      await mkdir(projectDir(root, "ZED"));
       await mkdir(projectDir(root, "ACME"));
       await plant(userConfig(root), "priorities: [high]\n");
     });
@@ -256,6 +326,8 @@ describe("the diff of two states", () => {
       { kind: "config" },
       project("ACME", "created"),
       project("ZED", "created"),
+      schedule("BETA"),
+      schedule("SAGA"),
       workflow("alpha", "created"),
       workflow("beta", "created"),
     ]);
@@ -299,6 +371,21 @@ describe("a read of one area", () => {
     );
 
     expect(changes).toEqual([project("SAGA", "changed")]);
+  });
+
+  it("finds the change of the schedules.yml of one project", async () => {
+    const root = await projectsRoot("SAGA", "ACME");
+
+    const changes = await changesOf(
+      root,
+      async () => {
+        await plant(schedulesPath(root, "SAGA"), "schedules: []\n");
+        await plant(schedulesPath(root, "ACME"), "schedules: []\n");
+      },
+      { kind: "project", tag: "SAGA" },
+    );
+
+    expect(changes).toEqual([schedule("SAGA")]);
   });
 
   it("reads the project list when the folder of the project is gone, so a removal is a delete", async () => {

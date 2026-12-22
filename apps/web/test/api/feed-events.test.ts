@@ -39,6 +39,7 @@ const sample = {
   workflowList: daemonKeys.workflowList(),
   otherWorkflow: daemonKeys.workflow("triage"),
   otherWorkflowRead: daemonKeys.workflowRead("triage"),
+  schedules: daemonKeys.schedules(),
   update: appKeys.update(),
 };
 
@@ -96,7 +97,7 @@ describe("FEED_MAPPINGS", () => {
     expect(keysMatched({ kind: "task", tag: "SAGA", id: "SAGA-1", change: "deleted" }, sample)).toContain("task");
   });
 
-  it("makes a project event refresh the project list, the project and its tasks", () => {
+  it("makes a project event refresh the project list, the project, its tasks and the schedules", () => {
     expect(keysMatched({ kind: "project", tag: "SAGA", change: "changed" }, sample)).toEqual([
       "task",
       "otherTask",
@@ -104,10 +105,11 @@ describe("FEED_MAPPINGS", () => {
       "search",
       "project",
       "projects",
+      "schedules",
     ]);
   });
 
-  it("makes a renamed project refresh the old and the new tag", () => {
+  it("makes a renamed project refresh the old and the new tag, and the schedules", () => {
     expect(keysMatched({ kind: "project", tag: "SAGA", change: "renamed", to: "ACME" }, sample)).toEqual([
       "task",
       "otherTask",
@@ -118,6 +120,7 @@ describe("FEED_MAPPINGS", () => {
       "otherProject",
       "otherListing",
       "otherProjectTask",
+      "schedules",
     ]);
   });
 
@@ -218,6 +221,30 @@ describe("FEED_MAPPINGS", () => {
       "otherTaskChats",
       "otherChatRecord",
     ]);
+  });
+});
+
+describe("the schedules of all projects", () => {
+  const schedules = { schedules: daemonKeys.schedules(), under: [...daemonKeys.schedules(), "SAGA"] };
+
+  it("read again on a schedule event, and nothing else reads again", () => {
+    expect(keysMatched({ kind: "schedule", tag: "SAGA" }, { ...sample, ...chatSample, ...schedules })).toEqual([
+      "schedules",
+      "under",
+    ]);
+  });
+
+  it.each<FeedEvent & { kind: "project" }>([
+    { kind: "project", tag: "SAGA", change: "created" },
+    { kind: "project", tag: "SAGA", change: "changed" },
+    { kind: "project", tag: "SAGA", change: "deleted" },
+    { kind: "project", tag: "SAGA", change: "renamed", to: "ACME" },
+  ])("read again on a project event with $change", (event) => {
+    expect(keysMatched(event, schedules)).toEqual(["schedules", "under"]);
+  });
+
+  it("do not read again on a task event", () => {
+    expect(keysMatched({ kind: "task", tag: "SAGA", id: "SAGA-1", change: "changed" }, schedules)).toEqual([]);
   });
 });
 

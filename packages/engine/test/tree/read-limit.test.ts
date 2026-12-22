@@ -34,7 +34,7 @@ describe("the read of a tree", () => {
     reads.counting = true;
     const state = await readTree(root).finally(() => (reads.counting = false));
 
-    expect(reads.most).toBeLessThan(50);
+    expect(reads.most).toBeLessThan(60);
     expect(state.projects.tags.size).toBe(100);
     expect(state.workflows.names.size).toBe(100);
   });

@@ -10,12 +10,13 @@ import { workflowEntryKind } from "../workflow/load.js";
 
 /**
  * One change of the tree that the board reads. The arms have the shape of the
- * `config`, `project` and `workflow` arms of the daemon's change feed, so the
- * daemon publishes a change as it stands.
+ * `config`, `project`, `schedule` and `workflow` arms of the daemon's change
+ * feed, so the daemon publishes a change as it stands.
  */
 export type TreeChange
   = | { kind: "config" }
     | { kind: "project"; tag: string; change: "created" | "changed" | "deleted" }
+    | { kind: "schedule"; tag: string }
     | { kind: "workflow"; name: string; change: "created" | "changed" | "deleted" };
 
 /** The part of the tree one read covers. */
@@ -46,7 +47,7 @@ type FolderMark = { mark: Mark; identity: string | undefined };
  * project folder change at each task create and the times of `tasks/` at each
  * task write, which the index of the project already reports.
  */
-type ProjectState = { folder: FolderMark; config: Mark; tasks: Mark };
+type ProjectState = { folder: FolderMark; config: Mark; tasks: Mark; schedules: Mark };
 
 /** A workflow folder, which the listing names only while its `workflow.yml` is a regular file. */
 type WorkflowState = { identity: string | undefined; file: FileMark };
@@ -127,12 +128,13 @@ async function mapLimited<T, R>(items: readonly T[], work: (item: T) => Promise<
 
 async function readProject(root: string, tag: string): Promise<ProjectState> {
   const paths = projectPaths({ project: tag, root });
-  const [folder, config, tasks] = await Promise.all([
+  const [folder, config, tasks, schedules] = await Promise.all([
     folderAt(paths.directory),
     fileThrough(paths.projectConfig),
     folderAt(paths.tasks),
+    fileThrough(paths.schedules),
   ]);
-  return { folder, config: config.mark, tasks: tasks.mark };
+  return { folder, config: config.mark, tasks: tasks.mark, schedules: schedules.mark };
 }
 
 /** A fault of the listing lists no project, as the listing of the daemon refuses then. */
@@ -231,20 +233,32 @@ function* compare<T>(
   }
 }
 
+/** Leaves out `schedules`, whose change is a `schedule` change and none of the project. */
 function sameProject(a: ProjectState, b: ProjectState): boolean {
   return a.folder.mark === b.folder.mark && a.config === b.config && a.tasks === b.tasks;
+}
+
+function sameSchedules(a: ProjectState, b: ProjectState): boolean {
+  return a.schedules === b.schedules;
 }
 
 function listed(state: TreeState): Map<string, WorkflowState> {
   return new Map([...state.workflows.names].filter(([, workflow]) => workflow.file.isFile));
 }
 
-/** The changes from one state to the next: the config, then the projects by tag, then the workflows by name. */
+/**
+ * The changes from one state to the next: the config, then the projects by tag,
+ * then the schedules by tag, then the workflows by name. A project that only
+ * one state holds gives its `project` change alone.
+ */
 export function diffTree(before: TreeState, after: TreeState): TreeChange[] {
   const changes: TreeChange[] = [];
   if (before.config !== after.config) changes.push({ kind: "config" });
   for (const [tag, change] of compare(before.projects.tags, after.projects.tags, sameProject)) {
     changes.push({ kind: "project", tag, change });
+  }
+  for (const [tag, change] of compare(before.projects.tags, after.projects.tags, sameSchedules)) {
+    if (change === "changed") changes.push({ kind: "schedule", tag });
   }
   for (const [name, change] of compare(listed(before), listed(after), (a, b) => a.file.mark === b.file.mark)) {
     changes.push({ kind: "workflow", name, change });

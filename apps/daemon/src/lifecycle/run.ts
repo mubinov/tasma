@@ -320,7 +320,7 @@ export async function startDaemon(options: {
   const lister = createFileLister();
   const entries = [
     ...projectRoutes(host, writes, chats),
-    ...scheduleRoutes({ root, writes }),
+    ...scheduleRoutes({ root, writes, publish }),
     ...fileRoutes({ root, host, lister }),
     ...taskRoutes(host, { writes, chats }),
     ...chatRoutes(chats, runner, starts),

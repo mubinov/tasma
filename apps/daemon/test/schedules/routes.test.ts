@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import type { Schedule, ScheduleInput, ScheduleReceipt } from "@tasma/protocol";
+import type { FeedEvent, Schedule, ScheduleInput, ScheduleReceipt } from "@tasma/protocol";
+import type { Publish } from "../../src/events/feed.js";
 import { createProjectHost } from "../../src/projects/host.js";
 import { projectRoutes } from "../../src/projects/routes.js";
 import { scheduleRoutes } from "../../src/schedules/routes.js";
@@ -50,10 +51,10 @@ async function plantSchedules(root: string, tag: string, ...inputs: object[]): P
 }
 
 /** A daemon serving the schedule routes and the project routes over one queue. */
-async function serving(root: string, writes = new WriteQueue()): Promise<TestServer> {
+async function serving(root: string, writes = new WriteQueue(), publish: Publish = () => {}): Promise<TestServer> {
   const host = createProjectHost({ root });
   onTestFinished(() => host.close());
-  return startTestServer([...projectRoutes(host, writes), ...scheduleRoutes({ root, writes })]);
+  return startTestServer([...projectRoutes(host, writes), ...scheduleRoutes({ root, writes, publish })]);
 }
 
 /** A queue that records the key of each turn as a write asks for it. */
@@ -383,6 +384,46 @@ describe("the refusals the schedule routes share", () => {
 
     expect(response.status).toBe(400);
     await expect(failure(response)).resolves.toMatchObject({ kind: "daemon", code: "malformed-request" });
+  });
+});
+
+describe("the event of a schedule write", () => {
+  const LIST = "/projects/SAGA/schedules";
+  const ONE = "/projects/SAGA/schedules/1";
+
+  /** A daemon over a project with one schedule, and the events its routes published. */
+  async function published(): Promise<{ server: TestServer; events: FeedEvent[] }> {
+    const root = await projectsRoot("SAGA");
+    await plantSchedules(root, "SAGA", WATCH);
+    const events: FeedEvent[] = [];
+    return { server: await serving(root, new WriteQueue(), (event) => void events.push(event)), events };
+  }
+
+  it.each<[string, string, string, object | undefined]>([
+    ["a create", "POST", LIST, VOYAGE],
+    ["an edit", "PATCH", ONE, { name: "Trip" }],
+    ["an edit that changes nothing", "PATCH", ONE, {}],
+    ["a delete", "DELETE", ONE, undefined],
+  ])("is sent one time for %s", async (_description, method, path, body) => {
+    const { server, events } = await published();
+
+    const response = await send(server, method, path, body);
+
+    expect(response.status).toBe(200);
+    expect(events).toEqual([{ kind: "schedule", tag: "SAGA" }]);
+  });
+
+  it.each<[string, string, string, object | undefined, number]>([
+    ["a create", "POST", LIST, { ...WATCH, days: ["someday"] }, 400],
+    ["an edit", "PATCH", ONE, { days: ["someday"] }, 400],
+    ["a delete", "DELETE", `${LIST}/2`, undefined, 404],
+  ])("is not sent for %s that is refused", async (_description, method, path, body, status) => {
+    const { server, events } = await published();
+
+    const response = await send(server, method, path, body);
+
+    expect(response.status).toBe(status);
+    expect(events).toEqual([]);
   });
 });
 
