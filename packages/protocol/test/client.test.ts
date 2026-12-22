@@ -9,6 +9,7 @@ import type {
   Method,
   ProjectChat,
   ProjectSummary,
+  ScheduleInput,
   Success,
   TaskText,
   Transport,
@@ -38,6 +39,14 @@ type Invocation = {
   method: Method;
   path: string;
   body?: unknown;
+};
+
+const SCHEDULE: ScheduleInput = {
+  name: "Watch",
+  prompt: "check the sails",
+  days: ["sun"],
+  times: ["00:00"],
+  enabled: true,
 };
 
 const invocations: Invocation[] = [
@@ -464,6 +473,44 @@ const invocations: Invocation[] = [
     method: "PATCH",
     path: "/config",
     body: { statuses: ["New", "Done"], workflows_path: null },
+  },
+  {
+    name: "listSchedules",
+    send: (client) => client.listSchedules(),
+    method: "GET",
+    path: "/schedules",
+  },
+  {
+    name: "listProjectSchedules",
+    send: (client) => client.listProjectSchedules("SAGA"),
+    method: "GET",
+    path: "/projects/SAGA/schedules",
+  },
+  {
+    name: "createSchedule",
+    send: (client) => client.createSchedule("SAGA", SCHEDULE),
+    method: "POST",
+    path: "/projects/SAGA/schedules",
+    body: SCHEDULE,
+  },
+  {
+    name: "readSchedule",
+    send: (client) => client.readSchedule("SAGA", 4),
+    method: "GET",
+    path: "/projects/SAGA/schedules/4",
+  },
+  {
+    name: "updateSchedule",
+    send: (client) => client.updateSchedule("SAGA", 4, { enabled: false, agent: null }),
+    method: "PATCH",
+    path: "/projects/SAGA/schedules/4",
+    body: { enabled: false, agent: null },
+  },
+  {
+    name: "deleteSchedule",
+    send: (client) => client.deleteSchedule("SAGA", 4),
+    method: "DELETE",
+    path: "/projects/SAGA/schedules/4",
   },
   {
     name: "readSetup",

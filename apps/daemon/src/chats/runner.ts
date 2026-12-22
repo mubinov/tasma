@@ -64,7 +64,7 @@ import {
 import type { IdleLimit, IdleTimer } from "./idle.js";
 import { createOptionRefresh } from "./option-refresh.js";
 import { foldOptions } from "./option-list.js";
-import { applyPlan, isHidden, offering, optionFiles, optionsEvent, resumedValues, valueToSend } from "./options.js";
+import { applyPlan, hiddenOption, isHidden, offering, optionFiles, optionsEvent, resumedValues, valueToSend } from "./options.js";
 import type { IncomingFile } from "./files.js";
 import { buildPrompt, PROMPT_BUDGET } from "./prompt.js";
 import type { Prompt, UnsentMessage } from "./prompt.js";
@@ -1719,11 +1719,8 @@ export function createChatRunner(options: {
     },
 
     async startProjectChat({ tag, title, agent, text, client, options: picks, files: attached }) {
-      for (const [configId, value] of Object.entries(picks ?? {})) {
-        if (isHidden(agent, configId, value)) {
-          throw new ChatStartRefusal("option-refused", `the agent ${agent} offers no value "${value}" for "${configId}"`);
-        }
-      }
+      const refusal = hiddenOption(agent, picks ?? {});
+      if (refusal !== undefined) throw new ChatStartRefusal("option-refused", refusal);
       const { adapter, path } = await startSetup(tag, agent);
       const launch = await launchOf(adapter);
       const live = await chats.createProjectChat(

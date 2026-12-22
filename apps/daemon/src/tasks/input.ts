@@ -1,5 +1,5 @@
-// What a request carries beyond its route: the body as a change, and the comment
-// id a path or a query names.
+// What a request carries beyond its route: the body as a change, and the
+// comment id or the schedule id a path or a query names.
 //
 // No field rule lives here. A caller naming `id`, `created`, `updated` or
 // `next_comment_id` is refused by the engine's `field-not-writable`; a bad
@@ -54,13 +54,23 @@ export function toChange(body: unknown): WriteFields {
 }
 
 /**
- * The comment id a path or a query names. It is refused here rather than passed
- * on, because everything a URL holds is text and the engine takes a number.
+ * The number a URL names. It is refused here rather than passed on, because
+ * everything a URL holds is text and the engine takes a number.
  */
-export function commentIdOf(raw: string): number {
+function integerOf(raw: string, subject: string): number {
   const id = Number(raw);
   if (!DECIMAL_INTEGER.test(raw) || !Number.isSafeInteger(id)) {
-    throw new DaemonError("malformed-request", "a comment id must be a decimal integer a number carries exactly");
+    throw new DaemonError("malformed-request", `${subject} must be a decimal integer a number carries exactly`);
   }
   return id;
+}
+
+/** The comment id a path or a query names. */
+export function commentIdOf(raw: string): number {
+  return integerOf(raw, "a comment id");
+}
+
+/** The schedule id a path names. */
+export function scheduleIdOf(raw: string): number {
+  return integerOf(raw, "a schedule id");
 }

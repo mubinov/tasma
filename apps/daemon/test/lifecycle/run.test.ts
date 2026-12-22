@@ -45,6 +45,7 @@ import {
   plantSteps,
   plantWorkflow,
   projectConfig,
+  projectDir,
   projectsRoot,
   seedRecord,
   send,
@@ -213,6 +214,17 @@ describe("starting a daemon", () => {
     // built over the root rather than over the host.
     const response = await fetch(`${start.url}/workflows`, { headers: bearer(await tokenOf(root)) });
     await expect(response.json()).resolves.toMatchObject({ ok: true, data: [] });
+  });
+
+  it("serves the schedules of the tree", async () => {
+    const root = await projectsRoot("ONE");
+    const entry = { id: 1, name: "Watch", prompt: "check the sails", days: ["sun"], times: ["00:00"], enabled: true };
+    await plant(join(projectDir(root, "ONE"), "schedules.yml"), JSON.stringify({ schedules: [entry] }));
+    const start = await daemonOn(root);
+
+    const response = await fetch(`${start.url}/schedules`, { headers: bearer(await tokenOf(root)) });
+
+    await expect(success(response)).resolves.toEqual({ data: [{ tag: "ONE", ...entry }], diagnostics: [] });
   });
 
   it("serves a feed that the host, the workflow routes and the configuration route publish to", async () => {

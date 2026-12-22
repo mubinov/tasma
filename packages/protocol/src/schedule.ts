@@ -21,3 +21,22 @@ export type Schedule = {
   /** The value of each config option of the agent, by option id. Present only with `agent`. */
   options?: Record<string, string>;
 };
+
+/** What a create states. As the engine declares it; `test/protocol-contract.test.ts` keeps the two equal. */
+export type ScheduleInput = Omit<Schedule, "tag" | "id">;
+
+/**
+ * The fields one edit sets. An absent key keeps its value.
+ *
+ * `agent: null` removes the agent and the options, and is refused together with
+ * options that are not empty. An `agent` other than the stored one removes the
+ * options when the change has no `options` key. `options` replaces the whole
+ * map, and `null` or `{}` removes it.
+ */
+export type ScheduleChange = Partial<Omit<ScheduleInput, "agent" | "options">> & {
+  agent?: ChatAgent | null;
+  options?: Record<string, string> | null;
+};
+
+/** What a delete answers with: the schedule that is gone. */
+export type ScheduleReceipt = { tag: string; id: number };

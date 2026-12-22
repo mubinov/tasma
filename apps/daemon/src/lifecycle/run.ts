@@ -49,6 +49,7 @@ import { createDaemonServer } from "../http/server.js";
 import { createProjectHost } from "../projects/host.js";
 import type { ProjectHost } from "../projects/host.js";
 import { projectRoutes } from "../projects/routes.js";
+import { scheduleRoutes } from "../schedules/routes.js";
 import { createSetupChecks } from "../setup/checks.js";
 import { setupRoutes } from "../setup/routes.js";
 import { createSkillInstaller } from "../setup/skill-install.js";
@@ -319,6 +320,7 @@ export async function startDaemon(options: {
   const lister = createFileLister();
   const entries = [
     ...projectRoutes(host, writes, chats),
+    ...scheduleRoutes({ root, writes }),
     ...fileRoutes({ root, host, lister }),
     ...taskRoutes(host, { writes, chats }),
     ...chatRoutes(chats, runner, starts),

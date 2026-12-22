@@ -3,7 +3,18 @@ import { buildPath, OPEN_ROUTES, routes } from "@tasma/protocol";
 import type { Route, TaskFilter, TaskReadOptions, TaskTextOptions } from "@tasma/protocol";
 
 /** The placeholder names the client fills, which is every name a template may use. */
-const SUPPLIED_PLACEHOLDERS = ["project", "id", "commentId", "chat", "request", "workflow", "agent", "attachment", "name"];
+const SUPPLIED_PLACEHOLDERS = [
+  "project",
+  "id",
+  "commentId",
+  "chat",
+  "request",
+  "workflow",
+  "schedule",
+  "agent",
+  "attachment",
+  "name",
+];
 
 function placeholdersOf(template: string): string[] {
   return [...template.matchAll(/\{(\w+)\}/g)].map((match) => match[1]!);

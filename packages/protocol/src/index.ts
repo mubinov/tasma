@@ -110,7 +110,7 @@ export type {
   TaskReadOptions,
   TaskTextOptions,
 } from "./routes.js";
-export type { Schedule, ScheduleDay } from "./schedule.js";
+export type { Schedule, ScheduleChange, ScheduleDay, ScheduleInput, ScheduleReceipt } from "./schedule.js";
 export { isAgentReady } from "./setup.js";
 export type { AgentSetup, AgentSkillInstall, SetupCheck, SetupStatus, SkillInstall, SkillInstallRequest } from "./setup.js";
 export type {

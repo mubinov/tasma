@@ -24,11 +24,17 @@ export function isHidden(agent: ChatAgent, configId: string, value: string): boo
   return listed(AGENT_OPTION_RULES[agent].hidden, configId, value);
 }
 
+/** The refusal of the first hidden value in `options`, or `undefined` when it holds none. */
+export function hiddenOption(agent: ChatAgent, options: Readonly<Record<string, string>>): string | undefined {
+  const hidden = Object.entries(options).find(([configId, value]) => isHidden(agent, configId, value));
+  return hidden && `the agent ${agent} offers no value "${hidden[1]}" for "${hidden[0]}"`;
+}
+
 function isUnsaved(agent: ChatAgent, configId: string, value: string): boolean {
   return listed(AGENT_OPTION_RULES[agent].unsaved, configId, value);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 

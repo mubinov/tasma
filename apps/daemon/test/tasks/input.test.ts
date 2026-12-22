@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commentIdOf, toChange } from "../../src/tasks/input.js";
+import { commentIdOf, scheduleIdOf, toChange } from "../../src/tasks/input.js";
 import { refused } from "../helpers.js";
 
 describe("toChange", () => {
@@ -54,15 +54,18 @@ describe("toChange", () => {
   });
 });
 
-describe("commentIdOf", () => {
+describe.each([
+  ["commentIdOf", commentIdOf, "a comment id"],
+  ["scheduleIdOf", scheduleIdOf, "a schedule id"],
+])("%s", (_name, idOf, subject) => {
   it("reads a decimal integer", () => {
-    expect(commentIdOf("7")).toBe(7);
+    expect(idOf("7")).toBe(7);
   });
 
-  // No comment ever carries one, so it reads through and the engine answers
-  // that the file holds no such comment, which is the accurate answer.
+  // Nothing in a file carries one, so it reads through and the engine answers
+  // that the file holds no such id, which is the accurate answer.
   it("reads a negative integer, which is a decimal integer like any other", () => {
-    expect(commentIdOf("-7")).toBe(-7);
+    expect(idOf("-7")).toBe(-7);
   });
 
   it.each([
@@ -74,10 +77,13 @@ describe("commentIdOf", () => {
     ["nothing at all", ""],
     ["a word", "seven"],
   ])("refuses %s", (_description, raw) => {
-    expect(refused(() => commentIdOf(raw)).code).toBe("malformed-request");
+    const error = refused(() => idOf(raw));
+
+    expect(error.code).toBe("malformed-request");
+    expect(error.message).toContain(subject);
   });
 
   it("refuses an integer outside the range a number carries exactly", () => {
-    expect(refused(() => commentIdOf("9007199254740993")).code).toBe("malformed-request");
+    expect(refused(() => idOf("9007199254740993")).code).toBe("malformed-request");
   });
 });

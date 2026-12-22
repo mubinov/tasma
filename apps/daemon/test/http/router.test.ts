@@ -16,6 +16,7 @@ const SAMPLE = {
   chat: 2,
   request: "req-1",
   workflow: "dev",
+  schedule: 4,
   agent: "claude",
   attachment: "0b8f3a52-6d1e-4c7a-9f20-5e4b3c2a1d0e",
   name: "notes.txt",

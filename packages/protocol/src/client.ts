@@ -41,6 +41,7 @@ import type {
   TaskTextOptions,
 } from "./routes.js";
 import { buildPath, routes } from "./routes.js";
+import type { Schedule, ScheduleChange, ScheduleInput, ScheduleReceipt } from "./schedule.js";
 import type { SetupStatus, SkillInstall, SkillInstallRequest } from "./setup.js";
 import type { CommentHeader, CommentInput, Task, TaskInput, TaskList, TaskText, WriteResult } from "./task.js";
 import type { Workflow, WorkflowChange, WorkflowInput, WorkflowInstall, WorkflowReceipt } from "./workflow.js";
@@ -251,6 +252,21 @@ export type Client = {
    * with an `agent-commands` event.
    */
   readAgentCommands(tag: string, agent: ChatAgent): Promise<Success<AgentCommands>>;
+  /**
+   * The schedules of every project, by project tag and then in file order. A
+   * file that cannot be read gives a `schedules-unreadable` diagnostic and
+   * hides no other project.
+   */
+  listSchedules(): Promise<Success<Schedule[]>>;
+  /** The schedules of one project in file order. A file that cannot be read gives none, and a diagnostic. */
+  listProjectSchedules(tag: string): Promise<Success<Schedule[]>>;
+  /** Refused with `option-refused` for an option that the start of a chat refuses. */
+  createSchedule(tag: string, input: ScheduleInput): Promise<Success<Schedule>>;
+  readSchedule(tag: string, id: number): Promise<Success<Schedule>>;
+  /** The answer is the schedule after the edit. A change that states `agent` or `options` is refused as a create is. */
+  updateSchedule(tag: string, id: number, change: ScheduleChange): Promise<Success<Schedule>>;
+  /** Removes also an invalid entry that has the id. */
+  deleteSchedule(tag: string, id: number): Promise<Success<ScheduleReceipt>>;
   listWorkflows(): Promise<Success<string[]>>;
   createWorkflow(input: WorkflowInput): Promise<Success<Workflow>>;
   readWorkflow(name: string): Promise<Success<Workflow>>;
@@ -466,6 +482,13 @@ export function createClient(transport: Transport): Client {
       call<ProjectChatListItem>(routes.readProjectChatItem, { project: tag, chat }),
     readAgentOptions: (agent) => call<AgentOptions>(routes.readAgentOptions, { agent }),
     readAgentCommands: (tag, agent) => call<AgentCommands>(routes.readAgentCommands, { project: tag, agent }),
+    listSchedules: () => call<Schedule[]>(routes.listAllSchedules, {}),
+    listProjectSchedules: (tag) => call<Schedule[]>(routes.listSchedules, { project: tag }),
+    createSchedule: (tag, input) => call<Schedule>(routes.createSchedule, { project: tag }, { body: input }),
+    readSchedule: (tag, id) => call<Schedule>(routes.readSchedule, { project: tag, schedule: id }),
+    updateSchedule: (tag, id, change) =>
+      call<Schedule>(routes.updateSchedule, { project: tag, schedule: id }, { body: change }),
+    deleteSchedule: (tag, id) => call<ScheduleReceipt>(routes.deleteSchedule, { project: tag, schedule: id }),
     listWorkflows: () => call<string[]>(routes.listWorkflows, {}),
     createWorkflow: (input) => call<Workflow>(routes.createWorkflow, {}, { body: input }),
     readWorkflow: (name) => call<Workflow>(routes.readWorkflow, { workflow: name }),
