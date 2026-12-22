@@ -36,6 +36,9 @@ export type StoreDiagnosticCode
     | "task-file-unexpected"
     | "temp-file-left"
     | "chat-file-unreadable"
+    | "schedules-unreadable"
+    | "schedule-invalid"
+    | "schedule-key-unknown"
     // What the daemon raises for a project it leaves out of a list, and no store call does.
     | "project-unreadable"
     // What the daemon raises for a picked option value that the agent took and a file did not, and no store call does.

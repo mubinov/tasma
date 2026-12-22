@@ -60,11 +60,11 @@ export async function entryAt(path: string): Promise<Stats | undefined> {
  * open of a pipe from waiting for a writer while holding a thread.
  *
  * `follow` is set for the files the user places: the two configuration files, a
- * `workflow.yml`, the file of a step and an instruction document. The user chose
- * where each of those stands, so a link on one leads where the user pointed it.
- * Every other name this layer reads is one it wrote itself, so a symbolic link
- * there points outside the tree the caller named and holds nothing this layer
- * will read.
+ * `schedules.yml`, a `workflow.yml`, the file of a step and an instruction
+ * document. The user chose where each of those stands, so a link on one leads
+ * where the user pointed it. Every other name this layer reads is one it wrote
+ * itself, so a symbolic link there points outside the tree the caller named and
+ * holds nothing this layer will read.
  *
  * A handle it returns belongs to the caller, which closes it. This is the one
  * place the rules above are stated, so every read of this engine holds them.

@@ -24,6 +24,7 @@ export type ProjectPaths = {
   directory: string;
   projectConfig: string;
   state: string;
+  schedules: string;
   tasks: string;
   chats: string;
 };
@@ -170,6 +171,7 @@ export function pathsUnder(stated: { project: string; root: string; directory: s
     directory,
     projectConfig: join(directory, "config.yml"),
     state: join(directory, "state.yml"),
+    schedules: join(directory, "schedules.yml"),
     tasks: join(directory, "tasks"),
     chats: join(directory, "chats"),
   };

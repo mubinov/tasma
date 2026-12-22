@@ -88,6 +88,7 @@ describe("the status of a refusal", () => {
     "comment-not-found",
     "chat-not-found",
     "attachment-not-found",
+    "schedule-not-found",
     "project-not-found",
   ])(
     "answers 404 for the store code %s",
@@ -111,6 +112,7 @@ describe("the status of a refusal", () => {
     "project-invalid",
     "config-invalid",
     "workflow-invalid",
+    "schedule-invalid",
     "step-file-unreadable",
     "chat-unreadable",
     "attachment-unreadable",
@@ -141,6 +143,7 @@ describe("the status of a refusal", () => {
     "path-invalid",
     "config-change-invalid",
     "workflow-change-invalid",
+    "schedule-change-invalid",
   ])("answers 400 for the store code %s", (code) => expect(statusOfStore(code)).toBe(400));
 
   it.each<ParseErrorCode>([

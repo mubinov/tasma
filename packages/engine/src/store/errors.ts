@@ -36,6 +36,9 @@ export type TaskStoreErrorCode
     | "workflow-in-use"
     | "step-unknown"
     | "step-file-unreadable"
+    | "schedule-not-found"
+    | "schedule-invalid"
+    | "schedule-change-invalid"
     | "field-not-writable"
     | "field-required"
     | "id-mismatch"
@@ -101,4 +104,15 @@ export function pathOf(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null) return undefined;
   const path = (error as { path?: unknown }).path;
   return typeof path === "string" ? path : undefined;
+}
+
+/**
+ * What a refusal states about a file the YAML parser refused with `error`: the
+ * position alone, never the message of the parser. `yaml` appends a frame of the
+ * source lines it failed on, and the read of a file the user places follows a
+ * link anywhere. A fault with no position leaves the file name alone.
+ */
+export function yamlFault(error: unknown): string {
+  const at = (error as { linePos?: { line: number }[] }).linePos?.[0];
+  return `the file is not valid YAML${at === undefined ? "" : ` at line ${at.line}`}`;
 }

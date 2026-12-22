@@ -78,6 +78,7 @@ const STORE_STATUS = {
   "comment-not-found": 404,
   "chat-not-found": 404,
   "attachment-not-found": 404,
+  "schedule-not-found": 404,
   "project-not-found": 404,
   // The file changed under a write, which a caller answers by reading again and
   // retrying rather than by sending something else.
@@ -96,6 +97,7 @@ const STORE_STATUS = {
   "project-invalid": 422,
   "config-invalid": 422,
   "workflow-invalid": 422,
+  "schedule-invalid": 422,
   "step-file-unreadable": 422,
   "chat-unreadable": 422,
   "attachment-unreadable": 422,
@@ -118,6 +120,7 @@ const STORE_STATUS = {
   "path-invalid": 400,
   "config-change-invalid": 400,
   "workflow-change-invalid": 400,
+  "schedule-change-invalid": 400,
 } satisfies Record<StoreErrorCode, number>;
 
 // A file on disk that cannot be read. The caller sent nothing wrong and

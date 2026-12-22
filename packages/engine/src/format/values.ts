@@ -46,19 +46,31 @@ export function clone<T>(value: T): T {
 
 /** Structural equality over the values a YAML mapping can hold. */
 export function deepEqual(a: unknown, b: unknown): boolean {
+  return equalValues(a, b, new Map());
+}
+
+/**
+ * `equal` holds each collection already found equal, with its counterpart. Every
+ * alias of an anchor resolves to the same object, so nested aliases give a short
+ * text a number of paths that grows exponentially, and each pair is walked once.
+ */
+function equalValues(a: unknown, b: unknown, equal: Map<unknown, unknown>): boolean {
   // Both tests are needed. `===` reads two zeros of opposite sign as equal,
   // `Object.is` reads two not-a-number values as equal, and YAML 1.2 writes
   // both of those values. A value that reads as changed rewrites its region,
   // which drops the YAML comments the region carried.
   if (a === b || Object.is(a, b)) return true;
+  if (equal.has(a) && equal.get(a) === b) return true;
   if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((item, index) => deepEqual(item, b[index]));
-  }
-  if (isPlainMapping(a) && isPlainMapping(b)) {
+    if (a.length !== b.length || !a.every((item, index) => equalValues(item, b[index], equal))) return false;
+  } else if (isPlainMapping(a) && isPlainMapping(b)) {
     const keys = namedKeys(a);
-    return keys.length === namedKeys(b).length && keys.every((key) => deepEqual(a[key], b[key]));
+    if (keys.length !== namedKeys(b).length || !keys.every((key) => equalValues(a[key], b[key], equal))) return false;
+  } else {
+    return false;
   }
-  return false;
+  equal.set(a, b);
+  return true;
 }
 
 /**

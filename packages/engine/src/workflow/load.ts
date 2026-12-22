@@ -5,7 +5,7 @@ import { parse } from "yaml";
 import { WRITABLE } from "../format/schema.js";
 import { isPlainMapping, isStringList } from "../format/values.js";
 import { readRegularFile } from "../store/atomic.js";
-import { causeOf, errnoOf, fail } from "../store/errors.js";
+import { causeOf, errnoOf, fail, yamlFault } from "../store/errors.js";
 import { expandRoot, resolveAgainst } from "../store/paths.js";
 import type { StoreDiagnostic } from "../store/types.js";
 import type {
@@ -262,11 +262,7 @@ export function shapeWorkflow(text: string, paths: WorkflowPaths, name: string):
   try {
     content = parse(text);
   } catch (error) {
-    // The position alone, never the message of the parser: `yaml` appends a
-    // frame of the source lines it failed on, and this read follows a link
-    // anywhere. A fault it reports no position for leaves the file name alone.
-    const at = (error as { linePos?: { line: number }[] }).linePos?.[0];
-    fail("workflow-invalid", `the file is not valid YAML${at === undefined ? "" : ` at line ${at.line}`}`, file);
+    fail("workflow-invalid", yamlFault(error), file);
   }
   // A plain mapping, not merely an object: a YAML tag resolves to a `Set`, a
   // `Map` or a `Date`, none of which reports its content as entries.

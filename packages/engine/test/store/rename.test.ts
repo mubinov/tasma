@@ -21,6 +21,7 @@ import {
   projectConfig,
   projectDir,
   read,
+  schedulesPath,
   statePath,
   storeError,
   tasksDir,
@@ -76,6 +77,7 @@ Still waiting on SAGA-1.
 
 const CONFIG = "name: Saga\n# What it stands for.\npath: /srv/saga\n";
 const STATE = "next_task_id: 4\n";
+const SCHEDULES = "next_schedule_id: 4\n# None is left.\nschedules: []\n";
 
 /**
  * How many task files a project needs for its copy to still be running once a
@@ -483,6 +485,20 @@ describe("a rename this engine refuses", () => {
   });
 });
 
+describe("the schedules of a renamed project", () => {
+  it("are carried as they stand, under a mode no wider than the one they had", async () => {
+    const root = await bareRoot();
+    await planted(root);
+    await plant(schedulesPath(root), SCHEDULES);
+    await chmod(schedulesPath(root), 0o644);
+
+    await renameProject({ project: PROJECT, root }, { tag: NEW });
+
+    await expect(read(schedulesPath(root, NEW))).resolves.toBe(SCHEDULES);
+    expect((await stat(schedulesPath(root, NEW))).mode & 0o777).toBe(0o600);
+  });
+});
+
 describe("the staging directory a rename builds beside the project", () => {
   it("carries a name no listing of the tree reports", async () => {
     const root = await bareRoot();
@@ -586,15 +602,17 @@ describe("the reconcile that follows a publish", () => {
     ]);
   });
 
-  it("copies the counter and what the project states again", async () => {
+  it("copies the counter, the schedules and what the project states again", async () => {
     const root = await bareRoot();
     const { frozen, renamed, identities } = await staged(root, {});
     await plant(frozen.state, "next_task_id: 12\n");
+    await plant(frozen.schedules, SCHEDULES);
     await plant(frozen.projectConfig, "name: Renamed\npath: /srv/saga\n");
 
     await reconcile(frozen, renamed, identities, new Map());
 
     await expect(read(renamed.state)).resolves.toBe("next_task_id: 12\n");
+    await expect(read(renamed.schedules)).resolves.toBe(SCHEDULES);
     await expect(read(renamed.projectConfig)).resolves.toBe("name: Renamed\npath: /srv/saga\n");
   });
 

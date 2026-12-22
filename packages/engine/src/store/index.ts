@@ -41,6 +41,15 @@ export type { ProjectChatChange, ProjectChatInput, ProjectChatList, ProjectChatR
 export { discoverProjects, readProjectDeclaration } from "./projects.js";
 export { createProject, pathMissing, readProject, removeProject, updateProject } from "./registry.js";
 export { renameProject } from "./rename.js";
+export {
+  createSchedule,
+  deleteSchedule,
+  readAllSchedules,
+  readSchedule,
+  readSchedules,
+  updateSchedule,
+} from "./schedules.js";
+export type { Schedule, ScheduleDay, ScheduleInput, ScheduleResult, SchedulesResult } from "./schedules.js";
 export { openProject } from "./store.js";
 export type { Project } from "./store.js";
 export { generateTag, isTag, TAG_RULE } from "./tag.js";

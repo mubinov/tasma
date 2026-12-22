@@ -10,8 +10,8 @@ const UNADDRESSABLE: Record<UnaddressableKey, string> = {
   "key-unaddressable": "the file carries a key written as an alias, so a key of it cannot be written",
 };
 
-/** The code a file on disk that no write can use is refused with: a configuration file, or a workflow file. */
-export type DeclarationFault = "config-invalid" | "workflow-invalid";
+/** The code a file on disk that no write can use is refused with. */
+export type DeclarationFault = "config-invalid" | "workflow-invalid" | "schedule-invalid";
 
 /**
  * How one file is opened for a write. `required` refuses an absent file rather
@@ -39,7 +39,7 @@ export async function openDeclaration(filename: string, options: DeclarationOpti
   if (read === "irregular") {
     fail(code, "this name holds no regular file this layer can write", filename);
   }
-  const doc = parseDocument(read.text);
+  const doc = parseDocument(read.text, { logLevel: "error" });
   if (doc.errors.length > 0) fail(code, "the file is not valid YAML", filename);
   // Both tests are needed. The node says whether the document holds anything at
   // all: a file holding nothing, or nothing but comments, carries none and takes

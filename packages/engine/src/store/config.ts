@@ -3,7 +3,7 @@ import { parse } from "yaml";
 import { isPlainMapping, isStringList } from "../format/values.js";
 import { workflowsPath } from "../workflow/load.js";
 import { readRegularFile } from "./atomic.js";
-import { fail } from "./errors.js";
+import { fail, yamlFault } from "./errors.js";
 import { type ProjectPaths, resolveAgainst } from "./paths.js";
 import type {
   ProjectDeclaration,
@@ -76,11 +76,7 @@ async function readLevel(
   try {
     content = parse(read.text);
   } catch (error) {
-    // The position alone, never the message of the parser: `yaml` appends a
-    // frame of the source lines it failed on, and this read follows a link
-    // anywhere. A fault it reports no position for leaves the file name alone.
-    const at = (error as { linePos?: { line: number }[] }).linePos?.[0];
-    fail("config-invalid", `the file is not valid YAML${at === undefined ? "" : ` at line ${at.line}`}`, path);
+    fail("config-invalid", yamlFault(error), path);
   }
   // A file that holds nothing, or nothing but YAML comments, declares no key.
   if (content === null || content === undefined) return { path, values: {} };

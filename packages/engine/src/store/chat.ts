@@ -75,11 +75,16 @@ function isSeq(value: unknown): value is number {
 /** What keeps the fields a create states from making a record, or `undefined` when they make one. */
 export type InputRule = (value: Record<string, unknown>) => string | undefined;
 
+/** The rule for the name of an agent. */
+export function agentFault(value: unknown): string | undefined {
+  if (typeof value === "string" && Object.hasOwn(AGENTS, value)) return undefined;
+  return `"agent" must be one of ${Object.keys(AGENTS).join(", ")}`;
+}
+
 /** The rule for the two fields a chat of a task and a chat of a project both state. */
 export function sharedInputFault(value: Record<string, unknown>): string | undefined {
-  if (typeof value.agent !== "string" || !Object.hasOwn(AGENTS, value.agent)) {
-    return `"agent" must be one of ${Object.keys(AGENTS).join(", ")}`;
-  }
+  const fault = agentFault(value.agent);
+  if (fault !== undefined) return fault;
   if (!isText(value.folder)) return '"folder" must be a non-empty string';
   return undefined;
 }

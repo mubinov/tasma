@@ -27,6 +27,7 @@ describe("pathsUnder", () => {
       directory: "/tmp/tree/projects/.NEW.7.tmp",
       projectConfig: "/tmp/tree/projects/.NEW.7.tmp/config.yml",
       state: "/tmp/tree/projects/.NEW.7.tmp/state.yml",
+      schedules: "/tmp/tree/projects/.NEW.7.tmp/schedules.yml",
       tasks: "/tmp/tree/projects/.NEW.7.tmp/tasks",
       chats: "/tmp/tree/projects/.NEW.7.tmp/chats",
     });

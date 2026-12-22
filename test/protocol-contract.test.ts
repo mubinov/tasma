@@ -16,6 +16,8 @@ import type {
   QueryResult,
   RenameProjectInput,
   ResolvedConfig,
+  Schedule as EngineSchedule,
+  ScheduleDay as EngineScheduleDay,
   SNAPSHOT,
   StepAgent as EngineStepAgent,
   StepInput as EngineStepInput,
@@ -54,6 +56,8 @@ import type {
   ProjectInput,
   ProjectRename,
   ProjectSummary,
+  Schedule,
+  ScheduleDay,
   SerializeErrorCode,
   StepAgent,
   StepInput,
@@ -99,6 +103,7 @@ describe("the wire contract", () => {
     expectTypeOf<ExclusionCode>().toEqualTypeOf<EngineExclusionCode>();
     expectTypeOf<StepOwner>().toEqualTypeOf<EngineStepOwner>();
     expectTypeOf<ChatAgent>().toEqualTypeOf<EngineChatAgent>();
+    expectTypeOf<ScheduleDay>().toEqualTypeOf<EngineScheduleDay>();
   });
 
   it("repeats the engine's shapes", () => {
@@ -129,6 +134,7 @@ describe("the wire contract", () => {
     // The name is a separate argument of the engine create.
     expectTypeOf<Omit<WorkflowInput, "name">>().toEqualTypeOf<EngineWorkflowInput>();
     expectTypeOf<WorkflowChange>().toEqualTypeOf<EngineWorkflowChange>();
+    expectTypeOf<Schedule>().toEqualTypeOf<EngineSchedule>();
     // A chat on the wire is the engine's record plus the last seq, the seq of
     // the state and the status, which the daemon derives from the log.
     expectTypeOf<Omit<Chat, "seq" | "stateSeq" | "state">>().toEqualTypeOf<Flat<ChatRecord>>();

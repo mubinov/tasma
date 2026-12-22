@@ -169,3 +169,7 @@ export async function folderIn(root: string, ...segments: string[]): Promise<str
   await mkdir(path, { recursive: true });
   return path;
 }
+
+export function schedulesPath(root: string, project: string = PROJECT): string {
+  return join(projectDir(root, project), "schedules.yml");
+}
