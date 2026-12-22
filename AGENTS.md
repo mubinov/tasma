@@ -38,6 +38,12 @@
   no `tasma` as a sample name, title or path. `tasma` appears only where it
   names the product itself, for example the CLI name, the `tasma:` prefix,
   `~/.tasma`, `@tasma/*`, `TASMA_*`.
+- Run `pnpm check` as the final check of a change. It runs typecheck, lint and
+  test at the same time.
+- During the work, run `pnpm check:changed`. It can miss an error, so it never
+  replaces `pnpm check`.
+- Select the tests of a package with `--project @tasma/<name>`. A path filter
+  matches any part of a path, so `test` selects every test file.
 
 # apps/macos
 

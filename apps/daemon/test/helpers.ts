@@ -372,15 +372,24 @@ export function nudge(directory: string): () => Promise<void> {
  * changes that follow it, and under load it drops them for seconds. Repeating
  * the change keeps the test about the event that arrives rather than about the
  * moment the watch became live.
+ *
+ * `every` is the time in ms between two calls of `change`. A `change` that
+ * writes to the disk needs the default: faster writes keep the debounce of a
+ * watcher from ending.
  */
-export async function until(holds: () => boolean, what: string, change?: () => Promise<unknown>): Promise<void> {
+export async function until(
+  holds: () => boolean,
+  what: string,
+  change?: () => Promise<unknown>,
+  every = 250,
+): Promise<void> {
   const timeout = 5000;
   const deadline = Date.now() + timeout;
   let again = 0;
   while (!holds()) {
     if (Date.now() > deadline) throw new Error(`${what} did not happen within ${timeout} ms`);
     if (change !== undefined && Date.now() >= again) {
-      again = Date.now() + 250;
+      again = Date.now() + every;
       await change();
     }
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -427,7 +436,7 @@ export async function logUntil(live: AnyLiveChat, kind: ChatEvent["kind"]): Prom
   let seen: ChatEvent[] = [];
   await until(() => seen.at(-1)?.kind === kind, `the log ends with ${kind}`, async () => {
     seen = await logOf(live);
-  });
+  }, 5);
   return seen;
 }
 

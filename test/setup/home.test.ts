@@ -1,3 +1,4 @@
+import { open } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { describe, expect, it } from "vitest";
 import { expandRoot } from "@tasma/engine";
@@ -17,5 +18,15 @@ describe("the test home", () => {
   // on, so a test that stubs nothing writes here.
   it("is where the engine puts its tree", () => {
     expect(expandRoot().startsWith(tmpdir())).toBe(true);
+  });
+});
+
+describe("the sync of a file handle", () => {
+  // The real method rejects with EBADF on a closed handle.
+  it("does nothing", async () => {
+    const handle = await open("/dev/null");
+    await handle.close();
+
+    await expect(handle.sync()).resolves.toBeUndefined();
   });
 });

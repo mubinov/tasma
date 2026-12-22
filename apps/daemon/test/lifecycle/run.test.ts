@@ -543,7 +543,7 @@ describe("a chat that a usage limit stopped", () => {
     let log: ChatEvent[] = [];
     await until(() => log.length > 3, "the continue message", async () => {
       log = await eventsOf(root, "1");
-    });
+    }, 5);
     return log;
   }
 
@@ -572,7 +572,7 @@ describe("a chat that a usage limit stopped", () => {
     let other: ChatEvent[] = [];
     await until(() => other.at(-1)?.kind === "interrupted", "the load of the chat of ONE-2", async () => {
       other = await eventsOf(root, "2");
-    });
+    }, 5);
 
     expect((await send(server, "PATCH", "/projects/ONE/tasks/ONE-1", { status: "To Do" })).status).toBe(200);
     expect((await send(server, "POST", "/projects/ONE/tasks/ONE-1/chats/1/seen", { seq: 1, client: "app" })).status).toBe(200);
@@ -655,7 +655,7 @@ describe("the start of a chat", () => {
       let log: ChatEvent[] = [];
       await until(() => log.at(-1)?.kind === "failed", "the failure of the chat", async () => {
         log = await eventsOf(root, "1");
-      });
+      }, 5);
       return log;
     }
 
