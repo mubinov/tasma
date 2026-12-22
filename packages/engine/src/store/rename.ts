@@ -192,28 +192,30 @@ export async function reconcile(
   await copyBack(frozen.projectConfig, renamed.projectConfig);
   await copyBack(frozen.state, renamed.state);
   await copyBack(frozen.schedules, renamed.schedules);
+  await copyBack(frozen.scheduleRuns, renamed.scheduleRuns);
 }
 
 /**
  * Everything of the project directory but `tasks/` and `chats/`, under the
  * staging name.
  *
- * The three files this layer writes itself are read and written again rather
+ * The four files this layer writes itself are read and written again rather
  * than copied: `cp` flushes nothing it writes, and a crash after the publish
  * would leave the new project with a truncated one of them while the old project
  * is gone. Writing them again is what makes their mode this layer's to set, so
  * each takes the mode it stood under — `cp` carries the mode of every other
- * entry, and a rename that widened these three alone would be the one write of
+ * entry, and a rename that widened these four alone would be the one write of
  * this layer that loosens what a hand restricted. A link under any of the names
  * is the user's own structure and is carried as the link it is, as every other
  * entry of the directory is.
  */
 async function stageDirectory(source: ProjectPaths, staging: ProjectPaths): Promise<void> {
+  const written = new Set([source.projectConfig, source.state, source.schedules, source.scheduleRuns]);
   for (const entry of await readdir(source.directory, { withFileTypes: true })) {
     if (entry.name === basename(source.tasks) || entry.name === basename(source.chats)) continue;
     const from = join(source.directory, entry.name);
     const to = join(staging.directory, entry.name);
-    if (from !== source.projectConfig && from !== source.state && from !== source.schedules) {
+    if (!written.has(from)) {
       await carryEntry(from, to);
       continue;
     }

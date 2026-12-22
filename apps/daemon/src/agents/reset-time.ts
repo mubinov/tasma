@@ -26,7 +26,7 @@ export function wallTime(format: Intl.DateTimeFormat, instant: number): number {
  * hour that the start of summer time skips, the instant with the offset before
  * the skip, which the clock shows as a time after the skip.
  */
-function instantsOf(format: Intl.DateTimeFormat, wall: number): number[] {
+export function instantsOf(format: Intl.DateTimeFormat, wall: number): number[] {
   const offset = (instant: number): number => wallTime(format, instant) - instant;
   const before = wall - offset(wall - DAY_MS);
   const shown = [before, wall - offset(wall + DAY_MS)].filter((instant) => wallTime(format, instant) === wall);

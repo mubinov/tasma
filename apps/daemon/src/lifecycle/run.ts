@@ -50,6 +50,7 @@ import { createProjectHost } from "../projects/host.js";
 import type { ProjectHost } from "../projects/host.js";
 import { projectRoutes } from "../projects/routes.js";
 import { scheduleRoutes } from "../schedules/routes.js";
+import { createScheduleRuns } from "../schedules/runs.js";
 import { createSetupChecks } from "../setup/checks.js";
 import { setupRoutes } from "../setup/routes.js";
 import { createSkillInstaller } from "../setup/skill-install.js";
@@ -318,9 +319,10 @@ export async function startDaemon(options: {
   const setup = createSetupChecks({ root, host, adapters, env, limitOf: (one) => agentLimits.limitOf(one) });
   const installer = createSkillInstaller({ adapters, env });
   const lister = createFileLister();
+  const scheduleRuns = createScheduleRuns({ root });
   const entries = [
     ...projectRoutes(host, writes, chats),
-    ...scheduleRoutes({ root, writes, publish }),
+    ...scheduleRoutes({ root, writes, publish, runs: scheduleRuns, stderr }),
     ...fileRoutes({ root, host, lister }),
     ...taskRoutes(host, { writes, chats }),
     ...chatRoutes(chats, runner, starts),

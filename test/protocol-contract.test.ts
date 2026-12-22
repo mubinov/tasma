@@ -19,6 +19,8 @@ import type {
   Schedule as EngineSchedule,
   ScheduleDay as EngineScheduleDay,
   ScheduleInput as EngineScheduleInput,
+  ScheduleRunResult as EngineScheduleRunResult,
+  ScheduleRunState,
   SNAPSHOT,
   StepAgent as EngineStepAgent,
   StepInput as EngineStepInput,
@@ -60,6 +62,8 @@ import type {
   Schedule,
   ScheduleDay,
   ScheduleInput,
+  ScheduleRun,
+  ScheduleRunResult,
   SerializeErrorCode,
   StepAgent,
   StepInput,
@@ -136,7 +140,10 @@ describe("the wire contract", () => {
     // The name is a separate argument of the engine create.
     expectTypeOf<Omit<WorkflowInput, "name">>().toEqualTypeOf<EngineWorkflowInput>();
     expectTypeOf<WorkflowChange>().toEqualTypeOf<EngineWorkflowChange>();
-    expectTypeOf<Schedule>().toEqualTypeOf<EngineSchedule>();
+    // The daemon adds the run times, and the local time of a run stays off the wire.
+    expectTypeOf<Omit<Schedule, "next" | "last">>().toEqualTypeOf<EngineSchedule>();
+    expectTypeOf<ScheduleRunResult>().toEqualTypeOf<EngineScheduleRunResult>();
+    expectTypeOf<ScheduleRun>().toEqualTypeOf<Omit<NonNullable<ScheduleRunState["last"]>, "local">>();
     expectTypeOf<ScheduleInput>().toEqualTypeOf<EngineScheduleInput>();
     // A chat on the wire is the engine's record plus the last seq, the seq of
     // the state and the status, which the daemon derives from the log.

@@ -173,3 +173,7 @@ export async function folderIn(root: string, ...segments: string[]): Promise<str
 export function schedulesPath(root: string, project: string = PROJECT): string {
   return join(projectDir(root, project), "schedules.yml");
 }
+
+export function scheduleRunsPath(root: string, project: string = PROJECT): string {
+  return join(projectDir(root, project), "schedule-runs.json");
+}

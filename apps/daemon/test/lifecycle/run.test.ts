@@ -224,7 +224,10 @@ describe("starting a daemon", () => {
 
     const response = await fetch(`${start.url}/schedules`, { headers: bearer(await tokenOf(root)) });
 
-    await expect(success(response)).resolves.toEqual({ data: [{ tag: "ONE", ...entry }], diagnostics: [] });
+    await expect(success(response)).resolves.toEqual({
+      data: [{ tag: "ONE", ...entry, next: expect.any(String) as string }],
+      diagnostics: [],
+    });
   });
 
   it("serves a feed that the host, the workflow routes and the configuration route publish to", async () => {

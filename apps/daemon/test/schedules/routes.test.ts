@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { FeedEvent, Schedule, ScheduleInput, ScheduleReceipt } from "@tasma/protocol";
@@ -7,6 +7,7 @@ import type { Publish } from "../../src/events/feed.js";
 import { createProjectHost } from "../../src/projects/host.js";
 import { projectRoutes } from "../../src/projects/routes.js";
 import { scheduleRoutes } from "../../src/schedules/routes.js";
+import { createScheduleRuns } from "../../src/schedules/runs.js";
 import { WriteQueue } from "../../src/tasks/serialize.js";
 import { failure, get, plant, projectDir, projectsRoot, send, startTestServer, success, until } from "../helpers.js";
 import type { TestServer } from "../helpers.js";
@@ -40,6 +41,19 @@ const REFUSED_MESSAGE = 'the agent claude offers no value "plan" for "mode"';
 
 const BROKEN = "schedules: [\n";
 
+/** The time of now in each test, a Thursday. The zone is UTC. */
+const NOW = "2026-01-15T10:00:00.000Z";
+/** The next run of `WATCH`. */
+const WATCH_NEXT = "2026-01-18T00:00:00.000Z";
+/** The next run of `VOYAGE` and of `PLAIN`. */
+const VOYAGE_NEXT = "2026-01-16T08:30:00.000Z";
+
+const OLD = "2026-01-10T08:00:00.000Z";
+const WATCH_RULE = "on sun 00:00";
+const LAST = { at: "2026-01-11T00:00:00.000Z", local: "2026-01-11T00:00", result: { kind: "started", chat: 4 } } as const;
+/** `LAST` as the routes give it. */
+const WIRE_LAST = { at: LAST.at, result: LAST.result };
+
 function schedulesFile(root: string, tag = "SAGA"): string {
   return join(projectDir(root, tag), "schedules.yml");
 }
@@ -50,11 +64,25 @@ async function plantSchedules(root: string, tag: string, ...inputs: object[]): P
   await plant(schedulesFile(root, tag), JSON.stringify({ next_schedule_id: inputs.length + 1, schedules }));
 }
 
+function runsFile(root: string, tag = "SAGA"): string {
+  return join(projectDir(root, tag), "schedule-runs.json");
+}
+
+async function storedRuns(root: string): Promise<unknown> {
+  return JSON.parse(await readFile(runsFile(root), "utf8"));
+}
+
 /** A daemon serving the schedule routes and the project routes over one queue. */
-async function serving(root: string, writes = new WriteQueue(), publish: Publish = () => {}): Promise<TestServer> {
+async function serving(
+  root: string,
+  writes = new WriteQueue(),
+  publish: Publish = () => {},
+  stderr?: { write(text: string): unknown },
+): Promise<TestServer> {
   const host = createProjectHost({ root });
   onTestFinished(() => host.close());
-  return startTestServer([...projectRoutes(host, writes), ...scheduleRoutes({ root, writes, publish })]);
+  const runs = createScheduleRuns({ root, now: () => Date.parse(NOW), zone: () => "UTC" });
+  return startTestServer([...projectRoutes(host, writes), ...scheduleRoutes({ root, writes, publish, runs, stderr })]);
 }
 
 /** A queue that records the key of each turn as a write asks for it. */
@@ -89,9 +117,9 @@ describe("GET /schedules", () => {
     expect(response.status).toBe(200);
     await expect(success(response)).resolves.toEqual({
       data: [
-        { tag: "ACME", id: 1, ...WATCH },
-        { tag: "SAGA", id: 1, ...VOYAGE },
-        { tag: "SAGA", id: 2, ...WATCH },
+        { tag: "ACME", id: 1, ...WATCH, next: WATCH_NEXT },
+        { tag: "SAGA", id: 1, ...VOYAGE, next: VOYAGE_NEXT },
+        { tag: "SAGA", id: 2, ...WATCH, next: WATCH_NEXT },
       ],
       diagnostics: [],
     });
@@ -157,8 +185,8 @@ describe("POST /projects/{project}/schedules", () => {
     const response = await send(server, "POST", "/projects/SAGA/schedules", VOYAGE);
 
     expect(response.status).toBe(200);
-    await expect(success(response)).resolves.toEqual({ data: { tag: "SAGA", id: 2, ...VOYAGE }, diagnostics: [] });
-    await expect(stored(server, 2)).resolves.toEqual({ tag: "SAGA", id: 2, ...VOYAGE });
+    await expect(success(response)).resolves.toEqual({ data: { tag: "SAGA", id: 2, ...VOYAGE, next: VOYAGE_NEXT }, diagnostics: [] });
+    await expect(stored(server, 2)).resolves.toEqual({ tag: "SAGA", id: 2, ...VOYAGE, next: VOYAGE_NEXT });
     await expect(readFile(schedulesFile(root), "utf8")).resolves.toContain("plan the voyage");
   });
 
@@ -167,13 +195,15 @@ describe("POST /projects/{project}/schedules", () => {
 
     const response = await send(server, "POST", "/projects/SAGA/schedules", { ...WATCH, agent: null, options: null });
 
-    expect((await success<Schedule>(response)).data).toEqual({ tag: "SAGA", id: 1, ...WATCH });
+    expect((await success<Schedule>(response)).data).toEqual({ tag: "SAGA", id: 1, ...WATCH, next: WATCH_NEXT });
   });
 
   it.each([
     ["an invalid field", { ...WATCH, times: ["24:00"] }],
     ["an unknown key", { ...WATCH, color: "blue" }],
     ["an id", { ...WATCH, id: 7 }],
+    ["a next run", { ...WATCH, next: WATCH_NEXT }],
+    ["a last run", { ...WATCH, last: WIRE_LAST }],
     ["options with no agent", { ...WATCH, options: { mode: "plan" } }],
     ["an unknown agent", { ...WATCH, agent: "robot", options: { mode: "plan" } }],
     ["an agent that is no text", { ...WATCH, agent: 3, options: { mode: "plan" } }],
@@ -229,8 +259,9 @@ describe("PATCH /projects/{project}/schedules/{schedule}", () => {
     const response = await send(server, "PATCH", "/projects/SAGA/schedules/1", change);
 
     expect(response.status).toBe(200);
-    await expect(success(response)).resolves.toEqual({ data: { tag: "SAGA", id: 1, ...expected }, diagnostics: [] });
-    await expect(stored(server)).resolves.toEqual({ tag: "SAGA", id: 1, ...expected });
+    const data = { tag: "SAGA", id: 1, ...expected, ...(expected.enabled && { next: VOYAGE_NEXT }) };
+    await expect(success(response)).resolves.toEqual({ data, diagnostics: [] });
+    await expect(stored(server)).resolves.toEqual(data);
   });
 
   it("gives each diagnostic one time", async () => {
@@ -247,6 +278,8 @@ describe("PATCH /projects/{project}/schedules/{schedule}", () => {
     ["an unknown key", VOYAGE, { color: "blue" }],
     ["a tag", VOYAGE, { tag: "ACME" }],
     ["an id", VOYAGE, { id: 7 }],
+    ["a next run", VOYAGE, { next: VOYAGE_NEXT }],
+    ["a last run", VOYAGE, { last: WIRE_LAST }],
     ["options on a schedule with no agent", WATCH, { options: { model: "opus" } }],
     ["a null agent together with options", VOYAGE, { agent: null, options: { model: "opus" } }],
   ])("refuses %s, and leaves the file unchanged", async (_description, input, change) => {
@@ -303,9 +336,114 @@ describe("DELETE /projects/{project}/schedules/{schedule}", () => {
     expect(response.status).toBe(200);
     await expect(success<ScheduleReceipt>(response)).resolves.toEqual({ data: { tag: "SAGA", id: 1 }, diagnostics: [] });
     await expect(success(await get(server, "/projects/SAGA/schedules"))).resolves.toEqual({
-      data: [{ tag: "SAGA", id: 2, ...WATCH }],
+      data: [{ tag: "SAGA", id: 2, ...WATCH, next: WATCH_NEXT }],
       diagnostics: [],
     });
+  });
+});
+
+describe("the run state behind the schedule routes", () => {
+  const LIST = "/projects/SAGA/schedules";
+  const ONE = "/projects/SAGA/schedules/1";
+  const ENTRY = { since: OLD, rule: WATCH_RULE, last: LAST };
+
+  type Running = { root: string; server: TestServer; lines: string[] };
+
+  /** A daemon over `WATCH` as schedule 1 of SAGA, whose run state file holds `text`, and what it writes to stderr. */
+  async function running(text = JSON.stringify({ 1: ENTRY })): Promise<Running> {
+    const root = await projectsRoot("SAGA");
+    await plantSchedules(root, "SAGA", WATCH);
+    await plant(runsFile(root), text);
+    const lines: string[] = [];
+    const server = await serving(root, new WriteQueue(), () => {}, { write: (line: string) => lines.push(line) });
+    return { root, server, lines };
+  }
+
+  it("gives the last run in the lists, the view and the answer of an edit", async () => {
+    const { server } = await running();
+    const expected = { tag: "SAGA", id: 1, ...WATCH, next: WATCH_NEXT, last: WIRE_LAST };
+
+    for (const path of ["/schedules", LIST]) {
+      await expect(success(await get(server, path))).resolves.toEqual({ data: [expected], diagnostics: [] });
+    }
+    await expect(success(await get(server, ONE))).resolves.toEqual({ data: expected, diagnostics: [] });
+    await expect(success(await send(server, "PATCH", ONE, {}))).resolves.toEqual({ data: expected, diagnostics: [] });
+  });
+
+  it("starts at the create, also over an old entry with the same id", async () => {
+    const { root, server } = await running(JSON.stringify({ 1: ENTRY, 2: ENTRY }));
+
+    const response = await send(server, "POST", LIST, WATCH);
+
+    await expect(success(response)).resolves.toEqual({
+      data: { tag: "SAGA", id: 2, ...WATCH, next: WATCH_NEXT },
+      diagnostics: [],
+    });
+    await expect(storedRuns(root)).resolves.toEqual({ 1: ENTRY, 2: { since: NOW, rule: WATCH_RULE } });
+  });
+
+  it.each<[string, object, object]>([
+    ["starts again at an edit of the times, and keeps the last run", { times: ["09:00"] }, { since: NOW, rule: "on sun 09:00", last: LAST }],
+    ["does not change at an edit of the name", { name: "Trip" }, ENTRY],
+  ])("%s", async (_description, change, expected) => {
+    const { root, server } = await running();
+
+    expect((await send(server, "PATCH", ONE, change)).status).toBe(200);
+
+    await expect(storedRuns(root)).resolves.toEqual({ 1: expected });
+  });
+
+  it("starts again at a turn on, and a schedule that is off has no next run", async () => {
+    const { root, server } = await running(JSON.stringify({ 1: { ...ENTRY, rule: "off sun 00:00" } }));
+    await plantSchedules(root, "SAGA", { ...WATCH, enabled: false });
+    await expect(stored(server)).resolves.toEqual({ tag: "SAGA", id: 1, ...WATCH, enabled: false, last: WIRE_LAST });
+
+    const response = await send(server, "PATCH", ONE, { enabled: true });
+
+    expect((await success<Schedule>(response)).data.next).toBe(WATCH_NEXT);
+    await expect(storedRuns(root)).resolves.toEqual({ 1: { since: NOW, rule: WATCH_RULE, last: LAST } });
+  });
+
+  it("loses the entry of a schedule that is deleted", async () => {
+    const { root, server } = await running(JSON.stringify({ 1: ENTRY, 2: ENTRY }));
+
+    expect((await send(server, "DELETE", ONE)).status).toBe(200);
+
+    await expect(storedRuns(root)).resolves.toEqual({ 2: ENTRY });
+  });
+
+  it.each<[string, string, string, object | undefined, string[]]>([
+    ["the list of all projects", "GET", "/schedules", undefined, ["schedules-unreadable"]],
+    ["the list of the project", "GET", LIST, undefined, ["schedules-unreadable"]],
+    ["the view", "GET", ONE, undefined, ["schedules-unreadable"]],
+    ["the edit", "PATCH", ONE, { name: "Trip" }, ["schedules-unreadable"]],
+    ["the create", "POST", LIST, WATCH, []],
+    ["the delete", "DELETE", ONE, undefined, []],
+  ])("that is damaged gives %s these diagnostics", async (_description, method, path, body, codes) => {
+    const { server } = await running("{ 1");
+
+    const { diagnostics } = await success(await send(server, method, path, body));
+
+    expect(diagnostics.map(({ code }) => code)).toEqual(codes);
+  });
+
+  it.each<[string, string, string, object | undefined, string[]]>([
+    ["a create", "POST", LIST, WATCH, []],
+    ["an edit", "PATCH", ONE, { name: "Trip" }, ["schedules-unreadable"]],
+  ])("that cannot be written does not refuse %s, and gives one line on stderr", async (_description, method, path, body, codes) => {
+    const { root, server, lines } = await running();
+    await rm(runsFile(root));
+    await mkdir(runsFile(root));
+
+    const response = await send(server, method, path, body);
+
+    expect(response.status).toBe(200);
+    const { data, diagnostics } = await success<Schedule>(response);
+    expect(data.next).toBe(WATCH_NEXT);
+    expect(diagnostics.map(({ code }) => code)).toEqual(codes);
+    expect(lines).toEqual([
+      expect.stringMatching(/^tasma-daemon: the run state of the schedules of project SAGA is not saved: EISDIR.*\n$/),
+    ]);
   });
 });
 
@@ -478,7 +616,7 @@ describe("the turn of a schedule write", () => {
     await expect(failure(response)).resolves.toMatchObject({ kind: "store", code: "project-not-found" });
     expect(existsSync(projectDir(root, "SAGA"))).toBe(false);
     expect((await success<Schedule[]>(await get(server, "/projects/NEW/schedules"))).data).toEqual([
-      { tag: "NEW", id: 1, ...WATCH },
+      { tag: "NEW", id: 1, ...WATCH, next: WATCH_NEXT },
     ]);
   });
 });

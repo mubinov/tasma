@@ -47,6 +47,8 @@ export type {
 export { discoverProjects, readProjectDeclaration } from "./projects.js";
 export { createProject, pathMissing, readProject, removeProject, updateProject } from "./registry.js";
 export { renameProject } from "./rename.js";
+export { readScheduleRuns, writeScheduleRuns } from "./schedule-runs.js";
+export type { ScheduleRunResult, ScheduleRunsRead, ScheduleRunState } from "./schedule-runs.js";
 export {
   createSchedule,
   deleteSchedule,
