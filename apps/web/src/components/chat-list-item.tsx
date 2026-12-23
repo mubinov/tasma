@@ -10,11 +10,14 @@ import { chatKey, markableChat } from "../lib/chat-list-announcements";
 import { chatStateText } from "../lib/chat-messages";
 import { fullChatTime, shortChatTime } from "../lib/chat-time";
 import { NO_CONTEXT_SELECT_MARK } from "../lib/context-select";
-import { BellSlashIcon, CalendarDotsIcon } from "../lib/icons";
+import { BellSlashIcon, CalendarDotsIcon, PencilSimpleIcon } from "../lib/icons";
 import { matchRanges } from "../lib/match-ranges";
 import { useChatWrites } from "../lib/use-chat-writes";
 import { StateMark } from "./chat-panel";
 import { MENU_ITEM_CLASS, POPUP_CLASS, POSITIONER_CLASS, SELECTED_ROW_CLASS } from "./control-classes";
+
+/** A chat of a project with its title, for the rename dialog. */
+export type RenamedChat = { tag: string; chat: number; title: string };
 
 type ChatListItemProps = {
   item: Item;
@@ -26,6 +29,7 @@ type ChatListItemProps = {
   words: readonly string[];
   /** The heading of the group that starts at the item, above it. */
   band?: Band;
+  onRename: (chat: RenamedChat) => void;
 };
 
 /** The heading of a group of the list: its name and its count of chats on all pages. */
@@ -108,7 +112,22 @@ export function MarkInactiveItem({ place, actionsRef, label }: MarkInactiveItemP
   );
 }
 
-export function ChatListItem({ item, selected, now, tabIndex, words, band }: ChatListItemProps): ReactNode {
+type RenameItemProps = {
+  onRename: () => void;
+  /** The right-click menu has no name, so there it names the chat. */
+  label?: string;
+};
+
+export function RenameItem({ onRename, label }: RenameItemProps): ReactNode {
+  return (
+    <Menu.Item aria-label={label} onClick={onRename} className={MENU_ITEM_CLASS}>
+      <PencilSimpleIcon size={14} aria-hidden="true" className="shrink-0" />
+      Rename
+    </Menu.Item>
+  );
+}
+
+export function ChatListItem({ item, selected, now, tabIndex, words, band, onRename }: ChatListItemProps): ReactNode {
   const { tag, title, chat, created, status } = item;
   const ofTask = "task" in item;
   const schedule = ofTask ? undefined : item.schedule;
@@ -117,6 +136,7 @@ export function ChatListItem({ item, selected, now, tabIndex, words, band }: Cha
   const marking = usePendingChatInactive(place);
   const markable = markableChat(item) && !marking;
   const [menuOpen, setMenuOpen] = useState(false);
+  const [shownMarkable, setShownMarkable] = useState(markable);
   const menuActionsRef = useRef<ContextMenu.Root.Actions>(null);
   const label = [
     `${owner} ${title}`,
@@ -126,8 +146,9 @@ export function ChatListItem({ item, selected, now, tabIndex, words, band }: Cha
     fullChatTime(created),
   ];
 
-  // A disabled root does not dismiss its open popup.
-  if (menuOpen && !markable) {
+  // A disabled root does not dismiss its open popup, and an item that comes or goes moves the highlight.
+  if (markable !== shownMarkable) {
+    setShownMarkable(markable);
     setMenuOpen(false);
   }
 
@@ -138,7 +159,7 @@ export function ChatListItem({ item, selected, now, tabIndex, words, band }: Cha
       <ContextMenu.Root
         actionsRef={menuActionsRef}
         highlightItemOnHover={false}
-        disabled={!markable}
+        disabled={ofTask && !markable}
         open={menuOpen}
         onOpenChange={(next) => {
           setMenuOpen(next);
@@ -195,11 +216,21 @@ export function ChatListItem({ item, selected, now, tabIndex, words, band }: Cha
         <ContextMenu.Portal>
           <ContextMenu.Positioner className={POSITIONER_CLASS}>
             <ContextMenu.Popup className={`min-w-52 ${POPUP_CLASS}`}>
-              <MarkInactiveItem
-                place={place}
-                actionsRef={menuActionsRef}
-                label={`Mark as not active, chat ${String(chat)} of ${owner}`}
-              />
+              {!ofTask && (
+                <RenameItem
+                  onRename={() => {
+                    onRename({ tag, chat, title });
+                  }}
+                  label={`Rename, chat ${String(chat)} of ${tag}`}
+                />
+              )}
+              {markable && (
+                <MarkInactiveItem
+                  place={place}
+                  actionsRef={menuActionsRef}
+                  label={`Mark as not active, chat ${String(chat)} of ${owner}`}
+                />
+              )}
             </ContextMenu.Popup>
           </ContextMenu.Positioner>
         </ContextMenu.Portal>

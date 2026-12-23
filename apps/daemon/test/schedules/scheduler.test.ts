@@ -287,7 +287,8 @@ describe("a due run", () => {
     });
 
     await until(() => at.started.length === 2, "the start of the second project");
-    expect(at.started.map(({ tag }) => tag)).toEqual(["ALPHA", "BETA"]);
+    // The clock can move in the middle of a check, and that check then claims the second project alone.
+    expect(at.started.map(({ tag }) => tag).toSorted()).toEqual(["ALPHA", "BETA"]);
     open();
   });
 

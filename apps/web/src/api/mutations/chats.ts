@@ -284,6 +284,36 @@ export function chatSeenOptions(client: Client, place: ChatPlace) {
   });
 }
 
+/**
+ * The rename of a chat of a project to the title in the variables. Its failure
+ * shows in the dialog that sends it, so it opens no notice.
+ */
+export function chatRenameOptions(
+  queryClient: QueryClient,
+  client: Client,
+  { tag, chat }: { tag: string; chat: number },
+) {
+  return mutationOptions<Success<ProjectChat>, WriteError, string>({
+    mutationKey: [...chatRecordKey({ tag, task: undefined, chat }), "rename"],
+    mutationFn: async (title) => {
+      try {
+        return await client.renameProjectChat(tag, chat, { title, client: CHAT_CLIENT });
+      } catch (cause) {
+        throw new WriteError(cause);
+      }
+    },
+    retry: 0,
+    onMutate: () => {
+      useNoticeStore.getState().announce("Renaming…");
+    },
+    onSuccess: ({ data }) => {
+      // Not awaited: the dialog closes at the answer of the daemon.
+      void queryClient.invalidateQueries({ queryKey: daemonKeys.chats() });
+      useNoticeStore.getState().announce(`Chat ${String(chat)} of ${tag} is renamed to ${data.title}.`);
+    },
+  });
+}
+
 /** A start of the chat of a step. The variables carry the texts of the failure notice. */
 export type StartChat = {
   tag: string;

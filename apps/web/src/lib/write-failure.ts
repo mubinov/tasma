@@ -67,6 +67,13 @@ const CHAT_INACTIVE_FAILURE_LINES: Record<FailureKind, string> = {
   unsent: "The request did not start, so nothing changed.",
 };
 
+const CHAT_RENAME_FAILURE_LINES: Record<FailureKind, string> = {
+  refused: "The daemon refused it, so the name did not change. Its own words are below.",
+  unanswered: "No daemon answered. If the daemon renamed the chat, the list shows the new name.",
+  address: CHAT_FAILURE_LINES.address,
+  unsent: "The request did not start, so the name did not change.",
+};
+
 const CHAT_START_FAILURE_LINES: Record<FailureKind, string> = {
   refused: "The daemon refused to start the chat. Its own words are below.",
   unanswered: "No daemon answered. If the chat started, it shows in the chats of the task.",
@@ -171,6 +178,10 @@ export function chatMarkingWords(place: ChatPlace): string {
 
 export function chatInactiveWords(place: ChatPlace): string {
   return `${capitalChatName(place)} is in Other chats.`;
+}
+
+export function chatRenameFailureLine(error: WriteError): string {
+  return CHAT_RENAME_FAILURE_LINES[failureKind(error.cause)];
 }
 
 /** `name` is the name of the option. */

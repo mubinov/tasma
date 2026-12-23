@@ -979,7 +979,7 @@ describe("the Chat menu", () => {
 
       await user.click(await chatMenu());
 
-      expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Mark as not active"]);
+      expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Rename", "Mark as not active"]);
     });
 
     it("stays in the menu of a busy chat, disabled with its reason, and is enabled in the open menu when the turn ends", async () => {

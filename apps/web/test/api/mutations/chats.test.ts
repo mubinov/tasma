@@ -23,6 +23,7 @@ import {
   chatMessageWriteOptions,
   chatOptionFailureKey,
   chatRefusalCode,
+  chatRenameOptions,
   chatSeenOptions,
   chatStartKey,
   chatWriteKey,
@@ -1208,5 +1209,51 @@ describe("projectChatStartOptions", () => {
     expect(useUiStore.getState().chatStartWatch).toBeNull();
     expect(useUiStore.getState().lastChatProject).toBeNull();
     expect(router.state.location.search).toEqual({ new: "1" });
+  });
+});
+
+describe("chatRenameOptions", () => {
+  const PATH = `POST ${projectChatPath()}/title`;
+
+  function renameSetup(replies: Parameters<typeof setup>[0]) {
+    const { queryClient, client, requests } = setup(replies);
+    const options = chatRenameOptions(queryClient, client, { tag: "SAGA", chat: 2 });
+
+    return { queryClient, requests, options, observer: new MutationObserver(queryClient, options) };
+  }
+
+  it("keys the rename under the record of the chat, apart from the other writes", () => {
+    const { options } = renameSetup({});
+
+    expect(options.mutationKey).toEqual([...daemonKeys.projectChat("SAGA", 2), "rename"]);
+    expect(options.retry).toBe(0);
+  });
+
+  it("sends the title with the client id, makes the lists stale, and announces the title of the answer", async () => {
+    const { queryClient, requests, observer } = renameSetup({
+      [PATH]: successReply(projectChatRecord({ title: "Plan the stored release" })),
+    });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockReturnValue(new Promise(() => {}));
+
+    await observer.mutate("Plan the release");
+    await frame();
+
+    expect(requests.filter(({ method }) => method === "POST")).toEqual([
+      { method: "POST", path: `${projectChatPath()}/title`, body: { title: "Plan the release", client: CHAT_CLIENT } },
+    ]);
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: daemonKeys.chats() }]]);
+    expect(useNoticeStore.getState().announced.map(({ words }) => words)).toEqual([
+      "Renaming…",
+      "Chat 2 of SAGA is renamed to Plan the stored release.",
+    ]);
+    expect(notices()).toEqual([]);
+  });
+
+  it("rejects with a WriteError after a refusal, and opens no notice", async () => {
+    const { observer } = renameSetup({ [PATH]: refused("malformed-request") });
+
+    await expect(observer.mutate("Plan the release")).rejects.toBeInstanceOf(WriteError);
+
+    expect(notices()).toEqual([]);
   });
 });

@@ -13,7 +13,7 @@ import { useFocusLost } from "../lib/use-focus-lost";
 import { useMinute } from "../lib/use-minute";
 import { usePendingFocus } from "../lib/use-pending-focus";
 import { ChatFilterBar } from "./chat-filter-bar";
-import { BAND_HEIGHT, ChatListItem, type Band } from "./chat-list-item";
+import { BAND_HEIGHT, ChatListItem, type Band, type RenamedChat } from "./chat-list-item";
 import { BUTTON_CLASS, SCROLL_TO_TOP_CLASS } from "./control-classes";
 import { RetryButton } from "./retry-button";
 import { VirtualList } from "./virtual-list";
@@ -44,6 +44,9 @@ type ChatListProps = {
   className: string;
   /** Called when the column, or the project filter, goes away while the focus is in it. */
   onFocusLost: () => void;
+  /** The search field, which the screen can focus. */
+  searchRef: RefObject<HTMLInputElement | null>;
+  onRename: (chat: RenamedChat) => void;
 };
 
 function emptyText({ project, q }: ChatFilter): string {
@@ -70,6 +73,8 @@ export function ChatList({
   onReturned,
   className,
   onFocusLost,
+  searchRef,
+  onRename,
 }: ChatListProps): ReactNode {
   const { client } = route.useRouteContext();
   const { data, fetchNextPage, hasNextPage, isFetching, isFetchingNextPage, isFetchNextPageError }
@@ -85,7 +90,6 @@ export function ChatList({
   }
   const now = useMinute();
   const columnRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const newChatRef = useRef<HTMLButtonElement>(null);
   const headingId = useId();
   const pendingFocus = usePendingFocus();
@@ -96,7 +100,7 @@ export function ChatList({
     if (returnsToNewChat) {
       newChatRef.current?.focus();
     } else if (items.length === 0) {
-      inputRef.current?.focus();
+      searchRef.current?.focus();
     }
     onReturned();
   });
@@ -109,7 +113,7 @@ export function ChatList({
 
   function focusSearch(): void {
     pendingFocus(() => {
-      inputRef.current?.focus();
+      searchRef.current?.focus();
     });
   }
 
@@ -134,7 +138,7 @@ export function ChatList({
         projects={projects}
         failedFields={failedFields}
         onRetry={onRetry}
-        inputRef={inputRef}
+        inputRef={searchRef}
         onFocusLost={onFocusLost}
         onRetryFocusLost={focusSearch}
       />
@@ -157,6 +161,7 @@ export function ChatList({
               onRetryOlder={retryOlder}
               onEnd={loadOlderWhenIdle}
               onFocusLost={focusSearch}
+              onRename={onRename}
             />
           )}
       <div className="shrink-0 border-t border-line bg-bg p-3">
@@ -215,6 +220,7 @@ type ChatRowsProps = {
   onEnd: () => void;
   /** Called when the last item goes away while the focus is in the rows. */
   onFocusLost: () => void;
+  onRename: (chat: RenamedChat) => void;
 };
 
 function ChatRows({
@@ -233,6 +239,7 @@ function ChatRows({
   onRetryOlder,
   onEnd,
   onFocusLost,
+  onRename,
 }: ChatRowsProps): ReactNode {
   const rowsRef = useRef<HTMLDivElement>(null);
   // The focus is on an item or in the footer.
@@ -277,6 +284,7 @@ function ChatRows({
             tabIndex={tabIndex}
             words={words}
             band={bands.get(index)}
+            onRename={onRename}
           />
         )}
         keepRendered={[...bands.keys()]}

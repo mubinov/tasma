@@ -25,8 +25,10 @@ import { useNoticeStore } from "../store/notices";
 import { useSidePanel, useSidePanelStore } from "../store/side-panel";
 import { useUiStore, type ChatStartWatch } from "../store/ui";
 import { ChatList } from "./chat-list";
+import type { RenamedChat } from "./chat-list-item";
 import { DashboardChat } from "./dashboard-chat";
 import { NAVIGATION_BY_PATH } from "../navigation";
+import { RenameChatDialog } from "./rename-chat-dialog";
 import { ScreenHeading } from "./screen-heading";
 import { SidePanel } from "./side-panel";
 
@@ -43,6 +45,9 @@ function panelOpenNow(main: ChatPlace): boolean | undefined {
   return useSidePanelStore.getState().panels.get(chatPlaceText(main))?.open;
 }
 
+/** `from` is the row of the chat in the list, or the Chat menu button. */
+type RenameAsk = RenamedChat & { from: "row" | HTMLElement | null };
+
 /** A chat of the project of the start that the list did not know at Send. It cannot be told from the new chat. */
 function isWatchedChat(item: AnyChatListItem, { tag, snapshot }: ChatStartWatch): boolean {
   return !("task" in item) && item.tag === tag && !snapshot.has(chatKey(item));
@@ -53,7 +58,7 @@ function isWatchedChat(item: AnyChatListItem, { tag, snapshot }: ChatStartWatch)
  * window shows one of the two.
  */
 export function DashboardScreen(): ReactNode {
-  const { client } = route.useRouteContext();
+  const { client, queryClient } = route.useRouteContext();
   const search = route.useSearch();
   const { project, q, task, tag, chat, new: newMark } = search;
   const open = openChatOf(search);
@@ -70,6 +75,8 @@ export function DashboardScreen(): ReactNode {
   const panel = useSidePanel(main);
   const panelRef = useRef<HTMLElement>(null);
   const showPanelRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [renaming, setRenaming] = useState<RenameAsk | null>(null);
   const pendingFocus = usePendingFocus();
   const lastResultRef = useRef<{ key: string; items: readonly AnyChatListItem[]; known: KnownChats } | null>(null);
   // The chat that "Chats" closed, for the one mount of the list that follows.
@@ -154,6 +161,21 @@ export function DashboardScreen(): ReactNode {
     });
   }, [project, q, task, tag, chat, newMark]);
 
+  // The row is looked up at the close: the list can mount it again while the dialog is open.
+  function renameFocus(ask: RenameAsk): HTMLElement | null {
+    const opener = ask.from === "row"
+      ? document.querySelector<HTMLElement>(`[data-chat-key="${chatKey(ask)}"]`)
+      : ask.from;
+
+    if (opener?.isConnected === true) {
+      // The list also renders rows out of view, and the dialog gives the focus back without a scroll.
+      opener.scrollIntoView({ block: "nearest" });
+      return opener;
+    }
+    // The New chat view uses the same ref for its heading, and a narrow window shows that view without the list.
+    return (open === undefined ? null : headingRef.current) ?? searchRef.current ?? headingRef.current;
+  }
+
   useDocumentTitle(TITLE);
 
   // `from` is the main chat of the control that left. When the address moved to another chat, the state of `from` did
@@ -191,6 +213,10 @@ export function DashboardScreen(): ReactNode {
             setReturnKey(undefined);
           }}
           className={wide ? "w-task-sidebar shrink-0 border-r border-line" : "w-full"}
+          searchRef={searchRef}
+          onRename={(renamed) => {
+            setRenaming({ ...renamed, from: "row" });
+          }}
           onFocusLost={() => {
             pendingFocus(() => {
               focusInView(headingRef.current);
@@ -230,6 +256,9 @@ export function DashboardScreen(): ReactNode {
               setReturnKey(openKey ?? NEW_CHAT_KEY);
             }}
             onStart={watchStart}
+            onRename={(renamed, button) => {
+              setRenaming({ ...renamed, from: button });
+            }}
           />
           {main !== undefined && panel?.open === true && (
             <SidePanel
@@ -252,6 +281,19 @@ export function DashboardScreen(): ReactNode {
             />
           )}
         </div>
+      )}
+      {renaming !== null && (
+        <RenameChatDialog
+          queryClient={queryClient}
+          client={client}
+          tag={renaming.tag}
+          chat={renaming.chat}
+          title={renaming.title}
+          finalFocus={() => renameFocus(renaming)}
+          onClose={() => {
+            setRenaming(null);
+          }}
+        />
       )}
     </div>
   );

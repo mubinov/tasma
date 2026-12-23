@@ -4,6 +4,7 @@ export {
   chatMessageWriteOptions,
   chatOptionFailureKey,
   chatRefusalCode,
+  chatRenameOptions,
   chatRestartFailureTitle,
   chatSeenOptions,
   chatStartFailureTitle,

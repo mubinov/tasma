@@ -46,7 +46,7 @@ import { useMinute } from "../lib/use-minute";
 import { usePendingFocus } from "../lib/use-pending-focus";
 import { stepMoveFailure } from "../lib/write-failure";
 import { useNoticeStore } from "../store/notices";
-import { MarkInactiveItem } from "./chat-list-item";
+import { MarkInactiveItem, RenameItem, type RenamedChat } from "./chat-list-item";
 import { ChatBody, HeaderStateMark } from "./chat-panel";
 import { ChatsLink } from "./chats-link";
 import { ContextIndicator } from "./context-indicator";
@@ -84,11 +84,16 @@ type DashboardChatProps = {
   onBack: () => void;
   /** Called at Send of the New chat view. */
   onStart: (tag: string) => void;
+  /** Asks to rename the open chat. `button` is the Chat menu button. */
+  onRename: (chat: RenamedChat, button: HTMLElement | null) => void;
 };
 
 /** The chat side of the dashboard: the New chat view, the open chat, or a short text. */
 export function DashboardChat(
-  { filter, open, newChat, filterProject, projects, wide, headingRef, showPanel, onBack, onStart }: DashboardChatProps,
+  {
+    filter, open, newChat, filterProject, projects, wide, headingRef,
+    showPanel, onBack, onStart, onRename,
+  }: DashboardChatProps,
 ): ReactNode {
   const { client } = route.useRouteContext();
   const { data } = useSuspenseInfiniteQuery(chatListQuery(client, filter));
@@ -123,6 +128,7 @@ export function DashboardChat(
       headingRef={headingRef}
       showPanel={showPanel}
       onBack={onBack}
+      onRename={onRename}
     />
   );
 }
@@ -195,7 +201,7 @@ type RestartAsk = { tag: string; id: string; step: string; chat: number; open: b
 /** The log state of the transcript of the chat of `key`. */
 type ChatLog = { key: string; busy: boolean; threadShown: boolean; usage: ChatUsage | null };
 
-type ChatSideProps = Pick<DashboardChatProps, "wide" | "headingRef" | "showPanel" | "onBack"> & {
+type ChatSideProps = Pick<DashboardChatProps, "wide" | "headingRef" | "showPanel" | "onBack" | "onRename"> & {
   open: OpenChat;
   /** The item of the open chat in the loaded pages. */
   listed: AnyChatListItem | undefined;
@@ -219,7 +225,7 @@ function ScheduleMark({ schedule }: { schedule: ProjectChatSchedule }): ReactNod
   );
 }
 
-function ChatSide({ open, listed, wide, headingRef, showPanel, onBack }: ChatSideProps): ReactNode {
+function ChatSide({ open, listed, wide, headingRef, showPanel, onBack, onRename }: ChatSideProps): ReactNode {
   const { client } = route.useRouteContext();
   const { task, chat } = open;
   const tag = open.task === undefined ? open.tag : tagOf(open.task);
@@ -297,13 +303,16 @@ function ChatSide({ open, listed, wide, headingRef, showPanel, onBack }: ChatSid
             <OpenTaskLink tag={tag} task={task} onFocusLost={focusHeading} />
           )}
           {task === undefined
-            ? markable && (
+            ? item !== undefined && (
               <ChatMenu
                 key={chatKey({ tag, chat })}
                 move={null}
                 restart={null}
-                markable
+                markable={markable}
                 place={place}
+                onRename={() => {
+                  onRename({ tag, chat, title: item.title }, menuRef.current);
+                }}
                 buttonRef={menuRef}
                 onFocusLost={menuFocusLost}
               />
@@ -450,6 +459,8 @@ function TaskChatMenu(
 type MoveItem = { move: StepMove; busy: boolean | null; onMove: () => void };
 
 type ChatMenuProps = {
+  /** Absent for a chat of a task. */
+  onRename?: () => void;
   /** "Move to <step>" or "Complete task", or null when the chat has no move. */
   move: MoveItem | null;
   /** "Restart <step>", or null when the chat has no Restart. */
@@ -490,12 +501,12 @@ function MoveMenuItem({ move, busy, onMove }: MoveItem): ReactNode {
 }
 
 /**
- * The step action of the dashboard, the move of the task to its next step and
- * the mark as not active. Base UI's menu trigger has no `focusableWhenDisabled`,
- * so a waiting trigger stays enabled, which keeps the focus on it, and refuses
- * to open.
+ * The rename of a chat of a project, the step action of the dashboard, the
+ * move of the task to its next step and the mark as not active. Base UI's menu
+ * trigger has no `focusableWhenDisabled`, so a waiting trigger stays enabled,
+ * which keeps the focus on it, and refuses to open.
  */
-function ChatMenu({ move, restart, markable, place, buttonRef, onFocusLost }: ChatMenuProps): ReactNode {
+function ChatMenu({ onRename, move, restart, markable, place, buttonRef, onFocusLost }: ChatMenuProps): ReactNode {
   const [open, setOpen] = useState(false);
   const restarting = restart?.restarting === true;
   const itemsKey = `${String(move !== null)} ${String(restart !== null)} ${String(markable)}`;
@@ -537,6 +548,7 @@ function ChatMenu({ move, restart, markable, place, buttonRef, onFocusLost }: Ch
       <Menu.Portal>
         <Menu.Positioner align="end" sideOffset={4} className={POSITIONER_CLASS}>
           <Menu.Popup className={`max-w-(--available-width) min-w-52 ${POPUP_CLASS}`}>
+            {onRename !== undefined && <RenameItem onRename={onRename} />}
             {move !== null && <MoveMenuItem {...move} />}
             {restart !== null && (
               <Menu.Item onClick={restart.onRestart} className={MENU_ITEM_CLASS}>

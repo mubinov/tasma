@@ -1,4 +1,4 @@
-import type { AnyChatListItem, TransportReply } from "@tasma/protocol";
+import type { AnyChatListItem, FeedEvent, TransportReply } from "@tasma/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,11 +16,12 @@ import {
   pageReply,
   projectItem,
   renderDashboard,
+  searchField,
   stubDashboard,
   stubLayout,
 } from "../dashboard-fixtures";
 import { chatEntries, TEXT_LOG, turnEnd, userMessage } from "../chat-fixtures";
-import { heldBack, pathsBeforeFeed, refusalReply, stubAnimations, stubThreadDom, successReply } from "../helpers";
+import { heldBack, pathsBeforeFeed, refusalReply, stubAnimations, stubScrollIntoView, stubThreadDom, successReply } from "../helpers";
 import { stubWindowWidth } from "../setup/match-media";
 import { frame } from "../setup/notice-store";
 import { CHATS_PATH } from "../task-chats-daemon";
@@ -36,6 +37,12 @@ const PROJECT_OPEN = projectItem("SAGA", 2, 3, { title: "Remove all drafts", sta
 const NO_MARK = projectItem("ACME", 4, 400, { title: "Plan the release" });
 
 const ROWS: readonly AnyChatListItem[] = [PROJECT_OPEN, OPEN, NO_MARK];
+
+/** The rows with chat 2 of SAGA in a state that cannot be marked as not active. */
+const NOT_MARKABLE: [string, AnyChatListItem[]][] = [
+  ["a busy chat", [{ ...PROJECT_OPEN, busy: true }, OPEN, NO_MARK]],
+  ["a chat in Other chats", [OPEN, { ...PROJECT_OPEN, status: undefined }, NO_MARK]],
+];
 
 const PROJECT_OPEN_PATH = "/?tag=SAGA&chat=2";
 
@@ -317,28 +324,25 @@ describe("Mark as not active on a chat of a project", () => {
     return pageReply([OPEN, { ...PROJECT_OPEN, status: undefined }, NO_MARK]);
   }
 
-  it("is the only item of the Chat menu", async () => {
+  it("is the last item of the Chat menu, after Rename", async () => {
     const user = userEvent.setup();
     await renderDashboard(projectDaemon(), PROJECT_OPEN_PATH);
 
     await user.click(queryChatMenu()!);
 
-    expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Mark as not active"]);
+    expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Rename", "Mark as not active"]);
   });
 
-  it.each<[string, AnyChatListItem[]]>([
-    ["a busy chat", [{ ...PROJECT_OPEN, busy: true }, OPEN, NO_MARK]],
-    ["a chat in Other chats", [OPEN, { ...PROJECT_OPEN, status: undefined }, NO_MARK]],
-  ])("shows no Chat menu on %s", async (_name, rows) => {
+  it.each(NOT_MARKABLE)("is not in the Chat menu on %s", async (_name, rows) => {
+    const user = userEvent.setup();
     await renderDashboard(projectDaemon({ "/chats": pageReply(rows) }), PROJECT_OPEN_PATH);
 
-    await frame();
+    await user.click(queryChatMenu()!);
 
-    expect(projectHeading().textContent).toBe("SAGA Remove all drafts");
-    expect(queryChatMenu()).toBeNull();
+    expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Rename"]);
   });
 
-  it("is the item of the right-click menu of the row, named with the tag", async () => {
+  it("is an item of the right-click menu of the row, named with the tag", async () => {
     const user = userEvent.setup();
     const stub = projectDaemon({ [MARK]: successReply(projectChatRecord()) });
     await renderDashboard(stub);
@@ -366,26 +370,32 @@ describe("Mark as not active on a chat of a project", () => {
     ["the keyboard", async (user: User) => {
       queryChatMenu()!.focus();
       await user.keyboard("{Enter}");
-      const item = within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Mark as not active" });
+      const menu = within(await screen.findByRole("menu"));
+      await waitFor(() => {
+        expect(document.activeElement).toBe(menu.getByRole("menuitem", { name: "Rename" }));
+      });
+      await user.keyboard("{ArrowDown}");
+      const item = menu.getByRole("menuitem", { name: "Mark as not active" });
       await waitFor(() => {
         expect(document.activeElement).toBe(item);
       });
       await user.keyboard("{Enter}");
     }],
-  ])("takes the Chat menu away after a mark with %s, moves the focus to the heading, and the menu does not come back", async (_name, markBy) => {
+  ])("leaves the focus on the Chat menu button after a mark with %s, and its menu then has only Rename", async (_name, markBy) => {
     stubAnimations();
     const user = userEvent.setup();
     const mark = heldBack();
     const stub = projectDaemon({ [MARK]: mark.reply });
     await renderDashboard(stub, PROJECT_OPEN_PATH);
     stub.replies["/chats"] = movedRows();
+    const button = queryChatMenu()!;
 
     await markBy(user);
 
     await waitFor(() => {
-      expect(queryChatMenu()).toBeNull();
+      expect(screen.queryByRole("menu")).toBeNull();
     });
-    expect(document.activeElement).toBe(projectHeading());
+    expect(document.activeElement).toBe(button);
 
     await act(async () => {
       mark.answer(successReply(projectChatRecord()));
@@ -395,11 +405,13 @@ describe("Mark as not active on a chat of a project", () => {
     });
     await frame();
 
-    expect(queryChatMenu()).toBeNull();
-    expect(document.activeElement).toBe(projectHeading());
+    expect(queryChatMenu()).toBe(button);
+    expect(document.activeElement).toBe(button);
+    await user.click(button);
+    expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Rename"]);
   });
 
-  it("keeps the Chat menu away when the chat moves past the loaded pages", async () => {
+  it("stays out of the Chat menu when the chat moves past the loaded pages", async () => {
     const user = userEvent.setup();
     const item = heldBack();
     const stub = projectDaemon({ [MARK]: successReply(projectChatRecord()) });
@@ -407,18 +419,16 @@ describe("Mark as not active on a chat of a project", () => {
     stub.replies["/chats"] = pageReply([OPEN, NO_MARK], "c1", 3, 1);
     stub.replies["/chats?after=c1"] = heldBack().reply;
     stub.replies[`${projectChatPath()}/item`] = item.reply;
+    const button = queryChatMenu()!;
 
-    await user.click(queryChatMenu()!);
+    await user.click(button);
     await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Mark as not active" }));
 
     await waitFor(() => {
       expect(stub.paths).toContain(`${projectChatPath()}/item`);
     });
     await frame();
-
-    expect(queryChatMenu()).toBeNull();
     expect(spoken()).not.toContain("Chat 2 of SAGA is in Other chats.");
-
     await act(async () => {
       item.answer(successReply({ ...PROJECT_OPEN, status: undefined }));
     });
@@ -427,8 +437,199 @@ describe("Mark as not active on a chat of a project", () => {
     });
     await frame();
 
-    expect(queryChatMenu()).toBeNull();
-    expect(document.activeElement).toBe(projectHeading());
+    expect(document.activeElement).toBe(button);
+    await user.click(button);
+    expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Rename"]);
+  });
+});
+
+describe("Rename on a chat of a project", () => {
+  const RENAME = `POST ${projectChatPath()}/title`;
+  const RENAMED = { ...PROJECT_OPEN, title: "Keep the drafts" };
+  const EVENT: FeedEvent = { kind: "project-chat", tag: "SAGA", chat: 2, state: "needs-you" };
+
+  function nameField(): Promise<HTMLInputElement> {
+    return screen.findByRole("textbox", { name: "Name" });
+  }
+
+  async function renameFromRow(user: User): Promise<void> {
+    fireEvent.contextMenu(itemLink("SAGA", 2));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename, chat 2 of SAGA" }));
+    await waitFor(async () => {
+      expect(document.activeElement).toBe(await nameField());
+    });
+  }
+
+  async function renameFromHeader(user: User): Promise<void> {
+    await user.click(queryChatMenu()!);
+    await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Rename" }));
+    await waitFor(async () => {
+      expect(document.activeElement).toBe(await nameField());
+    });
+  }
+
+  /** Reads the list again, without chat 2 of SAGA. */
+  async function removeRow(stub: ReturnType<typeof projectDaemon>): Promise<void> {
+    stub.replies["/chats"] = pageReply([OPEN, NO_MARK]);
+    await stub.send([EVENT]);
+    await waitFor(() => {
+      expect(document.querySelector('[data-chat-key="SAGA/2"]')).toBeNull();
+    });
+  }
+
+  async function expectFocusAfterCancel(user: User, element: () => HTMLElement): Promise<void> {
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(element());
+    });
+  }
+
+  it("is the first item of the right-click menu of a chat that can be marked", async () => {
+    await renderDashboard(projectDaemon());
+
+    expect(fireEvent.contextMenu(itemLink("SAGA", 2))).toBe(false);
+
+    expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Rename", "Mark as not active"]);
+  });
+
+  it.each(NOT_MARKABLE)("is the only item of the right-click menu of %s", async (_name, rows) => {
+    await renderDashboard(projectDaemon({ "/chats": pageReply(rows) }));
+
+    expect(fireEvent.contextMenu(itemLink("SAGA", 2))).toBe(false);
+
+    expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Rename"]);
+  });
+
+  it("is not in the right-click menu of a chat of a task", async () => {
+    await renderDashboard(projectDaemon());
+
+    fireEvent.contextMenu(itemLink("SAGA-3", 2));
+
+    expect(menuItemNames(await screen.findByRole("menu"))).toEqual(["Mark as not active"]);
+  });
+
+  it.each<[string, readonly AnyChatListItem[], readonly AnyChatListItem[]]>([
+    ["goes away", ROWS, NOT_MARKABLE[0]![1]],
+    ["comes", NOT_MARKABLE[0]![1], ROWS],
+  ])("closes its open right-click menu when Mark as not active %s", async (_name, before, after) => {
+    const stub = projectDaemon({ "/chats": pageReply(before) });
+    await renderDashboard(stub);
+    fireEvent.contextMenu(itemLink("SAGA", 2));
+    await screen.findByRole("menu");
+
+    stub.replies["/chats"] = pageReply(after);
+    await stub.send([EVENT]);
+
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+  });
+
+  it.each<[string, (user: User) => Promise<void>, () => HTMLElement]>([
+    ["the row", renameFromRow, () => itemLink("SAGA", 2)],
+    ["the Chat menu", renameFromHeader, () => queryChatMenu()!],
+  ])("renames from %s: the row and the header show the new title, and the focus returns", async (_name, open, opener) => {
+    stubAnimations();
+    stubScrollIntoView();
+    const user = userEvent.setup();
+    const stub = projectDaemon({ [RENAME]: successReply(projectChatRecord({ title: "Keep the drafts" })) });
+    await renderDashboard(stub, PROJECT_OPEN_PATH);
+    await open(user);
+    expect((await nameField()).value).toBe("Remove all drafts");
+    stub.replies["/chats"] = pageReply([RENAMED, OPEN, NO_MARK]);
+
+    await user.clear(await nameField());
+    await user.type(await nameField(), "Keep the drafts{Enter}");
+
+    await waitFor(() => {
+      expect(projectHeading().textContent).toBe("SAGA Keep the drafts");
+    });
+    expect(within(itemLink("SAGA", 2)).getByText("Keep the drafts")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener());
+    expect(stub.requests.filter(({ method }) => method === "POST")).toEqual([
+      { method: "POST", path: `${projectChatPath()}/title`, body: { title: "Keep the drafts", client: CHAT_CLIENT } },
+    ]);
+    await waitFor(() => {
+      expect(spoken()).toContain("Chat 2 of SAGA is renamed to Keep the drafts.");
+    });
+  });
+
+  it("scrolls the row into view after Esc, and then returns the focus to it", async () => {
+    const user = userEvent.setup();
+    await renderDashboard(projectDaemon());
+    const row = itemLink("SAGA", 2);
+    await renameFromRow(user);
+    const steps: string[] = [];
+    const scrollIntoView = stubScrollIntoView();
+    scrollIntoView.mockImplementation(() => {
+      steps.push("scroll");
+    });
+    row.addEventListener("focus", () => {
+      steps.push("focus");
+    });
+
+    await expectFocusAfterCancel(user, () => row);
+
+    expect(steps).toEqual(["scroll", "focus"]);
+    expect(scrollIntoView.mock.contexts).toEqual([row]);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("keeps the dialog and its text when the row leaves the list, and then focuses the heading of the open chat", async () => {
+    const user = userEvent.setup();
+    const stub = projectDaemon();
+    await renderDashboard(stub, TASK_OPEN_PATH);
+    await renameFromRow(user);
+    await user.keyboard("Keep");
+
+    await removeRow(stub);
+
+    expect((await nameField()).value).toBe("Keep");
+    await expectFocusAfterCancel(user, chatHeading);
+  });
+
+  it("focuses the heading when the Chat menu button that opened the dialog is gone", async () => {
+    const user = userEvent.setup();
+    const stub = projectDaemon({ [`${projectChatPath()}/item`]: missing("chat-not-found") });
+    await renderDashboard(stub, PROJECT_OPEN_PATH);
+    await renameFromHeader(user);
+
+    await removeRow(stub);
+    await waitFor(() => {
+      expect(document.querySelector('[aria-label="Chat menu"]')).toBeNull();
+    });
+
+    await expectFocusAfterCancel(user, projectHeading);
+  });
+
+  it.each<[string, string]>([
+    ["no chat is open", "/"],
+    ["the New chat view shows", "/?new=1"],
+  ])("focuses the search field when the row is gone and %s", async (_name, path) => {
+    const user = userEvent.setup();
+    const stub = projectDaemon();
+    await renderDashboard(stub, path);
+    await renameFromRow(user);
+
+    await removeRow(stub);
+
+    await expectFocusAfterCancel(user, searchField);
+  });
+
+  it("focuses the heading of the New chat view when the window becomes narrow and the list goes away", async () => {
+    const width = stubWindowWidth("wide");
+    const user = userEvent.setup();
+    await renderDashboard(projectDaemon(), "/?new=1");
+    await renameFromRow(user);
+
+    width.set("narrow");
+
+    expect(document.querySelector('[data-chat-key="SAGA/2"]')).toBeNull();
+    await expectFocusAfterCancel(user, () => screen.getByRole("heading", { level: 2, name: "New chat" }));
   });
 });
 

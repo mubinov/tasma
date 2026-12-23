@@ -11,6 +11,7 @@ import {
   chatMarkingWords,
   chatOptionFailure,
   chatOptionSavedNotice,
+  chatRenameFailureLine,
   chatRestartFailure,
   chatRestartingLine,
   chatRestartSkippedNotice,
@@ -596,5 +597,18 @@ describe("stepMoveSkippedNotice", () => {
       title: "Nothing moved",
       line: "SAGA-3 or chat 2 changed. Open the Chat menu again to see the current item.",
     });
+  });
+});
+
+describe("chatRenameFailureLine", () => {
+  const LINES: Record<FailureKind, string> = {
+    refused: "The daemon refused it, so the name did not change. Its own words are below.",
+    unanswered: "No daemon answered. If the daemon renamed the chat, the list shows the new name.",
+    address: "The daemon did not answer through the address below. Start the daemon there if it is not running.",
+    unsent: "The request did not start, so the name did not change.",
+  };
+
+  it.each(KINDS.map((kind) => ({ ...CAUSES[kind], line: LINES[kind] })))("says what the name is for $label", ({ cause, line }) => {
+    expect(chatRenameFailureLine(new WriteError(cause))).toBe(line);
   });
 });

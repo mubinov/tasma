@@ -33,6 +33,9 @@ export const BLANK_TITLE = "A task needs a title.";
 /** The same for a comment's title, which is required where its body is not. */
 export const BLANK_COMMENT_TITLE = "A comment needs a title.";
 
+/** The same for the name of a chat, which is its title. */
+export const BLANK_CHAT_NAME = "A chat needs a name.";
+
 export function isBlankTitle(title: string): boolean {
   return title.trim() === "";
 }
