@@ -36,6 +36,7 @@
   --color-scrim: var(--palette-scrim);
   --color-match: var(--palette-match);
   --color-match-current: var(--palette-match-current);
+  --color-jump: var(--palette-jump);
   --color-chart-1: var(--palette-chart-1);
   --color-chart-2: var(--palette-chart-2);
   --color-chart-3: var(--palette-chart-3);
@@ -156,6 +157,8 @@
   --animate-chats-glow: glow 1.5s ease-in-out 20;
   /* The dot of a voice recording. */
   --animate-voice-pulse: voice-pulse 1.2s ease-in-out infinite;
+  /* The fill of the line that a file view jumps to. The view removes the fill after the same 3 seconds. */
+  --animate-line-jump: line-jump 3s forwards;
 
   @keyframes ripple {
     from {
@@ -219,6 +222,16 @@
   @keyframes voice-pulse {
     50% {
       opacity: 0.25;
+    }
+  }
+
+  @keyframes line-jump {
+    60% {
+      opacity: 1;
+    }
+
+    to {
+      opacity: 0;
     }
   }
 
@@ -305,6 +318,8 @@
   /* The fills of the find matches under `text`. The current match takes the stronger one. */
   --palette-match: light-dark(#fde68a, #4f4012);
   --palette-match-current: light-dark(#f5b83d, #7d5f00);
+  /* The fill under `text` of the line that a file view jumps to. */
+  --palette-jump: light-dark(#fdf0c4, #3a3216);
 
   /*
    * Categorical fills for diagrams, in order: blue, orange, green, red,

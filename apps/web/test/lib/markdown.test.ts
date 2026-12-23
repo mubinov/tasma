@@ -13,6 +13,7 @@ import {
   remarkSoftBreaks,
   remarkTaskHeadings,
   showsUrl,
+  withMetadataBlock,
   type HeadingBase,
 } from "../../src/lib/markdown";
 
@@ -773,5 +774,25 @@ describe("the path of a file link", () => {
     rehypeFileLinks({ folder: "/work/saga" })({ children: [span, { type: "text", value: "a.md" }] });
 
     expect(span.properties.dataPath).toBeUndefined();
+  });
+});
+
+describe("withMetadataBlock", () => {
+  it.each([
+    ["---\ntitle: Cart\n---\n# Cart", "```\ntitle: Cart\n```\n# Cart"],
+    ["---\r\ntitle: Cart\r\n--- \r\n# Cart", "```\ntitle: Cart\n```\n# Cart"],
+    ["---\na: `b`\n---", "```\na: `b`\n```"],
+    ["---\n```\n`````\n---\n", "``````\n```\n`````\n``````\n"],
+    ["---\n---\ntext\n---", "```\n```\ntext\n---"],
+  ])("puts the metadata of %j into a code block", (text, expected) => {
+    expect(withMetadataBlock(text)).toBe(expected);
+  });
+
+  it.each(["---\ntitle: Cart", "\n---\ntitle: Cart\n---", "# Cart\n---", ""])("keeps %j, which has no metadata", (text) => {
+    expect(withMetadataBlock(text)).toBe(text);
+  });
+
+  it("takes metadata with more runs of backticks than a function call can have arguments", () => {
+    expect(withMetadataBlock(`---\n${"`a".repeat(150_000)}\n---`).startsWith("```\n`a")).toBe(true);
   });
 });

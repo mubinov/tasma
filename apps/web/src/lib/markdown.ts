@@ -2,6 +2,7 @@ import type { Heading, Nodes, Parents, PhrasingContent, Root, RootContent, Text 
 import type { ExtraProps } from "react-markdown";
 import type {} from "remark-parse";
 import type { Processor, Transformer } from "unified";
+import { splitLines } from "./code-text";
 import { EDITOR_SCHEMES, fileLinkPath, LINK_SCHEMES, linkKind } from "./link-kind";
 
 const MAX_TREE_DEPTH = 100;
@@ -462,4 +463,18 @@ function allowedUrl(url: string, schemes: ReadonlySet<string>): string | undefin
     (host) => URL.parse(url, `${parsed.protocol}//${host}/`)?.href === parsed.href,
   );
   return absolute ? parsed.href : undefined;
+}
+
+/** Puts the metadata at the top of a text into a code block. Markdown reads it as a line and a heading. */
+export function withMetadataBlock(text: string): string {
+  const lines = splitLines(text);
+  const end = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
+  if (end < 0 || lines[0]!.trimEnd() !== "---") {
+    return text;
+  }
+  const metadata = lines.slice(1, end);
+  const runs = metadata.join("\n").match(/`+/g) ?? [];
+  // Not a spread into `Math.max`: a text can have more runs than a call can have arguments.
+  const fence = "`".repeat(runs.reduce((length, run) => Math.max(length, run.length + 1), 3));
+  return [fence, ...metadata, fence, ...lines.slice(end + 1)].join("\n");
 }
