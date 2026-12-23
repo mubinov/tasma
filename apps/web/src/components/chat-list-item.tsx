@@ -10,7 +10,7 @@ import { chatKey, markableChat } from "../lib/chat-list-announcements";
 import { chatStateText } from "../lib/chat-messages";
 import { fullChatTime, shortChatTime } from "../lib/chat-time";
 import { NO_CONTEXT_SELECT_MARK } from "../lib/context-select";
-import { BellSlashIcon } from "../lib/icons";
+import { BellSlashIcon, CalendarDotsIcon } from "../lib/icons";
 import { matchRanges } from "../lib/match-ranges";
 import { useChatWrites } from "../lib/use-chat-writes";
 import { StateMark } from "./chat-panel";
@@ -111,6 +111,7 @@ export function MarkInactiveItem({ place, actionsRef, label }: MarkInactiveItemP
 export function ChatListItem({ item, selected, now, tabIndex, words, band }: ChatListItemProps): ReactNode {
   const { tag, title, chat, created, status } = item;
   const ofTask = "task" in item;
+  const schedule = ofTask ? undefined : item.schedule;
   const owner = ofTask ? item.task : tag;
   const place: ChatPlace = { tag, task: ofTask ? item.task : undefined, chat };
   const marking = usePendingChatInactive(place);
@@ -120,6 +121,7 @@ export function ChatListItem({ item, selected, now, tabIndex, words, band }: Cha
   const label = [
     `${owner} ${title}`,
     ofTask ? item.step : `Chat ${String(chat)}`,
+    ...(schedule === undefined ? [] : [`Scheduled task ${schedule.name}`]),
     ...(status === undefined ? [] : [chatStateText(status, now)]),
     fullChatTime(created),
   ];
@@ -172,9 +174,15 @@ export function ChatListItem({ item, selected, now, tabIndex, words, band }: Cha
                 <time dateTime={created} className="ml-auto shrink-0 text-xs text-dim">{shortChatTime(created, now)}</time>
               </span>
               <span className="mt-0.5 block truncate text-sm font-medium text-text"><Marked text={title} words={words} /></span>
-              {/* The minimum height keeps a row with no step and no mark at three lines. */}
+              {/* The minimum height keeps a row with no step, no schedule and no state at three lines. */}
               <span className="mt-0.5 flex min-h-(--text-xs--line-height) min-w-0 items-center gap-2">
                 {ofTask && <span className="min-w-0 truncate text-xs text-subtle"><Marked text={item.step} words={words} /></span>}
+                {schedule !== undefined && (
+                  <span className="flex min-w-0 items-center gap-1.5 text-xs text-subtle">
+                    <CalendarDotsIcon size={14} aria-hidden="true" className="shrink-0" />
+                    <span className="truncate">{schedule.name}</span>
+                  </span>
+                )}
                 {status !== undefined && (
                   <span className="ml-auto flex shrink-0 text-xs">
                     <StateMark status={status} now={now} />

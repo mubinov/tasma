@@ -1,6 +1,6 @@
 import type { ScheduleDay } from "@tasma/protocol";
 import { describe, expect, it } from "vitest";
-import { daysAndTimes, nextRunDay, runTime } from "../../src/lib/schedule-text";
+import { daysAndTimes, nextRunDay, pastRunTime, runTime } from "../../src/lib/schedule-text";
 
 /** An instant from a local date, so each test holds in every time zone. */
 function local(year: number, month: number, day: number, hours = 0, minutes = 0): Date {
@@ -42,6 +42,15 @@ describe("runTime", () => {
     ["yesterday across a year end", local(2026, 12, 31, 9), local(2027, 1, 1, 12).getTime(), "yesterday 09:00"],
   ])("gives %s", (_name, at, now, text) => {
     expect(runTime(at.toISOString(), now)).toBe(text);
+  });
+});
+
+describe("pastRunTime", () => {
+  it.each<[string, Date, Date, string]>([
+    ["today for a run after a clock that is late", local(2026, 12, 22), local(2026, 12, 21, 23, 59), "today 00:00"],
+    ["yesterday for a run of the day before", local(2026, 12, 21, 9), local(2026, 12, 22, 10), "yesterday 09:00"],
+  ])("gives %s", (_name, at, now, text) => {
+    expect(pastRunTime(at.toISOString(), now.getTime())).toBe(text);
   });
 });
 

@@ -1,7 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { useMutation, useQuery, useSuspenseInfiniteQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import type { AnyChatListItem, ProjectSummary, TaskEntry } from "@tasma/protocol";
+import type { AnyChatListItem, ProjectChatSchedule, ProjectSummary, TaskEntry } from "@tasma/protocol";
 import { useId, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   closeStepMoveSkipped,
@@ -27,12 +27,21 @@ import { chatKey, chatListItems, markableChat, sameChat, type OpenChat } from ".
 import { chatAgentName, isChatMissing } from "../lib/chat-messages";
 import type { FinalFocus } from "../lib/final-focus";
 import { CHAT_HEADING_MARK, focusInView } from "../lib/focus-in-view";
-import { ArrowClockwiseIcon, ArrowRightIcon, CheckCircleIcon, CircleNotchIcon, DotsThreeVerticalIcon } from "../lib/icons";
+import {
+  ArrowClockwiseIcon,
+  ArrowRightIcon,
+  CalendarDotsIcon,
+  CheckCircleIcon,
+  CircleNotchIcon,
+  DotsThreeVerticalIcon,
+} from "../lib/icons";
 import { statusMoveWrites } from "../lib/order";
+import { pastRunTime } from "../lib/schedule-text";
 import { actionStep, STEP_ACTION_MARK, stepAction, stepMove, type StepMove } from "../lib/step-action";
 import { applyPendingFrontmatter } from "../lib/task-properties";
 import { useChatStart } from "../lib/use-chat-start";
 import { useFocusLost } from "../lib/use-focus-lost";
+import { useMinute } from "../lib/use-minute";
 import { usePendingFocus } from "../lib/use-pending-focus";
 import { stepMoveFailure } from "../lib/write-failure";
 import { useNoticeStore } from "../store/notices";
@@ -187,6 +196,18 @@ function chatLine(item: AnyChatListItem): string {
   return "task" in item ? [agent, item.step, `Chat ${String(item.chat)}`].join(" · ") : agent;
 }
 
+/** Its own component, so the header does not render again each minute. */
+function ScheduleMark({ schedule }: { schedule: ProjectChatSchedule }): ReactNode {
+  const now = useMinute();
+
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5 text-subtle">
+      <CalendarDotsIcon size={14} aria-hidden="true" className="shrink-0" />
+      <span className="min-w-0 wrap-anywhere">{`Scheduled task “${schedule.name}”, ${pastRunTime(schedule.at, now)}`}</span>
+    </span>
+  );
+}
+
 function ChatSide({ open, listed, wide, headingRef, onBack }: ChatSideProps): ReactNode {
   const { client } = route.useRouteContext();
   const { task, chat } = open;
@@ -255,6 +276,7 @@ function ChatSide({ open, listed, wide, headingRef, onBack }: ChatSideProps): Re
             {item !== undefined && (
               <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                 <span className="text-subtle">{chatLine(item)}</span>
+                {!("task" in item) && item.schedule !== undefined && <ScheduleMark schedule={item.schedule} />}
                 {item.status !== undefined && <HeaderStateMark status={item.status} />}
                 {usage !== null && <ContextIndicator usage={usage} onFocusLost={focusHeading} />}
               </p>

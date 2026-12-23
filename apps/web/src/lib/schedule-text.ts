@@ -62,6 +62,11 @@ export function runTime(at: string, now: number): string {
   return `${runDay(date, now)} ${clockTime(date)}`;
 }
 
+/** The `runTime` of a run that is not in the future. The `now` of a minute clock can be earlier than the run. */
+export function pastRunTime(at: string, now: number): string {
+  return runTime(at, Math.max(now, Date.parse(at)));
+}
+
 /** The day of a run as the start of a line: "Today", "Fri 25 Dec". */
 export function nextRunDay(at: string, now: number): string {
   const day = runDay(new Date(at), now);

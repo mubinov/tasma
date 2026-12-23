@@ -7,7 +7,7 @@ import { clockTime } from "../lib/chat-time";
 import { useDocumentTitle } from "../lib/document-title";
 import { WarningIcon } from "../lib/icons";
 import { firstOrder, keepOrder, scheduleKey } from "../lib/schedule-order";
-import { daysAndTimes, nextRunDay, runTime } from "../lib/schedule-text";
+import { daysAndTimes, nextRunDay, pastRunTime } from "../lib/schedule-text";
 import { focusDropped, useFocusLost } from "../lib/use-focus-lost";
 import { useMinute } from "../lib/use-minute";
 import { usePendingFocus } from "../lib/use-pending-focus";
@@ -105,8 +105,7 @@ function LastRun({ tag, name, last, now, onFocusLost }: LastRunProps): ReactNode
   }
 
   const { at, result } = last;
-  // `now` can be up to a minute old, and a run is never later than the current time.
-  const start = `Last run ${runTime(at, Math.max(now, Date.parse(at)))}, `;
+  const start = `Last run ${pastRunTime(at, now)}, `;
 
   switch (result?.kind) {
     case undefined:
