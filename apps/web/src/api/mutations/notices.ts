@@ -1,4 +1,4 @@
-import { hashKey, useMutationState } from "@tanstack/react-query";
+import { hashKey, useMutationState, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { ProtocolError, TransportError, type Diagnostic, type SerializeErrorCode } from "@tasma/protocol";
 import { failureWords, joinFailureWords } from "../../lib/failure-words";
 import { noticeWords, reopenNotice } from "../../store/notices";
@@ -131,6 +131,23 @@ export function refusalPath(error: unknown): string | undefined {
   const cause = error instanceof WriteError ? error.cause : error;
 
   return cause instanceof ProtocolError && cause.failure.kind === "store" ? cause.failure.path : undefined;
+}
+
+/**
+ * Waits until no read under `queryKey` runs. The daemon can publish several events after one write, and the
+ * invalidation of each cancels the read that runs and starts a new one. The promise of an invalidation follows one
+ * such cancel, not two.
+ */
+export async function readsEnded(queryClient: QueryClient, queryKey: QueryKey): Promise<void> {
+  for (;;) {
+    const running = queryClient.getQueryCache().findAll({ queryKey, fetchStatus: "fetching" });
+
+    if (running.length === 0) {
+      return;
+    }
+    // A query that fetches has a promise.
+    await Promise.allSettled(running.map((query) => query.promise!));
+  }
 }
 
 /** One pending write of a domain, as a screen reads it. */

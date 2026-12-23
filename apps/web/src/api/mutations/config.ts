@@ -1,8 +1,8 @@
-import { mutationOptions, useMutationState, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { mutationOptions, useMutationState, type QueryClient } from "@tanstack/react-query";
 import type { ChatAgent, Client } from "@tasma/protocol";
 import { reopenNotice, useNoticeStore } from "../../store/notices";
 import { daemonKeys } from "../queries";
-import { refusalWords, WriteError, type WriteFailure } from "./notices";
+import { readsEnded, refusalWords, WriteError, type WriteFailure } from "./notices";
 
 export type DefaultAgentWrite = { agent: ChatAgent; failure: WriteFailure };
 
@@ -15,22 +15,6 @@ const DEFAULT_AGENT_FAILURE_KEY = "default-agent-failure";
 const CONTINUE_AFTER_LIMIT_KEY = [...daemonKeys.all, "config", "continue-after-limit"] as const;
 
 const CONTINUE_AFTER_LIMIT_FAILURE_KEY = "continue-after-limit-failure";
-
-/**
- * After the write, the daemon publishes two `config` events, and the invalidation of each cancels the read under
- * `queryKey` that runs and starts a new one. The promise of an invalidation follows one such cancel, not two.
- */
-async function readsEnded(queryClient: QueryClient, queryKey: QueryKey): Promise<void> {
-  for (;;) {
-    const running = queryClient.getQueryCache().findAll({ queryKey, fetchStatus: "fetching" });
-
-    if (running.length === 0) {
-      return;
-    }
-    // A query that fetches has a promise.
-    await Promise.allSettled(running.map((query) => query.promise!));
-  }
-}
 
 function writeFailed(key: string, error: WriteError, failure: WriteFailure): void {
   reopenNotice({ key, form: "failure", title: failure.title, line: failure.line(error), words: [refusalWords(error)] });

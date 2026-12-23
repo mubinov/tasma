@@ -105,6 +105,19 @@ const CONTINUE_AFTER_LIMIT_FAILURE_LINES: Record<FailureKind, string> = {
   unsent: DEFAULT_AGENT_FAILURE_LINES.unsent,
 };
 
+const SCHEDULE_SWITCH_FAILURE_LINES: Record<FailureKind, string> = {
+  refused: "The daemon refused the change, so nothing changed. Its own words are below.",
+  unanswered: "No daemon answered. If the daemon saved the change, the list shows it after the next read.",
+  address: "The daemon did not answer through the address below. Start the daemon there if it is not running.",
+  unsent: "The request did not start, so nothing changed.",
+};
+
+const SCHEDULE_DELETE_FAILURE_LINES: Record<FailureKind, string> = {
+  ...SCHEDULE_SWITCH_FAILURE_LINES,
+  refused: "The daemon refused the delete, so nothing changed. Its own words are below.",
+  unanswered: "No daemon answered. If the daemon deleted it, it leaves the list after the next read.",
+};
+
 function chatName({ tag, task, chat }: ChatPlace): string {
   return `chat ${String(chat)} of ${task ?? tag}`;
 }
@@ -266,6 +279,20 @@ export function continueAfterLimitFailure(on: boolean): WriteFailure {
   return {
     title: `Cannot turn ${on ? "on" : "off"} Auto-continue chats after a usage limit resets`,
     line: (error) => CONTINUE_AFTER_LIMIT_FAILURE_LINES[failureKind(error.cause)],
+  };
+}
+
+export function scheduleSwitchFailure(name: string, on: boolean): WriteFailure {
+  return {
+    title: `“${name}” was not turned ${on ? "on" : "off"}.`,
+    line: (error) => SCHEDULE_SWITCH_FAILURE_LINES[failureKind(error.cause)],
+  };
+}
+
+export function scheduleDeleteFailure(name: string): WriteFailure {
+  return {
+    title: `“${name}” was not deleted.`,
+    line: (error) => SCHEDULE_DELETE_FAILURE_LINES[failureKind(error.cause)],
   };
 }
 

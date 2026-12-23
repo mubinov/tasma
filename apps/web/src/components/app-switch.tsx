@@ -5,6 +5,8 @@ import { FIELD_HINT_CLASS } from "./control-classes";
 
 type AppSwitchProps = {
   label: string;
+  /** Leaves the label, "Saving." and the hint to a screen reader only, where the text beside the switch names it. */
+  labelHidden?: boolean;
   hint?: string;
   /** The stored value or, while a write runs, the value it writes. */
   checked: boolean;
@@ -21,7 +23,7 @@ type AppSwitchProps = {
  * UI's `disabled` takes it out of the Tab order, and focus has to stay on it.
  */
 export function AppSwitch(props: AppSwitchProps): ReactNode {
-  const { label, hint, checked, saving = false, onChange, ref } = props;
+  const { label, labelHidden = false, hint, checked, saving = false, onChange, ref } = props;
   const inputId = useId();
   const labelId = useId();
   const savingId = useId();
@@ -31,7 +33,7 @@ export function AppSwitch(props: AppSwitchProps): ReactNode {
     .join(" ");
 
   return (
-    <div className="flex min-h-6 items-start gap-2.5">
+    <div className={`flex min-h-6 gap-2.5 ${labelHidden ? "items-center" : "items-start"}`}>
       <Switch.Root
         ref={ref}
         id={inputId}
@@ -51,7 +53,7 @@ export function AppSwitch(props: AppSwitchProps): ReactNode {
           {saving && <CircleNotchIcon size={12} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
         </Switch.Thumb>
       </Switch.Root>
-      <div className="min-w-0 text-sm">
+      <div className={labelHidden ? "sr-only" : "min-w-0 text-sm"}>
         <label id={labelId} htmlFor={inputId} className="text-text">
           {label}
         </label>

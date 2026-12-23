@@ -86,6 +86,15 @@ describe("AppSwitch", () => {
     expect(control.getAttribute("aria-checked")).toBe("true");
   });
 
+  it("with labelHidden, keeps the name, the hint and Saving. for a screen reader only", () => {
+    render(<AppSwitch label={LABEL} labelHidden hint={HINT} checked saving onChange={vi.fn()} />);
+
+    expect(screen.getByRole("switch", { name: LABEL, description: `Saving. ${HINT}` })).toBeTruthy();
+    const column = screen.getByText(LABEL).parentElement!;
+    expect(column.className).toBe("sr-only");
+    expect(column.textContent).toBe(`${LABEL}Saving.${HINT}`);
+  });
+
   it("keeps the focus when saving starts and when it ends", async () => {
     const user = userEvent.setup();
     const { rerender } = render(<AppSwitch label={LABEL} checked={false} onChange={vi.fn()} />);

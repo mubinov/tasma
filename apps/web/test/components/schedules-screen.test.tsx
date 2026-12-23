@@ -60,13 +60,21 @@ function rows(): HTMLElement[] {
   return within(screen.getByRole("list", { name: "Scheduled tasks" })).getAllByRole("listitem");
 }
 
+function nameOf(row: HTMLElement): string {
+  return row.querySelector(".text-base")!.textContent;
+}
+
 function rowOf(name: string): HTMLElement {
-  return rows().find((row) => within(row).queryByText(name) !== null)!;
+  return rows().find((row) => nameOf(row) === name)!;
 }
 
 /** The names of the schedules, from the top. */
 function names(): string[] {
-  return rows().map((row) => row.querySelector(".text-base")!.textContent);
+  return rows().map(nameOf);
+}
+
+function menuButton(name: string): HTMLElement {
+  return within(rowOf(name)).getByRole("button", { name: `Menu of ${name}` });
 }
 
 function chatLink(name: string): HTMLElement {
@@ -149,9 +157,9 @@ describe("the rows", () => {
     ]);
 
     expect(rows().map((row) => row.textContent)).toEqual([
-      "Next run Today18:00Sort the issuesSHOPEvery Mon–Fri at 09:00, 18:00No run yet",
-      "Next run Tomorrow08:00Check the logSHOPEvery day at 08:00No run yet",
-      "Next run OffDraft the notesDOCSEvery Mon at 08:00No run yet",
+      "Next run Today18:00Sort the issuesSHOPEvery Mon–Fri at 09:00, 18:00No run yetSort the issuesSHOP",
+      "Next run Tomorrow08:00Check the logSHOPEvery day at 08:00No run yetCheck the logSHOP",
+      "Next run OffDraft the notesDOCSEvery Mon at 08:00No run yetDraft the notesDOCS",
     ]);
   });
 
@@ -270,7 +278,7 @@ describe("a refresh", () => {
     await feed.send([{ kind: "project", tag: "SHOP", change: "renamed", to: "STORE" }]);
 
     await waitFor(() => {
-      expect(within(rowOf("Alpha")).getByText("STORE")).toBeTruthy();
+      expect(rowOf("Alpha").textContent).toContain("AlphaSTORE");
     });
   });
 
@@ -378,17 +386,16 @@ describe("the focus after a refresh", () => {
   it.each<[string, string, Schedule[], Schedule[], string]>([
     ["the next row", "Alpha", [ALPHA, BRAVO, CARGO], [BRAVO, CARGO], "Bravo"],
     ["the row before when no row is after it", "Cargo", [ALPHA, BRAVO, CARGO], [ALPHA, BRAVO], "Bravo"],
-    ["the next row with a link", "Alpha", [ALPHA, { ...BRAVO, last: undefined }, CARGO], [{ ...BRAVO, last: undefined }, CARGO], "Cargo"],
-    ["the row before when no row after it has a link", "Bravo", [ALPHA, BRAVO, { ...CARGO, last: undefined }], [ALPHA, { ...CARGO, last: undefined }], "Alpha"],
+    ["the next row with no link", "Alpha", [ALPHA, { ...BRAVO, last: undefined }, CARGO], [{ ...BRAVO, last: undefined }, CARGO], "Bravo"],
     ["a row that stays when its neighbor leaves too", "Alpha", [ALPHA, BRAVO, CARGO], [CARGO], "Cargo"],
     ["a row that stays when the row before leaves too", "Cargo", [ALPHA, BRAVO, CARGO], [ALPHA], "Alpha"],
-  ])("goes to the link of %s", async (_name, focused, before, after, target) => {
+  ])("goes to the menu button of %s", async (_name, focused, before, after, target) => {
     const refresh = await open(before);
     chatLink(focused).focus();
 
     await refresh(after);
 
-    expect(document.activeElement).toBe(chatLink(target));
+    expect(document.activeElement).toBe(menuButton(target));
   });
 
   it("goes on from a row that has the focus itself", async () => {
@@ -397,17 +404,14 @@ describe("the focus after a refresh", () => {
 
     await refresh([BRAVO]);
 
-    expect(document.activeElement).toBe(chatLink("Bravo"));
+    expect(document.activeElement).toBe(menuButton("Bravo"));
   });
 
-  it.each<[string, Schedule[]]>([
-    ["the last row leaves", []],
-    ["no row that stays has a link", [{ ...BRAVO, last: undefined }]],
-  ])("goes to main when %s", async (_name, after) => {
-    const refresh = await open([ALPHA, ...after]);
+  it("goes to main when the last row leaves", async () => {
+    const refresh = await open([ALPHA]);
     chatLink("Alpha").focus();
 
-    await refresh(after);
+    await refresh([]);
 
     expect(document.activeElement).toBe(screen.getByRole("main"));
   });
@@ -422,7 +426,7 @@ describe("the focus after a refresh", () => {
     expect(document.activeElement).toBe(link);
   });
 
-  it("stays on the link that got it from a row that left, also when StrictMode runs the effects of the new row again", async () => {
+  it("stays on the button that got it from a row that left, also when StrictMode runs the effects of the new row again", async () => {
     const { transport, replies } = daemon([ALPHA]);
     const router = await renderWithRouter("/schedules", transport, { strict: true });
     chatLink("Alpha").focus();
@@ -430,14 +434,14 @@ describe("the focus after a refresh", () => {
     const renamed = { ...ALPHA, tag: "STORE" };
     replies["/schedules"] = successReply([renamed]);
     await readAgain(router);
-    const link = chatLink("Alpha");
-    expect(document.activeElement).toBe(link);
+    const button = menuButton("Alpha");
+    expect(document.activeElement).toBe(button);
 
     replies["/schedules"] = successReply([{ ...renamed, next: december(25, 20) }]);
     await readAgain(router);
 
     expect(rowOf("Alpha").textContent).toContain("Fri 25 Dec20:00");
-    expect(document.activeElement).toBe(link);
+    expect(document.activeElement).toBe(button);
   });
 
   it("goes to main when the Projects link goes away", async () => {

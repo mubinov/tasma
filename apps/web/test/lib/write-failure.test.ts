@@ -27,6 +27,8 @@ import {
   pageFailureLine,
   projectAddFailure,
   projectChatStartFailure,
+  scheduleDeleteFailure,
+  scheduleSwitchFailure,
   skillAgentFailure,
   skillInstallFailure,
   stepMoveFailure,
@@ -349,6 +351,35 @@ describe("continueAfterLimitFailure", () => {
 
   it("has the words of a saved change whose read failed", () => {
     expect(CONFIG_UNCHECKED_WORDS).toBe("The setting is saved, but Tasma cannot read it now.");
+  });
+});
+
+describe("the failures of a schedule write", () => {
+  const ADDRESS = "The daemon did not answer through the address below. Start the daemon there if it is not running.";
+  const UNSENT = "The request did not start, so nothing changed.";
+  const SWITCH_LINES: Record<FailureKind, string> = {
+    refused: "The daemon refused the change, so nothing changed. Its own words are below.",
+    unanswered: "No daemon answered. If the daemon saved the change, the list shows it after the next read.",
+    address: ADDRESS,
+    unsent: UNSENT,
+  };
+  const DELETE_LINES: Record<FailureKind, string> = {
+    refused: "The daemon refused the delete, so nothing changed. Its own words are below.",
+    unanswered: "No daemon answered. If the daemon deleted it, it leaves the list after the next read.",
+    address: ADDRESS,
+    unsent: UNSENT,
+  };
+  const CASES = KINDS.map((kind) => ({ ...CAUSES[kind], switched: SWITCH_LINES[kind], deleted: DELETE_LINES[kind] }));
+
+  it("name the schedule and the change in the title", () => {
+    expect(scheduleSwitchFailure("Water the plants", false).title).toBe("“Water the plants” was not turned off.");
+    expect(scheduleSwitchFailure("Water the plants", true).title).toBe("“Water the plants” was not turned on.");
+    expect(scheduleDeleteFailure("Water the plants").title).toBe("“Water the plants” was not deleted.");
+  });
+
+  it.each(CASES)("say what happened for $label", ({ cause, switched, deleted }) => {
+    expect(scheduleSwitchFailure("Water the plants", true).line(new WriteError(cause))).toBe(switched);
+    expect(scheduleDeleteFailure("Water the plants").line(new WriteError(cause))).toBe(deleted);
   });
 });
 

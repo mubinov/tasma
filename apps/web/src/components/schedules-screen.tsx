@@ -1,17 +1,30 @@
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { Menu } from "@base-ui/react/menu";
+import { useMutation, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
 import type { Schedule, ScheduleRun } from "@tasma/protocol";
 import { useId, useRef, useState, type ReactNode } from "react";
+import {
+  scheduleDeleteOptions,
+  scheduleSwitchOptions,
+  usePendingScheduleDeletes,
+  usePendingScheduleSwitches,
+} from "../api/mutations";
 import { projectsQuery, schedulesQuery } from "../api/queries";
 import { clockTime } from "../lib/chat-time";
+import { deleteScheduleWords } from "../lib/delete-words";
 import { useDocumentTitle } from "../lib/document-title";
-import { WarningIcon } from "../lib/icons";
+import type { FinalFocus } from "../lib/final-focus";
+import { DotsThreeVerticalIcon, WarningIcon } from "../lib/icons";
 import { firstOrder, keepOrder, scheduleKey } from "../lib/schedule-order";
 import { daysAndTimes, nextRunDay, pastRunTime } from "../lib/schedule-text";
 import { focusDropped, useFocusLost } from "../lib/use-focus-lost";
 import { useMinute } from "../lib/use-minute";
 import { usePendingFocus } from "../lib/use-pending-focus";
+import { scheduleDeleteFailure, scheduleSwitchFailure } from "../lib/write-failure";
 import { NAVIGATION_BY_PATH } from "../navigation";
+import { AppSwitch } from "./app-switch";
+import { ConfirmDialog } from "./confirm-dialog";
+import { MENU_ITEM_CLASS, POPUP_CLASS, POSITIONER_CLASS } from "./control-classes";
 import { Diagnostics } from "./diagnostics";
 import { Tag } from "./tag";
 import { TopRow, TopRowTitle } from "./top-row";
@@ -38,42 +51,56 @@ function useScheduleOrder(schedules: readonly Schedule[], fetching: boolean): Sc
   return rows;
 }
 
-/**
- * Returns what to call with a row when it, or its chat link, leaves the page
- * with the focus. A row that stays takes the focus. For a row that leaves, the
- * focus goes to the nearest chat link after it, else before it, else to `<main>`.
- */
-function useRowFocusLost(): (row: HTMLLIElement) => void {
-  const moveFocus = usePendingFocus();
+/** Where a row is in the list. It stays known after the row left. */
+type RowPlace = {
+  main: HTMLElement;
+  key: string;
+  /** The keys of the rows before it. */
+  before: string[];
+};
 
-  return (row) => {
-    // Read before the row leaves its list. The other rows that leave are still unknown.
-    const list = row.parentElement!;
-    const main = row.closest("main");
-    const siblings = [...list.children];
-    const before = siblings.slice(0, siblings.indexOf(row));
-
-    moveFocus(() => {
-      if (!focusDropped()) {
-        return;
-      }
-
-      if (row.isConnected) {
-        row.focus();
-        return;
-      }
-
-      const rows = list.isConnected ? [...list.children] : [];
-      const place = rows.findLastIndex((one) => before.includes(one)) + 1;
-      const link = [...rows.slice(place), ...rows.slice(0, place).reverse()]
-        .map((one) => one.querySelector("a"))
-        .find((one) => one !== null);
-      (link ?? main)?.focus();
-    });
-  };
+/** The rows on the page, from the top. A row with a pending delete is not among them. */
+function rowsIn(main: HTMLElement): HTMLElement[] {
+  return [...main.querySelectorAll<HTMLElement>("li[data-schedule]")];
 }
 
-type FocusLost = { onFocusLost: (row: HTMLLIElement) => void };
+function keyOf(row: HTMLElement): string {
+  return row.dataset.schedule!;
+}
+
+function placeOfRow(row: HTMLElement): RowPlace {
+  const main = row.closest("main")!;
+  const rows = rowsIn(main);
+
+  return { main, key: keyOf(row), before: rows.slice(0, rows.indexOf(row)).map(keyOf) };
+}
+
+/** The row of the place, if the list still shows it. */
+function rowAt({ main, key }: RowPlace): HTMLElement | undefined {
+  return rowsIn(main).find((row) => keyOf(row) === key);
+}
+
+function focusMenuButton(row: HTMLElement): void {
+  row.querySelector<HTMLElement>("[aria-haspopup='menu']")!.focus();
+}
+
+/** Focuses the menu button of the row after the place, else of the row before it, else `<main>`. */
+function focusBeside({ main, key, before }: RowPlace): void {
+  const rows = rowsIn(main).filter((row) => keyOf(row) !== key);
+  const next = rows.findLastIndex((row) => before.includes(keyOf(row))) + 1;
+  const row = rows[next] ?? rows[next - 1];
+
+  if (row === undefined) {
+    main.focus();
+  } else {
+    focusMenuButton(row);
+  }
+}
+
+type FocusLost = {
+  /** Called with a row when it, or its chat link, leaves the page with the focus. */
+  onFocusLost: (row: HTMLLIElement) => void;
+};
 
 type ChatLinkProps = FocusLost & { tag: string; name: string; chat: number };
 
@@ -133,13 +160,55 @@ function LastRun({ tag, name, last, now, onFocusLost }: LastRunProps): ReactNode
   }
 }
 
-type ScheduleRowProps = FocusLost & { schedule: Schedule; now: number };
+type ScheduleMenuProps = {
+  name: string;
+  describedBy: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onDelete: () => void;
+};
 
-function ScheduleRow({ schedule, now, onFocusLost }: ScheduleRowProps): ReactNode {
-  const { tag, name, next, last } = schedule;
+function ScheduleMenu({ name, describedBy, open, onOpenChange, onDelete }: ScheduleMenuProps): ReactNode {
+  return (
+    <Menu.Root highlightItemOnHover={false} open={open} onOpenChange={onOpenChange}>
+      <Menu.Trigger
+        aria-label={`Menu of ${name}`}
+        aria-describedby={describedBy}
+        className="inline-flex size-8 items-center justify-center rounded-control border border-transparent text-subtle hover:border-line hover:text-text data-[popup-open]:border-graphic data-[popup-open]:text-text"
+      >
+        <DotsThreeVerticalIcon size={18} aria-hidden="true" />
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner align="end" sideOffset={4} className={POSITIONER_CLASS}>
+          <Menu.Popup className={`min-w-36 ${POPUP_CLASS}`}>
+            <Menu.Item onClick={onDelete} className={MENU_ITEM_CLASS}>
+              Delete
+            </Menu.Item>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+type ScheduleRowProps = FocusLost & {
+  schedule: Schedule;
+  /** The value that a pending switch write sends. */
+  pendingOn: boolean | undefined;
+  now: number;
+  onSwitch: (on: boolean) => void;
+  onDelete: (row: HTMLLIElement) => void;
+};
+
+function ScheduleRow({ schedule, pendingOn, now, onSwitch, onDelete, onFocusLost }: ScheduleRowProps): ReactNode {
+  const { tag, name, enabled, last } = schedule;
+  // The daemon alone knows the next run of a schedule that is turned on.
+  const next = pendingOn === false ? undefined : schedule.next;
   const ref = useRef<HTMLLIElement>(null);
+  const tagId = useId();
+  const [menuOpen, setMenuOpen] = useState(false);
 
-  useFocusLost(ref, onFocusLost);
+  useFocusLost(ref, onFocusLost, menuOpen);
 
   const label = <span className="sr-only">{"Next run "}</span>;
 
@@ -147,7 +216,8 @@ function ScheduleRow({ schedule, now, onFocusLost }: ScheduleRowProps): ReactNod
     <li
       ref={ref}
       tabIndex={-1}
-      className="relative grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-5 px-4 py-3.5 text-sm"
+      data-schedule={scheduleKey(schedule)}
+      className="relative grid grid-cols-[6.5rem_minmax(0,1fr)_5.25rem] items-start gap-x-5 px-4 py-3.5 text-sm"
     >
       <div>
         {next === undefined
@@ -170,12 +240,33 @@ function ScheduleRow({ schedule, now, onFocusLost }: ScheduleRowProps): ReactNod
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="font-chrome text-base font-medium wrap-anywhere">{name}</span>
-          <Tag>{tag}</Tag>
+          <span id={tagId} className="inline-flex">
+            <Tag>{tag}</Tag>
+          </span>
         </div>
         <p className="mt-0.5 text-subtle">{daysAndTimes(schedule)}</p>
         <p className="mt-0.5 text-dim wrap-anywhere">
           <LastRun tag={tag} name={name} last={last} now={now} onFocusLost={onFocusLost} />
         </p>
+      </div>
+      <div className="flex items-center justify-end gap-2">
+        <AppSwitch
+          label={name}
+          labelHidden
+          hint={tag}
+          checked={pendingOn ?? enabled}
+          saving={pendingOn !== undefined}
+          onChange={onSwitch}
+        />
+        <ScheduleMenu
+          name={name}
+          describedBy={tagId}
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          onDelete={() => {
+            onDelete(ref.current!);
+          }}
+        />
       </div>
     </li>
   );
@@ -199,17 +290,71 @@ function NoProjects(): ReactNode {
   );
 }
 
+/** The delete dialog. A closed one keeps its schedule, so its words stay while it closes. */
+type DeleteAsk = Pick<Schedule, "tag" | "id" | "name"> & { open: boolean; place: RowPlace };
+
 export function SchedulesScreen(): ReactNode {
   const { label: title } = NAVIGATION_BY_PATH["/schedules"];
-  const { client } = route.useRouteContext();
+  const { client, queryClient } = route.useRouteContext();
   const { data: { data: schedules, diagnostics }, isFetching } = useSuspenseQuery(schedulesQuery(client));
   const { data: { data: projects } } = useSuspenseQuery(projectsQuery(client));
-  const rows = useScheduleOrder(schedules, isFetching);
-  const onFocusLost = useRowFocusLost();
+  const { mutate: sendSwitch } = useMutation(scheduleSwitchOptions(queryClient, client));
+  const { mutate: sendDelete } = useMutation(scheduleDeleteOptions(queryClient, client));
+  const switches = usePendingScheduleSwitches();
+  const deletes = usePendingScheduleDeletes();
+  const ordered = useScheduleOrder(schedules, isFetching);
+  const rows = ordered.filter((schedule) => !deletes.has(scheduleKey(schedule)));
+  const [deleteAsk, setDeleteAsk] = useState<DeleteAsk | null>(null);
+  // The screen moves the focus itself: the row can leave while the dialog is open.
+  const deleteFocusRef = useRef<FinalFocus>("keep");
+  const moveFocus = usePendingFocus();
   const now = useMinute();
   const headingId = useId();
 
   useDocumentTitle(title);
+
+  function rowFocusLost(row: HTMLLIElement): void {
+    // Read before the row leaves its list. The other rows that leave are still unknown.
+    const place = placeOfRow(row);
+
+    moveFocus(() => {
+      if (!focusDropped()) {
+        return;
+      }
+
+      if (row.isConnected) {
+        row.focus();
+      } else {
+        focusBeside(place);
+      }
+    });
+  }
+
+  function cancelDelete(ask: DeleteAsk): void {
+    setDeleteAsk({ ...ask, open: false });
+    moveFocus(() => {
+      const row = rowAt(ask.place);
+
+      if (row === undefined) {
+        focusBeside(ask.place);
+      } else {
+        focusMenuButton(row);
+      }
+    });
+  }
+
+  function confirmDelete(ask: DeleteAsk): void {
+    const { tag, id, name } = ask;
+    // Read before the delete is sent, because the pending delete hides the row.
+    const row = rowAt(ask.place);
+    const place = row === undefined ? ask.place : placeOfRow(row);
+
+    setDeleteAsk({ ...ask, open: false });
+    moveFocus(() => {
+      focusBeside(place);
+    });
+    sendDelete({ tag, id, name, failure: scheduleDeleteFailure(name) });
+  }
 
   return (
     <>
@@ -225,15 +370,46 @@ export function SchedulesScreen(): ReactNode {
             aria-labelledby={headingId}
             className="divide-y divide-line rounded-card border border-line bg-surface"
           >
-            {rows.map((schedule) => (
-              <ScheduleRow key={scheduleKey(schedule)} schedule={schedule} now={now} onFocusLost={onFocusLost} />
-            ))}
+            {rows.map((schedule) => {
+              const { tag, id, name } = schedule;
+              const key = scheduleKey(schedule);
+
+              return (
+                <ScheduleRow
+                  key={key}
+                  schedule={schedule}
+                  pendingOn={switches.get(key)}
+                  now={now}
+                  onSwitch={(on) => {
+                    sendSwitch({ tag, id, name, on, failure: scheduleSwitchFailure(name, on) });
+                  }}
+                  onDelete={(row) => {
+                    setDeleteAsk({ tag, id, name, open: true, place: placeOfRow(row) });
+                  }}
+                  onFocusLost={rowFocusLost}
+                />
+              );
+            })}
           </ul>
         </div>
       )}
       {rows.length === 0 && projects.length === 0 && <NoProjects />}
       {rows.length === 0 && projects.length > 0 && diagnostics.length === 0 && (
         <p className={EMPTY_CLASS}>No scheduled tasks yet.</p>
+      )}
+      {deleteAsk !== null && (
+        <ConfirmDialog
+          open={deleteAsk.open}
+          {...deleteScheduleWords(deleteAsk.name)}
+          confirmLabel="Delete"
+          onCancel={() => {
+            cancelDelete(deleteAsk);
+          }}
+          onConfirm={() => {
+            confirmDelete(deleteAsk);
+          }}
+          finalFocus={deleteFocusRef}
+        />
       )}
     </>
   );
