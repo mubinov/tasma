@@ -2,7 +2,7 @@ import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-quer
 import { getRouteApi } from "@tanstack/react-router";
 import type { AnyChatListItem } from "@tasma/protocol";
 import { useDeferredValue, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
-import { chatListQuery, projectsQuery } from "../api/queries";
+import { chatListQuery, chatPlaceText, projectsQuery, type ChatPlace } from "../api/queries";
 import {
   chatKey,
   chatListAnnouncements,
@@ -12,20 +12,23 @@ import {
   resultCountWords,
   sameChat,
   type KnownChats,
-  type OpenChat,
 } from "../lib/chat-list-announcements";
 import { useDocumentTitle } from "../lib/document-title";
-import { focusInView } from "../lib/focus-in-view";
+import { activeTab, focusInView, focusTab } from "../lib/focus-in-view";
+import { mainChatOf, openChatOf } from "../lib/main-chat";
 import { sayStartedWords } from "../lib/started-chat";
 import { FILTER_FAILURE_TEXT, filterKey, useChatFilter } from "../lib/use-chat-filter";
+import { focusDropped } from "../lib/use-focus-lost";
 import { usePendingFocus } from "../lib/use-pending-focus";
 import { useWide } from "../lib/use-wide";
 import { useNoticeStore } from "../store/notices";
+import { useSidePanel, useSidePanelStore } from "../store/side-panel";
 import { useUiStore, type ChatStartWatch } from "../store/ui";
 import { ChatList } from "./chat-list";
 import { DashboardChat } from "./dashboard-chat";
 import { NAVIGATION_BY_PATH } from "../navigation";
 import { ScreenHeading } from "./screen-heading";
+import { SidePanel } from "./side-panel";
 
 const route = getRouteApi("/");
 
@@ -35,11 +38,9 @@ function announce(words: string): void {
   useNoticeStore.getState().announce(words);
 }
 
-function openChatOf(task: string | undefined, tag: string | undefined, chat: string | undefined): OpenChat | undefined {
-  if (task !== undefined && chat !== undefined) {
-    return { task, chat: Number(chat) };
-  }
-  return tag !== undefined && chat !== undefined ? { tag, chat: Number(chat) } : undefined;
+/** Undefined while the main chat has no tabs. */
+function panelOpenNow(main: ChatPlace): boolean | undefined {
+  return useSidePanelStore.getState().panels.get(chatPlaceText(main))?.open;
 }
 
 /** A chat of the project of the start that the list did not know at Send. It cannot be told from the new chat. */
@@ -55,7 +56,7 @@ export function DashboardScreen(): ReactNode {
   const { client } = route.useRouteContext();
   const search = route.useSearch();
   const { project, q, task, tag, chat, new: newMark } = search;
-  const open = openChatOf(task, tag, chat);
+  const open = openChatOf(search);
   const openKey = open === undefined ? undefined : chatKey(open);
   const newChat = newMark === "1";
   const { data: { data: projects } } = useSuspenseQuery(projectsQuery(client));
@@ -65,6 +66,10 @@ export function DashboardScreen(): ReactNode {
   const { data, dataUpdatedAt } = useSuspenseInfiniteQuery(chatListQuery(client, applied));
   const wide = useWide();
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const main = mainChatOf(search);
+  const panel = useSidePanel(main);
+  const panelRef = useRef<HTMLElement>(null);
+  const showPanelRef = useRef<HTMLButtonElement>(null);
   const pendingFocus = usePendingFocus();
   const lastResultRef = useRef<{ key: string; items: readonly AnyChatListItem[]; known: KnownChats } | null>(null);
   // The chat that "Chats" closed, for the one mount of the list that follows.
@@ -151,6 +156,20 @@ export function DashboardScreen(): ReactNode {
 
   useDocumentTitle(TITLE);
 
+  // `from` is the main chat of the control that left. When the address moved to another chat, the state of `from` did
+  // not change, so each of the two gives the heading.
+  function focusAfterPanel(from: ChatPlace): void {
+    focusInView(panelOpenNow(from) === false ? showPanelRef.current : headingRef.current);
+  }
+
+  function focusAfterShowButton(from: ChatPlace): void {
+    if (panelOpenNow(from) === true) {
+      focusTab(activeTab(panelRef.current!));
+    } else {
+      focusInView(headingRef.current);
+    }
+  }
+
   const showList = wide || (open === undefined && !newChat);
   const showChat = wide || open !== undefined || newChat;
 
@@ -180,19 +199,59 @@ export function DashboardScreen(): ReactNode {
         />
       )}
       {showChat && (
-        <DashboardChat
-          filter={applied}
-          open={open}
-          newChat={newChat}
-          filterProject={requested.project}
-          projects={projects}
-          wide={wide}
-          headingRef={headingRef}
-          onBack={() => {
-            setReturnKey(openKey ?? NEW_CHAT_KEY);
-          }}
-          onStart={watchStart}
-        />
+        <div className="flex min-w-0 flex-1">
+          <DashboardChat
+            filter={applied}
+            open={open}
+            newChat={newChat}
+            filterProject={requested.project}
+            projects={projects}
+            wide={wide}
+            headingRef={headingRef}
+            showPanel={main === undefined || panel?.open !== false
+              ? null
+              : {
+                  buttonRef: showPanelRef,
+                  onShow: () => {
+                    pendingFocus(() => {
+                      focusAfterShowButton(main);
+                    });
+                    useSidePanelStore.getState().showPanel(main);
+                  },
+                  onFocusLost: () => {
+                    pendingFocus(() => {
+                      if (focusDropped()) {
+                        focusAfterShowButton(main);
+                      }
+                    });
+                  },
+                }}
+            onBack={() => {
+              setReturnKey(openKey ?? NEW_CHAT_KEY);
+            }}
+            onStart={watchStart}
+          />
+          {main !== undefined && panel?.open === true && (
+            <SidePanel
+              key={chatPlaceText(main)}
+              main={main}
+              panel={panel}
+              panelRef={panelRef}
+              onLeave={() => {
+                pendingFocus(() => {
+                  focusAfterPanel(main);
+                });
+              }}
+              onFocusLost={() => {
+                pendingFocus(() => {
+                  if (focusDropped()) {
+                    focusAfterPanel(main);
+                  }
+                });
+              }}
+            />
+          )}
+        </div>
       )}
     </div>
   );

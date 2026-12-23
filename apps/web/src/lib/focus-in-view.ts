@@ -47,6 +47,22 @@ export function focusChatHeading(): void {
   focusInView(document.querySelector<HTMLElement>(CHAT_HEADING_SELECTOR));
 }
 
+/** The active tab of the side panel. */
+export function activeTab(panel: HTMLElement): HTMLElement {
+  return panel.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!;
+}
+
+/**
+ * Focuses a tab after a commit that changes the tabs. Base UI numbers the tabs
+ * in an update that follows the commit, and a tab that takes the focus before
+ * it gives the tab stop of the list to a wrong number.
+ */
+export function focusTab(tab: HTMLElement): void {
+  queueMicrotask(() => {
+    focusInView(tab);
+  });
+}
+
 /** Inside the window, with no other element, such as a sticky bar, over its corners. */
 function showsWhole(element: HTMLElement): boolean {
   const { left, top, right, bottom } = element.getBoundingClientRect();

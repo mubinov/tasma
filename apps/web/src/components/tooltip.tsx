@@ -6,6 +6,8 @@ import { POSITIONER_CLASS } from "./control-classes";
 type TooltipProps = {
   children: ReactElement;
   content: ReactNode;
+  /** The side of the trigger. A trigger with the height of the window has no room below it. */
+  side?: "bottom" | "right";
   /** Asked at each open. False keeps the tooltip closed. */
   canOpen?: () => boolean;
   /**
@@ -17,11 +19,11 @@ type TooltipProps = {
 };
 
 /**
- * Shows `content` below its trigger on pointer hover and on keyboard focus. The
+ * Shows `content` beside its trigger on pointer hover and on keyboard focus. The
  * content is visual only and no screen reader reads it, so each trigger must
  * have its own accessible name.
  */
-export function Tooltip({ children, content, canOpen, pressable }: TooltipProps): ReactNode {
+export function Tooltip({ children, content, side = "bottom", canOpen, pressable }: TooltipProps): ReactNode {
   const [open, setOpen] = useState(false);
   const [held, setHeld] = useState(false);
   const actionsRef = useRef<BaseTooltip.Root.Actions>(null);
@@ -71,7 +73,7 @@ export function Tooltip({ children, content, canOpen, pressable }: TooltipProps)
             })}
       />
       <BaseTooltip.Portal>
-        <BaseTooltip.Positioner side="bottom" align="start" sideOffset={8} className={POSITIONER_CLASS}>
+        <BaseTooltip.Positioner side={side} align={side === "right" ? "center" : "start"} sideOffset={8} className={POSITIONER_CLASS}>
           <BaseTooltip.Popup
             // A press on the content keeps the focus on the trigger, so a held tooltip stays.
             onMouseDown={pressable === undefined

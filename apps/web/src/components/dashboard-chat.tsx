@@ -34,6 +34,7 @@ import {
   CheckCircleIcon,
   CircleNotchIcon,
   DotsThreeVerticalIcon,
+  SidebarSimpleIcon,
 } from "../lib/icons";
 import { statusMoveWrites } from "../lib/order";
 import { pastRunTime } from "../lib/schedule-text";
@@ -59,6 +60,13 @@ const route = getRouteApi("/");
 
 const CHAT_MENU_CLASS = `shrink-0 ${ICON_BUTTON_CLASS} aria-disabled:hover:border-line aria-disabled:hover:text-dim`;
 
+type ShowPanel = {
+  buttonRef: RefObject<HTMLButtonElement | null>;
+  onShow: () => void;
+  /** Called when the button leaves with the focus. */
+  onFocusLost: () => void;
+};
+
 type DashboardChatProps = {
   /** The filter of the list on the screen. */
   filter: ChatFilter;
@@ -70,6 +78,8 @@ type DashboardChatProps = {
   projects: readonly ProjectSummary[];
   wide: boolean;
   headingRef: RefObject<HTMLHeadingElement | null>;
+  /** "Show side panel", or null when the open chat has no hidden panel. */
+  showPanel: ShowPanel | null;
   /** Called when "Chats" closes the chat or the New chat view. */
   onBack: () => void;
   /** Called at Send of the New chat view. */
@@ -78,7 +88,7 @@ type DashboardChatProps = {
 
 /** The chat side of the dashboard: the New chat view, the open chat, or a short text. */
 export function DashboardChat(
-  { filter, open, newChat, filterProject, projects, wide, headingRef, onBack, onStart }: DashboardChatProps,
+  { filter, open, newChat, filterProject, projects, wide, headingRef, showPanel, onBack, onStart }: DashboardChatProps,
 ): ReactNode {
   const { client } = route.useRouteContext();
   const { data } = useSuspenseInfiniteQuery(chatListQuery(client, filter));
@@ -111,6 +121,7 @@ export function DashboardChat(
       listed={items.find((item) => sameChat(item, open))}
       wide={wide}
       headingRef={headingRef}
+      showPanel={showPanel}
       onBack={onBack}
     />
   );
@@ -184,7 +195,7 @@ type RestartAsk = { tag: string; id: string; step: string; chat: number; open: b
 /** The log state of the transcript of the chat of `key`. */
 type ChatLog = { key: string; busy: boolean; threadShown: boolean; usage: ChatUsage | null };
 
-type ChatSideProps = Pick<DashboardChatProps, "wide" | "headingRef" | "onBack"> & {
+type ChatSideProps = Pick<DashboardChatProps, "wide" | "headingRef" | "showPanel" | "onBack"> & {
   open: OpenChat;
   /** The item of the open chat in the loaded pages. */
   listed: AnyChatListItem | undefined;
@@ -208,7 +219,7 @@ function ScheduleMark({ schedule }: { schedule: ProjectChatSchedule }): ReactNod
   );
 }
 
-function ChatSide({ open, listed, wide, headingRef, onBack }: ChatSideProps): ReactNode {
+function ChatSide({ open, listed, wide, headingRef, showPanel, onBack }: ChatSideProps): ReactNode {
   const { client } = route.useRouteContext();
   const { task, chat } = open;
   const tag = open.task === undefined ? open.tag : tagOf(open.task);
@@ -312,6 +323,7 @@ function ChatSide({ open, listed, wide, headingRef, onBack }: ChatSideProps): Re
                   onFocusLost={menuFocusLost}
                 />
               )}
+          {showPanel !== null && <ShowPanelButton {...showPanel} />}
         </div>
       </div>
       <ChatBody
@@ -565,6 +577,24 @@ function ChatRestartDialog({ ask, finalFocus, onClose }: ChatRestartDialogProps)
       }}
       finalFocus={finalFocus}
     />
+  );
+}
+
+function ShowPanelButton({ buttonRef, onShow, onFocusLost }: ShowPanel): ReactNode {
+  useFocusLost(buttonRef, onFocusLost);
+
+  return (
+    <Tooltip content="Show side panel">
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-label="Show side panel"
+        onClick={onShow}
+        className={`shrink-0 ${ICON_BUTTON_CLASS}`}
+      >
+        <SidebarSimpleIcon size={16} aria-hidden="true" className="-scale-x-100" />
+      </button>
+    </Tooltip>
   );
 }
 

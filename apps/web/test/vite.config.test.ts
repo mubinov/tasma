@@ -120,8 +120,8 @@ describe("the built bundle", () => {
     expect(js).toMatch(/]\s*===\s*Symbol\.for\((["'`])react\.memo_cache_sentinel\1\)/);
   });
 
-  it("prints no warning for the component the compiler skips on purpose", () => {
-    expect(loggerWarnings.filter((message) => message.includes("IncompatibleLibrary"))).toEqual([]);
+  it("skips no component in the React Compiler except the expected ones", () => {
+    expect(loggerWarnings.filter((message) => message.includes("react-compiler("))).toEqual([]);
   });
 
   it("keeps the find highlight rules and writes no warning to the console", () => {
