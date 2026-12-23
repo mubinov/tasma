@@ -155,7 +155,7 @@ describe("the open chat of a project", () => {
     });
     expect(projectHeading().textContent).toBe("SAGA Remove all drafts");
     expect(projectHeading().firstElementChild?.className).toContain("wrap-anywhere");
-    expect(projectHeading().nextElementSibling?.textContent).toBe("Claude · Chat 2Needs you");
+    expect(projectHeading().nextElementSibling?.textContent).toBe("ClaudeNeeds you");
     await user.click(queryChatMenu()!);
     await screen.findByRole("menu");
     expectNoTaskControls();
@@ -209,7 +209,7 @@ describe("the open chat of a project", () => {
     await waitFor(() => {
       expect(projectHeading().textContent).toBe("SAGA Plan the cache");
     });
-    expect(projectHeading().nextElementSibling?.textContent).toBe("Claude · Chat 9Failed");
+    expect(projectHeading().nextElementSibling?.textContent).toBe("ClaudeFailed");
     expect(itemLinks().some((link) => link.hasAttribute("aria-current"))).toBe(false);
     expect(pathsBeforeFeed(stub.paths).filter((path) => path === "/projects/SAGA/chats/9/item")).toHaveLength(1);
   });
@@ -284,7 +284,7 @@ describe("the context indicator of a chat of a project", () => {
 
     expect(await screen.findByRole("log")).toBeTruthy();
     expect(screen.queryByRole("button", INDICATOR)).toBeNull();
-    expect(stateLine().textContent).toBe("Claude · Chat 2Needs you");
+    expect(stateLine().textContent).toBe("ClaudeNeeds you");
   });
 
   it("moves the focus to the heading when a focused indicator goes away on a reset", async () => {

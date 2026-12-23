@@ -182,7 +182,9 @@ type ChatSideProps = Pick<DashboardChatProps, "wide" | "headingRef" | "onBack"> 
 };
 
 function chatLine(item: AnyChatListItem): string {
-  return [chatAgentName(item.agent), ...("task" in item ? [item.step] : []), `Chat ${String(item.chat)}`].join(" · ");
+  const agent = chatAgentName(item.agent);
+
+  return "task" in item ? [agent, item.step, `Chat ${String(item.chat)}`].join(" · ") : agent;
 }
 
 function ChatSide({ open, listed, wide, headingRef, onBack }: ChatSideProps): ReactNode {
