@@ -1,36 +1,40 @@
 import { act } from "@testing-library/react";
 import { beforeEach, vi } from "vitest";
 
-const WIDE_QUERY = "(min-width: 64rem)";
+const MIN_WIDTH = /^\(min-width: calc\((\d+)rem \+ (\d+)px\)\)$/;
+
+const DEFAULT_WIDTH = 1680;
 
 /**
- * Replaces matchMedia with one that answers the width query of the dashboard
- * alone, and returns a setter that changes the width and tells the listeners.
- * jsdom has no matchMedia.
+ * Replaces matchMedia with one that answers the width queries of the Chats
+ * screen alone, and returns a setter that changes the width in px and tells the
+ * listeners. jsdom has no matchMedia.
  */
-export function stubWindowWidth(initial: "wide" | "narrow") {
-  let wide = initial === "wide";
+export function stubWindowWidth(initial: number) {
+  let width = initial;
   const listeners = new Set<() => void>();
 
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    media,
-    get matches() {
-      return media === WIDE_QUERY && wide;
-    },
-    addEventListener(_type: string, listener: () => void) {
-      if (media === WIDE_QUERY) {
+  vi.stubGlobal("matchMedia", (media: string) => {
+    const limit = MIN_WIDTH.exec(media);
+
+    return {
+      media,
+      get matches() {
+        return limit !== null && width >= Number(limit[1]) * 16 + Number(limit[2]);
+      },
+      addEventListener(_type: string, listener: () => void) {
         listeners.add(listener);
-      }
-    },
-    removeEventListener(_type: string, listener: () => void) {
-      listeners.delete(listener);
-    },
-  }));
+      },
+      removeEventListener(_type: string, listener: () => void) {
+        listeners.delete(listener);
+      },
+    };
+  });
 
   return {
-    set(next: "wide" | "narrow") {
+    set(next: number) {
       act(() => {
-        wide = next === "wide";
+        width = next;
         for (const listener of listeners) {
           listener();
         }
@@ -41,5 +45,5 @@ export function stubWindowWidth(initial: "wide" | "narrow") {
 
 // Many test files unstub all globals after each test, so the default is set again before each.
 beforeEach(() => {
-  stubWindowWidth("wide");
+  stubWindowWidth(DEFAULT_WIDTH);
 });

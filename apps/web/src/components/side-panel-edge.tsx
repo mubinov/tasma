@@ -1,12 +1,10 @@
 import { Menu } from "@base-ui/react/menu";
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { MAIN_CHAT_MIN_WIDTH, PANEL_MIN_WIDTH } from "../lib/chats-layout";
 import { useFocusLost } from "../lib/use-focus-lost";
 import { useSidePanelStore } from "../store/side-panel";
 import { MENU_ITEM_CLASS, POPUP_CLASS, POSITIONER_CLASS } from "./control-classes";
 import { Tooltip } from "./tooltip";
-
-export const PANEL_MIN_WIDTH = 360;
-export const MAIN_CHAT_MIN_WIDTH = 400;
 
 const KEY_STEP = 16;
 /** A pointer that moves less than this makes a click. */

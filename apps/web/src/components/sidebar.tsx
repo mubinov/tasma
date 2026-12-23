@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 import type { AgentState } from "@tasma/protocol";
 import type { ReactNode } from "react";
 import { SidebarSimpleIcon } from "../lib/icons";
@@ -74,8 +74,10 @@ function SidebarLink({ entry, collapsed, signal }: SidebarLinkProps): ReactNode 
 }
 
 export function Sidebar(): ReactNode {
-  const collapsed = useUiStore((state) => state.sidebarCollapsed);
+  const collapsed = useUiStore((state) => state.sidebarCollapsed || state.autoShrink === "shrunk");
   const setCollapsed = useUiStore((state) => state.setSidebarCollapsed);
+  const setAutoShrink = useUiStore((state) => state.setAutoShrink);
+  const onChats = useRouterState({ select: ({ matches }) => matches.some((match) => match.routeId === "/") });
   const signal = useAgentSignal();
 
   return (
@@ -117,7 +119,13 @@ export function Sidebar(): ReactNode {
               aria-expanded={!collapsed}
               aria-controls={SIDEBAR_ID}
               aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              onClick={() => setCollapsed(!collapsed)}
+              onClick={() => {
+                setCollapsed(!collapsed);
+                // On another screen it would stop the shrink of the next visit of Chats.
+                if (collapsed && onChats) {
+                  setAutoShrink("stopped");
+                }
+              }}
               className={`${ROW_CLASS} ${IDLE_TEXT_CLASS}`}
             >
               <span className={ICON_BOX_CLASS}>

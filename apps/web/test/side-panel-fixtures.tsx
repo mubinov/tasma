@@ -1,5 +1,6 @@
 import { act, screen, within } from "@testing-library/react";
 import { useEffect, useRef, type ReactNode } from "react";
+import { onTestFinished } from "vitest";
 import type { ChatPlace } from "../src/api/queries";
 import type { PanelContentProps } from "../src/components/side-panel-kinds";
 import { openInSidePanel } from "../src/lib/open-in-side-panel";
@@ -76,4 +77,21 @@ export function edge(): HTMLElement {
 export function setWidths(widths: { panel: number; container: number }): void {
   Object.defineProperty(panel(), "offsetWidth", { configurable: true, get: () => widths.panel });
   Object.defineProperty(panel().parentElement!, "offsetWidth", { configurable: true, get: () => widths.container });
+}
+
+/** jsdom gives the focus to an element that is `inert`, and a browser does not. */
+export function stubInert(): void {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "focus")!;
+  const focus = descriptor.value as (this: HTMLElement, options?: FocusOptions) => void;
+  Object.defineProperty(HTMLElement.prototype, "focus", {
+    ...descriptor,
+    value(this: HTMLElement, options?: FocusOptions) {
+      if (this.closest("[inert]") === null) {
+        focus.call(this, options);
+      }
+    },
+  });
+  onTestFinished(() => {
+    Object.defineProperty(HTMLElement.prototype, "focus", descriptor);
+  });
 }

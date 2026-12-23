@@ -14,7 +14,7 @@ import {
   type Success,
 } from "@tasma/protocol";
 import { chatAgentName, chatChangeKey, type ChatInState } from "../../lib/chat-messages";
-import { CHAT_HEADING_SELECTOR, focusChatHeading, NEW_CHAT_SELECTOR } from "../../lib/focus-in-view";
+import { chatHeadingFocused, focusChatHeading, NEW_CHAT_SELECTOR } from "../../lib/focus-in-view";
 import { searchWords } from "../../lib/match-ranges";
 import { sayStartedWords } from "../../lib/started-chat";
 import { latestOnTask, STEP_ACTION_SELECTOR } from "../../lib/step-action";
@@ -357,7 +357,7 @@ export function openRestartSkipped(id: string, notice: SkippedNotice): void {
 /**
  * Focus is where a start leaves it: on a part of the step action or in its
  * menu, on `<main>` itself or on `<body>`. A restart also leaves it on the
- * heading that shows the chat it replaces.
+ * heading that shows the chat it replaces, or on the tab that stands for it.
  */
 function focusWaits(router: RegisteredRouter, { restart }: StartChat): boolean {
   const active = document.activeElement;
@@ -367,7 +367,7 @@ function focusWaits(router: RegisteredRouter, { restart }: StartChat): boolean {
   }
   return restart !== undefined
     && router.latestLocation.search.chat === String(restart)
-    && active.matches(CHAT_HEADING_SELECTOR);
+    && chatHeadingFocused();
 }
 
 type Panel = "opened" | "shown" | null;

@@ -1,12 +1,40 @@
+import { focusDropped } from "./use-focus-lost";
+
+const COVERED_CHAT = "data-covered-chat";
+
+/** The attribute of the main chat while the side panel covers it. */
+export const COVERED_CHAT_MARK = { [COVERED_CHAT]: "" };
+
+const COVERED_CHAT_SELECTOR = `[${COVERED_CHAT}]`;
+
+const SIDE_PANEL = "data-side-panel";
+
+export const SIDE_PANEL_MARK = { [SIDE_PANEL]: "" };
+
+/** The main chat around the element, when the side panel covers it. */
+export function coveredChatOf(element: Element): Element | null {
+  return element.closest(COVERED_CHAT_SELECTOR);
+}
+
 /**
  * Focuses the element, and scrolls the page only when the element does not
  * show whole. A focus scroll keeps its target clear of the page's scroll
  * padding also where no top bar covers the target, so a plain focus can move
  * the page for an element in a sticky column that shows.
+ *
+ * An element of a covered chat gives its place to the active tab of the side
+ * panel, and a focus that is already outside the chat stays there.
  */
 export function focusInView(element: HTMLElement | null): void {
-  if (element !== null) {
+  if (element === null) {
+    return;
+  }
+
+  const covered = coveredChatOf(element);
+  if (covered === null) {
     element.focus({ preventScroll: showsWhole(element) });
+  } else if (focusDropped() || covered.contains(document.activeElement)) {
+    focusActiveTab();
   }
 }
 
@@ -61,6 +89,40 @@ export function focusTab(tab: HTMLElement): void {
   queueMicrotask(() => {
     focusInView(tab);
   });
+}
+
+/** The active tab of the side panel on the page. */
+function shownActiveTab(): HTMLElement {
+  return activeTab(document.querySelector<HTMLElement>(`[${SIDE_PANEL}]`)!);
+}
+
+/** Focuses the active tab of the side panel on the page. */
+export function focusActiveTab(): void {
+  focusTab(shownActiveTab());
+}
+
+/**
+ * Focuses the active tab of the side panel on the page when no other move takes
+ * the focus. The moves of a commit wait in microtasks, so the check waits for them.
+ */
+export function focusActiveTabIfDropped(): void {
+  const tab = shownActiveTab();
+  queueMicrotask(() => {
+    if (focusDropped()) {
+      focusInView(tab);
+    }
+  });
+}
+
+/**
+ * The focus is on the heading of a chat, or on the active tab of the side
+ * panel that covers the chat, where a move to the heading goes.
+ */
+export function chatHeadingFocused(): boolean {
+  const active = document.activeElement!;
+
+  return active.matches(CHAT_HEADING_SELECTOR)
+    || (document.querySelector(COVERED_CHAT_SELECTOR) !== null && active === shownActiveTab());
 }
 
 /** Inside the window, with no other element, such as a sticky bar, over its corners. */

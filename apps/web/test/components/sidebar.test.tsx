@@ -14,7 +14,7 @@ const NEEDS_YOU_WORDS = "A chat needs you";
 
 beforeEach(() => {
   window.localStorage.clear();
-  useUiStore.setState({ sidebarCollapsed: false });
+  useUiStore.setState({ sidebarCollapsed: false, autoShrink: "ready" });
   useNoticeStore.setState({ announced: [] });
 });
 
@@ -255,6 +255,62 @@ it("flips the disclosure state and renames the toggle", async () => {
   expect(expand.getAttribute("aria-expanded")).toBe("false");
   expect(useUiStore.getState().sidebarCollapsed).toBe(true);
   expect(screen.queryByRole("button", { name: "Collapse sidebar" })).toBeNull();
+});
+
+describe("the automatic shrink", () => {
+  const state = () => {
+    const { sidebarCollapsed, autoShrink } = useUiStore.getState();
+    return { sidebarCollapsed, autoShrink };
+  };
+
+  async function shrinkSidebar(): Promise<void> {
+    await act(async () => {
+      useUiStore.getState().setAutoShrink("shrunk");
+    });
+  }
+
+  it("shows the icons and the name of the button without a saved change, and Expand stops it", async () => {
+    const user = userEvent.setup();
+    await renderWithRouter();
+    await shrinkSidebar();
+    const button = screen.getByRole("button", { name: "Expand sidebar" });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(window.localStorage.getItem("tasma.sidebar")).toBeNull();
+
+    await user.click(button);
+    expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBe(button);
+    expect(document.activeElement).toBe(button);
+    expect(state()).toEqual({ sidebarCollapsed: false, autoShrink: "stopped" });
+
+    await user.click(button);
+    expect(state()).toEqual({ sidebarCollapsed: true, autoShrink: "stopped" });
+  });
+
+  it("is stopped by Expand of a saved collapsed sidebar", async () => {
+    const user = userEvent.setup();
+    useUiStore.setState({ sidebarCollapsed: true });
+    await renderWithRouter();
+    await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
+
+    expect(state()).toEqual({ sidebarCollapsed: false, autoShrink: "stopped" });
+  });
+
+  it("is not changed by Collapse", async () => {
+    const user = userEvent.setup();
+    await renderWithRouter();
+    await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+
+    expect(state()).toEqual({ sidebarCollapsed: true, autoShrink: "ready" });
+  });
+
+  it("is not stopped by Expand on another screen", async () => {
+    const user = userEvent.setup();
+    useUiStore.setState({ sidebarCollapsed: true });
+    await renderWithRouter("/settings");
+    await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
+
+    expect(state()).toEqual({ sidebarCollapsed: false, autoShrink: "ready" });
+  });
 });
 
 // It is a control, not a destination, so it is outside the navigation landmark

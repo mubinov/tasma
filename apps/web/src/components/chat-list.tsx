@@ -89,6 +89,7 @@ export function ChatList({
     setMountReturn({ key: undefined, listKey });
   }
   const now = useMinute();
+  const [rowMenuOpen, setRowMenuOpen] = useState(false);
   const columnRef = useRef<HTMLDivElement>(null);
   const newChatRef = useRef<HTMLButtonElement>(null);
   const headingId = useId();
@@ -105,7 +106,7 @@ export function ChatList({
     onReturned();
   });
 
-  useFocusLost(columnRef, onFocusLost);
+  useFocusLost(columnRef, onFocusLost, rowMenuOpen);
 
   useLayoutEffect(() => {
     takeReturnFocus();
@@ -162,6 +163,7 @@ export function ChatList({
               onEnd={loadOlderWhenIdle}
               onFocusLost={focusSearch}
               onRename={onRename}
+              onRowMenuOpenChange={setRowMenuOpen}
             />
           )}
       <div className="shrink-0 border-t border-line bg-bg p-3">
@@ -221,6 +223,7 @@ type ChatRowsProps = {
   /** Called when the last item goes away while the focus is in the rows. */
   onFocusLost: () => void;
   onRename: (chat: RenamedChat) => void;
+  onRowMenuOpenChange: (open: boolean) => void;
 };
 
 function ChatRows({
@@ -240,6 +243,7 @@ function ChatRows({
   onEnd,
   onFocusLost,
   onRename,
+  onRowMenuOpenChange,
 }: ChatRowsProps): ReactNode {
   const rowsRef = useRef<HTMLDivElement>(null);
   // The focus is on an item or in the footer.
@@ -285,6 +289,7 @@ function ChatRows({
             words={words}
             band={bands.get(index)}
             onRename={onRename}
+            onMenuOpenChange={onRowMenuOpenChange}
           />
         )}
         keepRendered={[...bands.keys()]}

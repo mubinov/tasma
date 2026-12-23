@@ -2,6 +2,7 @@ import type { TransportReply } from "@tasma/protocol";
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHAT_CLIENT } from "../../src/api/mutations";
+import { COVERED_CHAT_MARK } from "../../src/lib/focus-in-view";
 import { endInView, useChatSeen, type SeenWatch } from "../../src/lib/use-chat-seen";
 import { refusalReply, routerWrapper, stubTransport, successReply, testContext } from "../helpers";
 import { chatRecord, projectChatPath, projectChatRecord } from "../chat-daemon";
@@ -99,6 +100,32 @@ describe("useChatSeen", () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(sent()).toEqual([{ seq: 5, client: CHAT_CLIENT }]);
     await vi.advanceTimersByTimeAsync(5_000);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it("does not write while the side panel covers the chat, and writes after it", async () => {
+    const chat = document.createElement("div");
+    const viewport = viewportOf({ ...AT_END });
+    const [mark] = Object.keys(COVERED_CHAT_MARK);
+    chat.append(viewport);
+    chat.setAttribute(mark!, "");
+    const { sent } = watch({ viewport });
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sent()).toEqual([]);
+    chat.removeAttribute(mark!);
+    await vi.advanceTimersByTimeAsync(1_250);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it("writes while the chat is inert for another reason, such as an open modal dialog", async () => {
+    const page = document.createElement("div");
+    const viewport = viewportOf({ ...AT_END });
+    page.inert = true;
+    page.append(viewport);
+    const { sent } = watch({ viewport });
+
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(sent()).toHaveLength(1);
   });
 

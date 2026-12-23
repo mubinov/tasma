@@ -613,7 +613,7 @@ describe("live updates", () => {
   });
 
   it("announces in the narrow window too, where the list is not shown", async () => {
-    stubWindowWidth("narrow");
+    stubWindowWidth(1000);
     const stub = stubDashboard();
     await renderDashboard(stub, OPEN_PATH);
     expect(screen.queryByRole("list", { name: "Chats" })).toBeNull();
@@ -699,7 +699,7 @@ describe("live updates", () => {
 
 describe("the narrow window", () => {
   it("shows the list alone with no open chat", async () => {
-    stubWindowWidth("narrow");
+    stubWindowWidth(1000);
     await renderDashboard(stubDashboard());
 
     expect(chatList()).toBeTruthy();
@@ -708,7 +708,7 @@ describe("the narrow window", () => {
   });
 
   it("shows the chat alone with Chats on a click of an item, and moves the focus to the heading", async () => {
-    stubWindowWidth("narrow");
+    stubWindowWidth(1000);
     const user = userEvent.setup();
     await renderDashboard(stubDashboard());
 
@@ -722,7 +722,7 @@ describe("the narrow window", () => {
   });
 
   it("shows the list again from Chats, in place of the address entry, with the focus on the item of the chat", async () => {
-    stubWindowWidth("narrow");
+    stubWindowWidth(1000);
     const user = userEvent.setup();
     const router = await renderDashboard(stubDashboard(), OPEN_PATH);
     const entries = router.history.length;
@@ -737,7 +737,7 @@ describe("the narrow window", () => {
   });
 
   it("moves the focus from Chats to the first item when the list does not hold the chat", async () => {
-    stubWindowWidth("narrow");
+    stubWindowWidth(1000);
     const user = userEvent.setup();
     const stub = stubDashboard({ "/chats/SAGA-9/4": successReply(listItem("SAGA-9", 4, 3000)) });
     await renderDashboard(stub, "/?task=SAGA-9&chat=4");
@@ -750,7 +750,7 @@ describe("the narrow window", () => {
   });
 
   it("moves the focus from Chats to the search field when the list has no items", async () => {
-    stubWindowWidth("narrow");
+    stubWindowWidth(1000);
     const user = userEvent.setup();
     const stub = stubDashboard({ "/chats": pageReply([]), "/chats/SAGA-3/2": successReply(OPEN) });
     await renderDashboard(stub, OPEN_PATH);
@@ -763,7 +763,7 @@ describe("the narrow window", () => {
   });
 
   it("takes no focus when chats come to the empty list that Chats opened, and keeps the closed chat as the tab stop", async () => {
-    stubWindowWidth("narrow");
+    stubWindowWidth(1000);
     const user = userEvent.setup();
     const stub = stubDashboard({ "/chats": pageReply([]), "/chats/SAGA-3/2": successReply(OPEN) });
     await renderDashboard(stub, OPEN_PATH);
@@ -783,7 +783,7 @@ describe("the narrow window", () => {
   });
 
   it("makes the first item the tab stop of a new result after Chats, not the closed chat", async () => {
-    stubWindowWidth("narrow");
+    stubWindowWidth(1000);
     const user = userEvent.setup();
     const router = await renderDashboard(stubDashboard(), OPEN_PATH);
     await user.click(backLink());
@@ -800,7 +800,7 @@ describe("the narrow window", () => {
   });
 
   it("takes no focus after a resize when a modified click on Chats closes nothing", async () => {
-    const width = stubWindowWidth("narrow");
+    const width = stubWindowWidth(1000);
     const user = userEvent.setup();
     const router = await renderDashboard(stubDashboard(), OPEN_PATH);
 
@@ -810,21 +810,21 @@ describe("the narrow window", () => {
     expect(router.state.location.search).toEqual({ task: "SAGA-3", chat: "2" });
     (document.activeElement as HTMLElement).blur();
 
-    width.set("wide");
+    width.set(1680);
 
     expect(chatList()).toBeTruthy();
     expect(document.activeElement).toBe(document.body);
   });
 
   it("does not mark Chats as the current page", async () => {
-    stubWindowWidth("narrow");
+    stubWindowWidth(1000);
     await renderDashboard(stubDashboard(), OPEN_PATH);
 
     expect(backLink().hasAttribute("aria-current")).toBe(false);
   });
 
   it("takes no focus in a later mount of the list that a resize causes", async () => {
-    const width = stubWindowWidth("narrow");
+    const width = stubWindowWidth(1000);
     const user = userEvent.setup();
     await renderDashboard(stubDashboard(), OPEN_PATH);
     await user.click(backLink());
@@ -837,40 +837,40 @@ describe("the narrow window", () => {
       expect(document.activeElement).toBe(chatHeading());
     });
     (document.activeElement as HTMLElement).blur();
-    width.set("wide");
+    width.set(1680);
 
     expect(chatList()).toBeTruthy();
     expect(document.activeElement).toBe(document.body);
   });
 
   it("moves the focus from Chats to the heading when the window becomes wide", async () => {
-    const width = stubWindowWidth("narrow");
+    const width = stubWindowWidth(1000);
     await renderDashboard(stubDashboard(), OPEN_PATH);
     backLink().focus();
 
-    width.set("wide");
+    width.set(1680);
 
     expect(within(screen.getByRole("main")).queryByRole("link", { name: "Chats" })).toBeNull();
     expect(document.activeElement).toBe(chatHeading());
   });
 
   it("moves the focus from the list to the heading when the window becomes narrow with a chat open", async () => {
-    const width = stubWindowWidth("wide");
+    const width = stubWindowWidth(1680);
     await renderDashboard(stubDashboard(), OPEN_PATH);
     itemLink("ACME-7", 1).focus();
 
-    width.set("narrow");
+    width.set(1000);
 
     expect(screen.queryByRole("list", { name: "Chats" })).toBeNull();
     expect(document.activeElement).toBe(chatHeading());
   });
 
   it("leaves the focus where it is when the window becomes narrow with no chat open", async () => {
-    const width = stubWindowWidth("wide");
+    const width = stubWindowWidth(1680);
     await renderDashboard(stubDashboard());
     itemLink("ACME-7", 1).focus();
 
-    width.set("narrow");
+    width.set(1000);
 
     expect(document.activeElement).toBe(itemLink("ACME-7", 1));
   });

@@ -76,7 +76,8 @@ type DashboardChatProps = {
   /** The project of the filter of the address. */
   filterProject: string | undefined;
   projects: readonly ProjectSummary[];
-  wide: boolean;
+  /** The list shows beside this side. */
+  listBeside: boolean;
   headingRef: RefObject<HTMLHeadingElement | null>;
   /** "Show side panel", or null when the open chat has no hidden panel. */
   showPanel: ShowPanel | null;
@@ -91,7 +92,7 @@ type DashboardChatProps = {
 /** The chat side of the dashboard: the New chat view, the open chat, or a short text. */
 export function DashboardChat(
   {
-    filter, open, newChat, filterProject, projects, wide, headingRef,
+    filter, open, newChat, filterProject, projects, listBeside, headingRef,
     showPanel, onBack, onStart, onRename,
   }: DashboardChatProps,
 ): ReactNode {
@@ -104,7 +105,7 @@ export function DashboardChat(
       <NewChat
         filterProject={filterProject}
         projects={projects}
-        wide={wide}
+        listBeside={listBeside}
         headingRef={headingRef}
         onBack={onBack}
         onStart={onStart}
@@ -124,7 +125,7 @@ export function DashboardChat(
     <ChatSide
       open={open}
       listed={items.find((item) => sameChat(item, open))}
-      wide={wide}
+      listBeside={listBeside}
       headingRef={headingRef}
       showPanel={showPanel}
       onBack={onBack}
@@ -201,7 +202,7 @@ type RestartAsk = { tag: string; id: string; step: string; chat: number; open: b
 /** The log state of the transcript of the chat of `key`. */
 type ChatLog = { key: string; busy: boolean; threadShown: boolean; usage: ChatUsage | null };
 
-type ChatSideProps = Pick<DashboardChatProps, "wide" | "headingRef" | "showPanel" | "onBack" | "onRename"> & {
+type ChatSideProps = Pick<DashboardChatProps, "listBeside" | "headingRef" | "showPanel" | "onBack" | "onRename"> & {
   open: OpenChat;
   /** The item of the open chat in the loaded pages. */
   listed: AnyChatListItem | undefined;
@@ -225,7 +226,7 @@ function ScheduleMark({ schedule }: { schedule: ProjectChatSchedule }): ReactNod
   );
 }
 
-function ChatSide({ open, listed, wide, headingRef, showPanel, onBack, onRename }: ChatSideProps): ReactNode {
+function ChatSide({ open, listed, listBeside, headingRef, showPanel, onBack, onRename }: ChatSideProps): ReactNode {
   const { client } = route.useRouteContext();
   const { task, chat } = open;
   const tag = open.task === undefined ? open.tag : tagOf(open.task);
@@ -285,7 +286,7 @@ function ChatSide({ open, listed, wide, headingRef, showPanel, onBack, onRename 
       <div className="border-b border-line">
         <div className={`${CHAT_COLUMN_CLASS} flex items-start gap-3 px-6 py-3`}>
           <div className="min-w-0 flex-1">
-            {!wide && <ChatsLink onBack={onBack} onFocusLost={focusHeading} />}
+            {!listBeside && <ChatsLink onBack={onBack} onFocusLost={focusHeading} />}
             <h2 ref={headingRef} id={headingId} tabIndex={-1} {...CHAT_HEADING_MARK} className="font-chrome text-base font-semibold">
               <span className="font-mono text-xs font-normal text-dim wrap-anywhere">{task ?? tag}</span>
               {item !== undefined && ` ${item.title}`}

@@ -6,6 +6,7 @@ import { CHAT_CLIENT, taskWriteOptions } from "../../src/api/mutations";
 import { ICON_BUTTON_CLASS } from "../../src/components/control-classes";
 import { STEP_ACTION_SELECTOR } from "../../src/lib/step-action";
 import { useNoticeStore } from "../../src/store/notices";
+import { useSidePanelStore } from "../../src/store/side-panel";
 import { chatPath, chatRecord, projectChatPath, projectChatRecord } from "../chat-daemon";
 import { chatEntries, TEXT_LOG, turnEnd, userMessage } from "../chat-fixtures";
 import {
@@ -30,12 +31,18 @@ import {
   stubLayout,
   type DashboardStub,
 } from "../dashboard-fixtures";
-import { FULL_SKIPPED, heldBack, refusalReply, startOf, stubAnimations, stubThreadDom, successReply } from "../helpers";
+import { FULL_SKIPPED, heldBack, refusalReply, startOf, stubAnimations, stubScrollIntoView, stubThreadDom, successReply } from "../helpers";
+import { stubWindowWidth } from "../setup/match-media";
 import { frame } from "../setup/notice-store";
+import { CART, CHANGES, openTabs, stubInert, tab } from "../side-panel-fixtures";
 import { READY } from "../start-agents-fixtures";
 import { CHATS_PATH } from "../task-chats-daemon";
 import { DOCS_WORKFLOW, frontmatter, LISTING_PATH, listing, TASK_PATH, task } from "../task-screen-fixtures";
 import { spoken } from "../update-fixtures";
+
+vi.mock("../../src/components/side-panel-kinds", async () => ({
+  PANEL_KINDS: (await import("../side-panel-fixtures")).TEST_KINDS,
+}));
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -420,6 +427,86 @@ describe("the Chat menu", () => {
     expect((await chatMenu()).getAttribute("aria-label")).toBe("Chat menu");
     expect(document.activeElement).toBe(chatHeading());
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  describe("while the side panel starts to cover the chat", () => {
+    beforeEach(() => {
+      stubInert();
+      stubScrollIntoView();
+    });
+
+    afterEach(() => {
+      cleanup();
+      useSidePanelStore.setState({ panels: new Map() });
+    });
+
+    async function renderBeside() {
+      const size = stubWindowWidth(880);
+      const stub = stepDaemon();
+      const router = await renderDashboard(stub, OPEN_PATH);
+      openTabs([CART, CHANGES]);
+      return { size, stub, router, user: userEvent.setup() };
+    }
+
+    async function expectNewChat(router: Awaited<ReturnType<typeof renderDashboard>>): Promise<void> {
+      await waitFor(() => {
+        expect(router.latestLocation.search).toEqual({ task: "SAGA-3", chat: "3" });
+      });
+      await waitFor(() => {
+        expect(chatHeading().nextElementSibling?.textContent).toBe("Claude · research · Chat 3");
+      });
+      expect(document.activeElement).toBe(chatHeading());
+    }
+
+    it("selects the new chat when the panel covers the chat during the request", async () => {
+      const { size, stub, router, user } = await renderBeside();
+      const send = await restartHeld(user, stub);
+      size.set(800);
+      await waitFor(() => {
+        expect(document.activeElement).toBe(tab("Changes"));
+      });
+
+      await send(addChat3(stub));
+
+      await expectNewChat(router);
+    });
+
+    it("selects the new chat when the panel covers the chat under the dialog", async () => {
+      const { size, stub, router, user } = await renderBeside();
+      const { reply, answer } = heldBack();
+      stub.replies[START] = reply;
+      const dialog = await chooseRestart(user);
+      size.set(800);
+      await user.click(within(dialog).getByRole("button", { name: "Restart" }));
+      await waitFor(() => {
+        expect(document.activeElement).toBe(tab("Changes"));
+      });
+
+      await act(async () => {
+        answer(addChat3(stub));
+      });
+
+      await expectNewChat(router);
+    });
+
+    it.each<[string, number, () => HTMLElement]>([
+      ["in the content of the panel", 800, () => screen.getByRole("textbox", { name: "Note" })],
+      ["on the active tab beside the chat", 880, () => tab("Changes")],
+    ])("keeps the old chat when the focus is %s", async (_name, width, element) => {
+      const { size, stub, router, user } = await renderBeside();
+      const send = await restartHeld(user, stub);
+      size.set(width);
+      await frame();
+      element().focus();
+
+      await send(addChat3(stub));
+
+      await waitFor(() => {
+        expect(spoken()).toContain(RESTARTED);
+      });
+      expect(router.latestLocation.search.chat).toBe("2");
+      expect(document.activeElement).toBe(element());
+    });
   });
 
   it("keeps the search and the project of the address when it selects the new chat", async () => {

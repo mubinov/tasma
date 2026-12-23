@@ -13,14 +13,15 @@ import {
   sameChat,
   type KnownChats,
 } from "../lib/chat-list-announcements";
+import { useChatsLayout } from "../lib/chats-layout";
 import { useDocumentTitle } from "../lib/document-title";
-import { activeTab, focusInView, focusTab } from "../lib/focus-in-view";
+import { activeTab, COVERED_CHAT_MARK, focusInView, focusTab } from "../lib/focus-in-view";
 import { mainChatOf, openChatOf } from "../lib/main-chat";
 import { sayStartedWords } from "../lib/started-chat";
 import { FILTER_FAILURE_TEXT, filterKey, useChatFilter } from "../lib/use-chat-filter";
+import { useCoveredChatFocus } from "../lib/use-covered-chat-focus";
 import { focusDropped } from "../lib/use-focus-lost";
 import { usePendingFocus } from "../lib/use-pending-focus";
-import { useWide } from "../lib/use-wide";
 import { useNoticeStore } from "../store/notices";
 import { useSidePanel, useSidePanelStore } from "../store/side-panel";
 import { useUiStore, type ChatStartWatch } from "../store/ui";
@@ -54,8 +55,9 @@ function isWatchedChat(item: AnyChatListItem, { tag, snapshot }: ChatStartWatch)
 }
 
 /**
- * The chats of all projects in a list, and the open chat beside it. A narrow
- * window shows one of the two.
+ * The chats of all projects in a list, and the open chat beside it, with its
+ * side panel. A window too narrow for all of them hides the list, and then the
+ * panel covers the chat.
  */
 export function DashboardScreen(): ReactNode {
   const { client, queryClient } = route.useRouteContext();
@@ -69,14 +71,16 @@ export function DashboardScreen(): ReactNode {
     = useChatFilter(client, search, projects);
   const applied = useDeferredValue(latestApplied);
   const { data, dataUpdatedAt } = useSuspenseInfiniteQuery(chatListQuery(client, applied));
-  const wide = useWide();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const main = mainChatOf(search);
   const panel = useSidePanel(main);
+  const { listBeside, covered } = useChatsLayout(panel?.open === true);
+  const chatRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const showPanelRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const [renaming, setRenaming] = useState<RenameAsk | null>(null);
+  useCoveredChatFocus(covered, chatRef);
   const pendingFocus = usePendingFocus();
   const lastResultRef = useRef<{ key: string; items: readonly AnyChatListItem[]; known: KnownChats } | null>(null);
   // The chat that "Chats" closed, for the one mount of the list that follows.
@@ -192,8 +196,8 @@ export function DashboardScreen(): ReactNode {
     }
   }
 
-  const showList = wide || (open === undefined && !newChat);
-  const showChat = wide || open !== undefined || newChat;
+  const showList = listBeside || (open === undefined && !newChat);
+  const showChat = listBeside || open !== undefined || newChat;
 
   return (
     // The line of the page frame paints above the page. The transparent border takes the width of that line at each
@@ -212,7 +216,7 @@ export function DashboardScreen(): ReactNode {
           onReturned={() => {
             setReturnKey(undefined);
           }}
-          className={wide ? "w-task-sidebar shrink-0 border-r border-line" : "w-full"}
+          className={listBeside ? "w-task-sidebar shrink-0 border-r border-line" : "w-full"}
           searchRef={searchRef}
           onRename={(renamed) => {
             setRenaming({ ...renamed, from: "row" });
@@ -225,46 +229,50 @@ export function DashboardScreen(): ReactNode {
         />
       )}
       {showChat && (
-        <div className="flex min-w-0 flex-1">
-          <DashboardChat
-            filter={applied}
-            open={open}
-            newChat={newChat}
-            filterProject={requested.project}
-            projects={projects}
-            wide={wide}
-            headingRef={headingRef}
-            showPanel={main === undefined || panel?.open !== false
-              ? null
-              : {
-                  buttonRef: showPanelRef,
-                  onShow: () => {
-                    pendingFocus(() => {
-                      focusAfterShowButton(main);
-                    });
-                    useSidePanelStore.getState().showPanel(main);
-                  },
-                  onFocusLost: () => {
-                    pendingFocus(() => {
-                      if (focusDropped()) {
+        <div className="relative flex min-w-0 flex-1">
+          {/* It keeps its layout under the panel, so its scroll position stays. */}
+          <div ref={chatRef} inert={covered} {...(covered ? COVERED_CHAT_MARK : {})} className="isolate flex min-w-0 flex-1">
+            <DashboardChat
+              filter={applied}
+              open={open}
+              newChat={newChat}
+              filterProject={requested.project}
+              projects={projects}
+              listBeside={listBeside}
+              headingRef={headingRef}
+              showPanel={main === undefined || panel?.open !== false
+                ? null
+                : {
+                    buttonRef: showPanelRef,
+                    onShow: () => {
+                      pendingFocus(() => {
                         focusAfterShowButton(main);
-                      }
-                    });
-                  },
-                }}
-            onBack={() => {
-              setReturnKey(openKey ?? NEW_CHAT_KEY);
-            }}
-            onStart={watchStart}
-            onRename={(renamed, button) => {
-              setRenaming({ ...renamed, from: button });
-            }}
-          />
+                      });
+                      useSidePanelStore.getState().showPanel(main);
+                    },
+                    onFocusLost: () => {
+                      pendingFocus(() => {
+                        if (focusDropped()) {
+                          focusAfterShowButton(main);
+                        }
+                      });
+                    },
+                  }}
+              onBack={() => {
+                setReturnKey(openKey ?? NEW_CHAT_KEY);
+              }}
+              onStart={watchStart}
+              onRename={(renamed, button) => {
+                setRenaming({ ...renamed, from: button });
+              }}
+            />
+          </div>
           {main !== undefined && panel?.open === true && (
             <SidePanel
               key={chatPlaceText(main)}
               main={main}
               panel={panel}
+              covers={covered}
               panelRef={panelRef}
               onLeave={() => {
                 pendingFocus(() => {

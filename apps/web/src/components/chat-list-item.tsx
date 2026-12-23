@@ -2,7 +2,7 @@ import { ContextMenu } from "@base-ui/react/context-menu";
 import { Menu } from "@base-ui/react/menu";
 import { Link } from "@tanstack/react-router";
 import type { AnyChatListItem as Item } from "@tasma/protocol";
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { usePendingChatInactive } from "../api/mutations";
 import type { ChatPlace } from "../api/queries";
@@ -30,6 +30,8 @@ type ChatListItemProps = {
   /** The heading of the group that starts at the item, above it. */
   band?: Band;
   onRename: (chat: RenamedChat) => void;
+  /** Called with false also when the item leaves with its menu open. */
+  onMenuOpenChange: (open: boolean) => void;
 };
 
 /** The heading of a group of the list: its name and its count of chats on all pages. */
@@ -127,7 +129,9 @@ export function RenameItem({ onRename, label }: RenameItemProps): ReactNode {
   );
 }
 
-export function ChatListItem({ item, selected, now, tabIndex, words, band, onRename }: ChatListItemProps): ReactNode {
+export function ChatListItem(
+  { item, selected, now, tabIndex, words, band, onRename, onMenuOpenChange }: ChatListItemProps,
+): ReactNode {
   const { tag, title, chat, created, status } = item;
   const ofTask = "task" in item;
   const schedule = ofTask ? undefined : item.schedule;
@@ -151,6 +155,18 @@ export function ChatListItem({ item, selected, now, tabIndex, words, band, onRen
     setShownMarkable(markable);
     setMenuOpen(false);
   }
+
+  const tellMenuOpen = useEffectEvent(onMenuOpenChange);
+
+  useEffect(() => {
+    if (!menuOpen) {
+      return;
+    }
+    tellMenuOpen(true);
+    return () => {
+      tellMenuOpen(false);
+    };
+  }, [menuOpen]);
 
   return (
     <>

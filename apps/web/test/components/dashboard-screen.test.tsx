@@ -850,7 +850,7 @@ describe("the search and the project in the address", () => {
   });
 
   it("keeps the search and the project when Chats closes the chat", async () => {
-    stubWindowWidth("narrow");
+    stubWindowWidth(1000);
     const user = userEvent.setup();
     const router = await renderDashboard(stubDashboard(), "/?project=SAGA&q=parser&task=SAGA-3&chat=2");
 
@@ -1035,7 +1035,7 @@ describe("the search", () => {
   });
 
   it("leaves Cmd+F to the browser in the narrow window with an open chat", async () => {
-    stubWindowWidth("narrow");
+    stubWindowWidth(1000);
     const router = await renderDashboard(stubDashboard(), OPEN_PATH);
     render(<FindShortcut router={router} />);
 
@@ -1100,14 +1100,14 @@ describe("the project filter", () => {
   });
 
   it("moves the focus to the heading of the chat when a resize removes the list while the menu is open", async () => {
-    const width = stubWindowWidth("wide");
+    const width = stubWindowWidth(1680);
     const user = userEvent.setup();
     await renderDashboard(stubDashboard(), OPEN_PATH);
     await user.click(projectFilter());
     await screen.findByRole("menu");
 
     act(() => {
-      width.set("narrow");
+      width.set(1000);
     });
 
     await waitFor(() => {

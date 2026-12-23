@@ -3,6 +3,7 @@ import { useRouter } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import { chatSeenOptions } from "../api/mutations";
 import type { ChatPlace } from "../api/queries";
+import { coveredChatOf } from "./focus-in-view";
 
 const CHECK_MS = 250;
 
@@ -34,14 +35,16 @@ function endSeen(viewport: HTMLElement | null): boolean {
   return document.visibilityState === "visible"
     && document.hasFocus()
     && viewport !== null
+    && coveredChatOf(viewport) === null
     && onScreen(viewport)
     && endInView(viewport);
 }
 
 /**
  * Moves `seen` of the chat to `seq` when the end of the chat stays in view of
- * a focused window for 1 second while the chat is not busy. Each `seq` is
- * written one time, also when the write fails.
+ * a focused window for 1 second while the chat is not busy. A chat under the
+ * side panel is not in view. Each `seq` is written one time, also when the
+ * write fails.
  */
 export function useChatSeen({ tag, task, chat, viewport, seq, seen, busy }: SeenWatch): void {
   const { client, queryClient } = useRouter().options.context;

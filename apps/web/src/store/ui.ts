@@ -71,11 +71,20 @@ export function revealedColumnKey(board: string, columnKey: string): string {
   return `${board}/${columnKey}`;
 }
 
+/**
+ * The automatic shrink of the navigation to icons on one visit of the Chats
+ * screen: it can come, it came, or the user stopped it with "Expand sidebar".
+ */
+export type AutoShrink = "ready" | "shrunk" | "stopped";
+
 type UiState = {
   themePreference: ThemePreference;
   setThemePreference: (preference: ThemePreference) => void;
   sidebarCollapsed: boolean;
   setSidebarCollapsed: (collapsed: boolean) => void;
+  /** Never persisted, and never changes `sidebarCollapsed`. */
+  autoShrink: AutoShrink;
+  setAutoShrink: (autoShrink: AutoShrink) => void;
   linkSettings: LinkSettings;
   setLinkSettings: (settings: LinkSettings) => void;
   /** The board value of the last board shown: one tag, a comma list of tags, or `all`. */
@@ -201,6 +210,10 @@ export const useUiStore = create<UiState>((set, get) => ({
   setSidebarCollapsed: (collapsed) => {
     preferenceStorage().write(SIDEBAR_STORAGE_KEY, collapsed ? SIDEBAR_COLLAPSED : SIDEBAR_EXPANDED);
     set({ sidebarCollapsed: collapsed });
+  },
+  autoShrink: "ready",
+  setAutoShrink: (autoShrink) => {
+    set({ autoShrink });
   },
   linkSettings: DEFAULT_LINK_SETTINGS,
   setLinkSettings: (settings) => {

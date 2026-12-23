@@ -229,11 +229,11 @@ describe("the view", () => {
   });
 
   it("gives the focus to the heading when Chats goes away with the focus", async () => {
-    const width = stubWindowWidth("narrow");
+    const width = stubWindowWidth(1000);
     await open("/?new=1");
 
     within(screen.getByRole("main")).getByRole("link", { name: "Chats" }).focus();
-    width.set("wide");
+    width.set(1680);
 
     await waitFor(() => {
       expect(document.activeElement).toBe(viewHeading());
@@ -909,7 +909,7 @@ describe("the / menu", () => {
 
 describe("a narrow window", () => {
   it("replaces the list with the view, and Chats gives the focus to New chat with the draft kept", async () => {
-    stubWindowWidth("narrow");
+    stubWindowWidth(1000);
     const { user } = await open("/?new=1");
 
     expect(screen.queryByRole("list", { name: "Chats" })).toBeNull();
@@ -924,7 +924,7 @@ describe("a narrow window", () => {
   });
 
   it("opens the view from New chat with the focus in the field", async () => {
-    stubWindowWidth("narrow");
+    stubWindowWidth(1000);
     const user = userEvent.setup();
     await renderDashboard(startDaemon());
 

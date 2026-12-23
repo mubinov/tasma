@@ -1,20 +1,23 @@
 import { Tabs } from "@base-ui/react/tabs";
 import { useId, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
 import type { ChatPlace } from "../api/queries";
-import { activeTab, focusTab } from "../lib/focus-in-view";
+import { MAIN_CHAT_MIN_WIDTH, PANEL_MIN_WIDTH } from "../lib/chats-layout";
+import { activeTab, focusTab, SIDE_PANEL_MARK } from "../lib/focus-in-view";
 import { SidebarSimpleIcon, XIcon } from "../lib/icons";
 import { targetKey, targetTitle, type PanelTarget } from "../lib/side-panel-targets";
 import { focusDropped, useFocusLost } from "../lib/use-focus-lost";
 import { usePendingFocus } from "../lib/use-pending-focus";
 import { neighborTab, useSidePanelStore, type SidePanelState } from "../store/side-panel";
 import { ICON_BUTTON_CLASS } from "./control-classes";
-import { MAIN_CHAT_MIN_WIDTH, PANEL_MIN_WIDTH, SidePanelEdge } from "./side-panel-edge";
+import { SidePanelEdge } from "./side-panel-edge";
 import { PANEL_KINDS, type PanelContentProps } from "./side-panel-kinds";
 import { Tooltip } from "./tooltip";
 
 type SidePanelProps = {
   main: ChatPlace;
   panel: SidePanelState;
+  /** The panel fills its container, over the main chat, and has no edge. */
+  covers: boolean;
   /** Where the caller finds the active tab. */
   panelRef: RefObject<HTMLElement | null>;
   /** Hide, or the close of the last tab, takes the panel away. */
@@ -23,8 +26,8 @@ type SidePanelProps = {
   onFocusLost: () => void;
 };
 
-/** The tabs of the main chat, at its right. The caller gives it a key of the main chat. */
-export function SidePanel({ main, panel, panelRef, onLeave, onFocusLost }: SidePanelProps): ReactNode {
+/** The tabs of the main chat, at its right or over it. The caller gives it a key of the main chat. */
+export function SidePanel({ main, panel, covers, panelRef, onLeave, onFocusLost }: SidePanelProps): ReactNode {
   const { tabs, active } = panel;
   const panelId = useId();
   const pendingFocus = usePendingFocus();
@@ -34,6 +37,11 @@ export function SidePanel({ main, panel, panelRef, onLeave, onFocusLost }: SideP
   const closeTab = useSidePanelStore((state) => state.closeTab);
   const hidePanel = useSidePanelStore((state) => state.hidePanel);
   const width = dragWidth ?? savedWidth;
+
+  // The edge leaves in the middle of a drag, and does not end it.
+  if (covers && dragWidth !== null) {
+    setDragWidth(null);
+  }
 
   useFocusLost(panelRef, onFocusLost);
 
@@ -61,12 +69,13 @@ export function SidePanel({ main, panel, panelRef, onLeave, onFocusLost }: SideP
       ref={panelRef}
       id={panelId}
       aria-label="Side panel"
-      style={{
-        width: `clamp(${String(PANEL_MIN_WIDTH)}px, ${width === null ? "50%" : `${String(width)}px`}, 100% - ${String(MAIN_CHAT_MIN_WIDTH)}px)`,
-      }}
-      className="relative isolate max-w-full shrink-0 border-l border-line bg-surface"
+      {...SIDE_PANEL_MARK}
+      style={covers
+        ? undefined
+        : { width: `clamp(${String(PANEL_MIN_WIDTH)}px, ${width === null ? "50%" : `${String(width)}px`}, 100% - ${String(MAIN_CHAT_MIN_WIDTH)}px)` }}
+      className={`isolate bg-surface ${covers ? "absolute inset-0" : "relative max-w-full shrink-0 border-l border-line"}`}
     >
-      <SidePanelEdge panelId={panelId} onDrag={setDragWidth} onFocusLost={onFocusLost} />
+      {!covers && <SidePanelEdge panelId={panelId} onDrag={setDragWidth} onFocusLost={onFocusLost} />}
       <Tabs.Root
         value={active}
         onValueChange={(key: string) => {

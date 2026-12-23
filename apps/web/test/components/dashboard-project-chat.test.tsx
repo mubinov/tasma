@@ -621,12 +621,12 @@ describe("Rename on a chat of a project", () => {
   });
 
   it("focuses the heading of the New chat view when the window becomes narrow and the list goes away", async () => {
-    const width = stubWindowWidth("wide");
+    const width = stubWindowWidth(1680);
     const user = userEvent.setup();
     await renderDashboard(projectDaemon(), "/?new=1");
     await renameFromRow(user);
 
-    width.set("narrow");
+    width.set(1000);
 
     expect(document.querySelector('[data-chat-key="SAGA/2"]')).toBeNull();
     await expectFocusAfterCancel(user, () => screen.getByRole("heading", { level: 2, name: "New chat" }));
@@ -635,7 +635,7 @@ describe("Rename on a chat of a project", () => {
 
 describe("the focus", () => {
   it("moves to the heading on a click on a row in a narrow window, and Chats closes the chat and returns to the row", async () => {
-    stubWindowWidth("narrow");
+    stubWindowWidth(1000);
     const user = userEvent.setup();
     const router = await renderDashboard(projectDaemon());
 

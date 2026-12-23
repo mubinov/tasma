@@ -65,7 +65,8 @@ type NewChatProps = {
   /** The project of the Dashboard filter. */
   filterProject: string | undefined;
   projects: readonly ProjectSummary[];
-  wide: boolean;
+  /** The list shows beside this side. */
+  listBeside: boolean;
   headingRef: RefObject<HTMLHeadingElement | null>;
   /** Called when "Chats" closes the view. */
   onBack: () => void;
@@ -352,7 +353,7 @@ function NewChatThread({ headingRef, noProjectWords }: NewChatThreadProps): Reac
  * message shows as a later message does while the start waits, and the composer
  * is the composer of the kit, with the picker line under the card.
  */
-export function NewChat({ filterProject, projects, wide, headingRef, onBack, onStart }: NewChatProps): ReactNode {
+export function NewChat({ filterProject, projects, listBeside, headingRef, onBack, onStart }: NewChatProps): ReactNode {
   const router = useRouter();
   const { client, queryClient } = router.options.context;
   const { mutateAsync: start } = useMutation(projectChatStartOptions(queryClient, client, router), queryClient);
@@ -464,7 +465,7 @@ export function NewChat({ filterProject, projects, wide, headingRef, onBack, onS
       <div className="border-b border-line">
         <div className={`${CHAT_COLUMN_CLASS} flex items-start gap-3 px-6 py-3`}>
           <div className="min-w-0 flex-1">
-            {!wide && <ChatsLink onBack={onBack} onFocusLost={focusHeading} />}
+            {!listBeside && <ChatsLink onBack={onBack} onFocusLost={focusHeading} />}
             <h2 ref={headingRef} id={headingId} tabIndex={-1} {...CHAT_HEADING_MARK} className="font-chrome text-base font-semibold">
               New chat
             </h2>
