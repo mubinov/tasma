@@ -148,7 +148,8 @@ describe("the wire contract", () => {
     // A chat on the wire is the engine's record plus the last seq, the seq of
     // the state and the status, which the daemon derives from the log.
     expectTypeOf<Omit<Chat, "seq" | "stateSeq" | "state">>().toEqualTypeOf<Flat<ChatRecord>>();
-    expectTypeOf<Omit<ProjectChat, "seq" | "stateSeq" | "state">>().toEqualTypeOf<Flat<ProjectChatRecord>>();
+    // The mark of a title that the user gave stays off the wire.
+    expectTypeOf<Omit<ProjectChat, "seq" | "stateSeq" | "state">>().toEqualTypeOf<Omit<ProjectChatRecord, "named">>();
   });
 
   it("keeps the task and the write result in step, less what JSON cannot carry", () => {

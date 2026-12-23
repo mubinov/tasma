@@ -16,7 +16,9 @@ import type {
   ChatStart,
   ChatStartInput,
   PermissionAnswer,
+  ProjectChat,
   ProjectChatListItem,
+  ProjectChatRenameInput,
   ProjectChatStart,
   ProjectChatStartInput,
   QuestionAnswer,
@@ -237,6 +239,11 @@ export type Client = {
    * file is stored.
    */
   startProjectChat(tag: string, input: ProjectChatStartInput): Promise<Success<ProjectChatStart>>;
+  /**
+   * Gives the chat a title of the user, also while the agent works. The titles
+   * that the agent sends later do not replace it.
+   */
+  renameProjectChat(tag: string, chat: number, input: ProjectChatRenameInput): Promise<Success<ProjectChat>>;
   /** One chat of a project as a row of the list of the chats of all projects. */
   readProjectChatItem(tag: string, chat: number): Promise<Success<ProjectChatListItem>>;
   /**
@@ -478,6 +485,8 @@ export function createClient(transport: Transport): Client {
     readChatItem: (id, chat) => call<ChatListItem>(routes.readChatItem, { id, chat }),
     startProjectChat: (tag, input) =>
       call<ProjectChatStart>(routes.startProjectChat, { project: tag }, { body: input }),
+    renameProjectChat: (tag, chat, input) =>
+      call<ProjectChat>(routes.renameProjectChat, { project: tag, chat }, { body: input }),
     readProjectChatItem: (tag, chat) =>
       call<ProjectChatListItem>(routes.readProjectChatItem, { project: tag, chat }),
     readAgentOptions: (agent) => call<AgentOptions>(routes.readAgentOptions, { agent }),

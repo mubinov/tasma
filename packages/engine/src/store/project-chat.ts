@@ -42,6 +42,8 @@ export type ProjectChatSchedule = {
 export type ProjectChatRecord = {
   chat: number;
   title: string;
+  /** Present when the user gave the title. */
+  named?: true;
   /**
    * The reset time of the usage limit of the chat at the last move of `seen`.
    * Absent when the chat had no limit with a reset time then, or when that
@@ -53,7 +55,7 @@ export type ProjectChatRecord = {
 } & SharedFields;
 
 /** `null` of `limitResetsAt` removes it. */
-export type ProjectChatChange = ChatChange & { title?: string; limitResetsAt?: string | null };
+export type ProjectChatChange = ChatChange & { title?: string; named?: true; limitResetsAt?: string | null };
 
 export type ProjectChatInput = {
   title: string;
@@ -81,6 +83,7 @@ function scheduleOf(stored: unknown): ProjectChatSchedule | undefined {
 
 function recordOf(chat: number, stored: Record<string, unknown>): ProjectChatRecord {
   const record: ProjectChatRecord = { chat, title: stored.title as string, ...sharedFieldsOf(stored) };
+  if (stored.named === true) record.named = true;
   if (isTimestamp(stored.limitResetsAt)) record.limitResetsAt = stored.limitResetsAt as string;
   const schedule = scheduleOf(stored.schedule);
   if (schedule !== undefined) record.schedule = schedule;
@@ -175,11 +178,11 @@ export async function updateProjectChat(
   change: ProjectChatChange,
 ): Promise<ProjectChatRecord> {
   const { projectChats } = await openProjectChats(options);
-  const { title, limitResetsAt } = change;
+  const { title, named, limitResetsAt } = change;
   if (title !== undefined && !isText(title)) fail("field-required", '"title" must be a non-empty string');
   if (limitResetsAt !== undefined && limitResetsAt !== null && !isTimestamp(limitResetsAt)) {
     fail("field-required", '"limitResetsAt" must be an ISO 8601 timestamp with a UTC offset');
   }
-  const checked = { ...checkChange(change), title, limitResetsAt };
+  const checked = { ...checkChange(change), title, named, limitResetsAt };
   return recordOf(chat, await applyChange(chatDirectory(projectChats, chat), checked, projectInputFault));
 }

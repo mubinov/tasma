@@ -172,6 +172,38 @@ describe("readProjectChat, listProjectChats and updateProjectChat", () => {
     });
   });
 
+  it("store a title and the mark of a name of the user in one change, and keep the mark when another field changes", async () => {
+    const opts = options(await tempRoot());
+    const created = await createProjectChat(opts, PROJECT_CHAT_INPUT);
+
+    const named = await updateProjectChat(opts, 1, { title: "Release checklist", named: true });
+
+    expect(named).toEqual({ ...created, title: "Release checklist", named: true });
+    await expect(readProjectChat(opts, 1)).resolves.toEqual(named);
+    const updated = await updateProjectChat(opts, 1, { seen: 2 });
+    expect(updated).toEqual({ ...named, seen: 2 });
+    expect((await listProjectChats(opts)).chats).toEqual([updated]);
+  });
+
+  it.each([false, "true", 1, null])("read a stored mark of a name of %j as absent", async (mark) => {
+    const root = await tempRoot();
+    const created = await createProjectChat(options(root), PROJECT_CHAT_INPUT);
+    const stored = JSON.parse(await read(recordFile(root, 1))) as Record<string, unknown>;
+    await writeFile(recordFile(root, 1), JSON.stringify({ ...stored, named: mark }));
+
+    await expect(readProjectChat(options(root), 1)).resolves.toEqual(created);
+  });
+
+  it("do not write the mark of a name on a chat of a task", async () => {
+    const root = await withTask();
+    await createChat(options(root), "SAGA-1", CHAT_INPUT);
+    const change = { named: true, seen: 2 };
+
+    await updateChat(options(root), "SAGA-1", 1, change);
+
+    expect(JSON.parse(await read(join(chatsDir(root), "1", "1", "chat.json")))).not.toHaveProperty("named");
+  });
+
   it("list in chat number order", async () => {
     const root = await tempRoot();
     for (let count = 0; count < 10; count += 1) await createProjectChat(options(root), PROJECT_CHAT_INPUT);

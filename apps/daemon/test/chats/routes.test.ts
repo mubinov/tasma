@@ -9,12 +9,14 @@ import type {
   ChatEvent,
   ChatEventsReply,
   ChatFile,
+  ChatListPage,
   ChatStart,
   FeedEvent,
   ProjectChat,
   ProjectChatStart,
 } from "@tasma/protocol";
 import type { AgentAdapter } from "../../src/agents/adapter.js";
+import { chatListRoutes } from "../../src/chats/list-routes.js";
 import { createChatRegistry } from "../../src/chats/registry.js";
 import type { ChatRegistry, LiveChat } from "../../src/chats/registry.js";
 import { chatRoutes } from "../../src/chats/routes.js";
@@ -198,6 +200,7 @@ async function world(
     ...projectRoutes(host, writes, chats),
     ...taskRoutes(host, { writes, chats }),
     ...chatRoutes(chats, recorded, starts),
+    ...chatListRoutes({ root, host, chats }),
   ]);
   return { chats, runner, server, events, processes, stepStarts, projectStarts, messages, errors };
 }
@@ -1662,5 +1665,91 @@ describe("the per-chat routes of a project chat", () => {
     expect((await logOf(live)).at(2)).toEqual({ kind: "user", text: "Only the project chat", client: "web" });
     expect(await logOf(taskChat)).toEqual(before);
     expect(entriesOf(await readLog(server, 0, `${CHATS}/1/events`)).map((entry) => entry.event)).toEqual(before);
+  });
+});
+
+describe("POST /projects/{project}/chats/{chat}/title", () => {
+  const TITLE = `${PROJECT_CHATS}/1/title`;
+
+  it("answers the chat with the trimmed title, which a read and the list of all chats give too", async () => {
+    const { server, live } = await projectChat();
+    await logUntil(live, "turn-end");
+
+    const response = await send(server, "POST", TITLE, { title: " \n Release checklist\r\n", client: "web" });
+
+    expect(response.status).toBe(200);
+    const { data, diagnostics } = await success<ProjectChat>(response);
+    expect(data).toEqual({ ...live.chat, title: "Release checklist" });
+    expect(data).not.toHaveProperty("named");
+    expect(diagnostics).toEqual([]);
+    expect((await success<ProjectChat>(await get(server, `${PROJECT_CHATS}/1`))).data).toEqual(data);
+    const listed = await success<ChatListPage>(await get(server, "/chats?q=checklist"));
+    expect(listed.data.items).toMatchObject([{ tag: "ALPHA", chat: 1, title: "Release checklist" }]);
+  });
+
+  it("renames the chat while a turn runs, and the turn continues", async () => {
+    let finish: ((result: PromptResponse) => void) | undefined;
+    const { server, live } = await projectChat({ prompt: () => new Promise((resolve) => (finish = resolve)) });
+    await until(() => finish !== undefined, "the turn runs");
+
+    const response = await send(server, "POST", TITLE, { title: "Release checklist", client: "web" });
+
+    expect(response.status).toBe(200);
+    expect((await success<ProjectChat>(response)).data).toMatchObject({ title: "Release checklist", state: "working" });
+    finish!({ stopReason: "end_turn" });
+    await logUntil(live, "turn-end");
+    expect(await logOf(live)).toEqual([{ kind: "user", ...FIRST_MESSAGE }, { kind: "turn-end", stopReason: "end_turn" }]);
+  });
+
+  it("takes a title of 200 code points outside the Basic Multilingual Plane", async () => {
+    const { server } = await projectChat();
+    const title = "😀".repeat(200);
+
+    const response = await send(server, "POST", TITLE, { title, client: "web" });
+
+    expect(response.status).toBe(200);
+    expect((await success<ProjectChat>(response)).data.title).toBe(title);
+  });
+
+  it.each([
+    ["a title that is no string", { title: 7, client: "web" }, '"title" takes a string'],
+    ["an empty title", { title: "", client: "web" }, '"title" takes at least one character that is not whitespace'],
+    ["a title of whitespace", { title: " \n\t", client: "web" }, '"title" takes at least one character that is not whitespace'],
+    ["a line feed in the title", { title: "Release\nchecklist", client: "web" }, '"title" takes no line break'],
+    ["a carriage return in the title", { title: "Release\rchecklist", client: "web" }, '"title" takes no line break'],
+    ["201 code points", { title: "😀".repeat(201), client: "web" }, '"title" takes at most 200 characters'],
+    ["no title", { client: "web" }, 'the request body takes exactly the keys "title", "client"'],
+    ["no client", { title: "Release" }, 'the request body takes exactly the keys "title", "client"'],
+    ["an unknown key", { title: "Release", client: "web", named: true }, 'the request body takes exactly the keys "title", "client"'],
+    ["a client that is too long", { title: "Release", client: LONG_CLIENT }, '"client" takes a string of 1 to 100 characters'],
+  ])("refuses %s with 400 and keeps the title", async (_case, body, message) => {
+    const { server, live } = await projectChat();
+
+    const response = await send(server, "POST", TITLE, body);
+
+    expect(response.status).toBe(400);
+    await expect(failure(response)).resolves.toMatchObject({ kind: "daemon", code: "malformed-request", message });
+    expect(live.chat.title).toBe(FIRST_MESSAGE.text);
+  });
+
+  it("refuses a query with 400", async () => {
+    const { server } = await projectChat();
+
+    const response = await send(server, "POST", `${TITLE}?now=1`, { title: "Release", client: "web" });
+
+    expect(response.status).toBe(400);
+    await expect(failure(response)).resolves.toMatchObject({ kind: "daemon", code: "malformed-request" });
+  });
+
+  it.each([
+    ["an unknown project", "/projects/OMEGA/chats/1/title", "project-not-found"],
+    ["a missing chat", `${PROJECT_CHATS}/7/title`, "chat-not-found"],
+  ])("gives 404 for %s", async (_case, path, code) => {
+    const { server } = await projectChat();
+
+    const response = await send(server, "POST", path, { title: "Release", client: "web" });
+
+    expect(response.status).toBe(404);
+    await expect(failure(response)).resolves.toMatchObject({ code });
   });
 });

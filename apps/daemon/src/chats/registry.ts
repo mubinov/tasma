@@ -170,8 +170,18 @@ type LiveChatBase<C extends Chat | ProjectChat> = {
 };
 
 export type LiveChat<C extends Chat | ProjectChat = Chat> = LiveChatBase<C> & (C extends ProjectChat ? {
-  /** Writes in call order with other chat writes and publishes a project-chat event when the title changes. */
+  /**
+   * Stores a title of the agent, and does nothing after a `rename`. Writes in
+   * call order with other chat writes and publishes a project-chat event when
+   * the title changes.
+   */
   setTitle(title: string): Promise<void>;
+  /**
+   * Stores a title of the user, which no title of the agent replaces. Writes in
+   * call order with other chat writes and publishes a project-chat event when
+   * the title changes.
+   */
+  rename(title: string): Promise<void>;
 } : unknown);
 
 /** The handle of a chat of either kind. `isProjectChat` narrows it in both branches. */
@@ -386,7 +396,11 @@ const PROJECT_PLACE: Place<ProjectKind> = {
   open: (options, record, onEntry) => openProjectChatLog(options, record.chat, onEntry),
   write: (options, record, change) => updateProjectChat(options, record.chat, change),
   task: () => undefined,
-  view: (record, seq, stateSeq, status) => ({ ...record, seq, stateSeq, ...status }),
+  view: (record, seq, stateSeq, status) => {
+    const shown = { ...record };
+    delete shown.named;
+    return { ...shown, seq, stateSeq, ...status };
+  },
   key: (tag, record) => projectChatKey(tag, record.chat),
   turns: (tag) => [tag],
   event: (tag, { chat }, status) => ({ kind: "project-chat", tag, chat, ...status }),
@@ -561,9 +575,19 @@ class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
   setTitle(this: Live<ProjectKind>, title: string): Promise<void> {
     return this.#queued(async () => {
       this.#assertPresent();
-      if (title === this.#record.title) return;
+      if (this.#record.named === true || title === this.#record.title) return;
       await this.#writeRecord({ title });
       this.#publish();
+    });
+  }
+
+  rename(this: Live<ProjectKind>, title: string): Promise<void> {
+    return this.#queued(async () => {
+      this.#assertPresent();
+      const changed = title !== this.#record.title;
+      if (!changed && this.#record.named === true) return;
+      await this.#writeRecord({ title, named: true });
+      if (changed) this.#publish();
     });
   }
 

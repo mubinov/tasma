@@ -578,6 +578,20 @@ describe("agent titles", () => {
     expect(live.chat.title).toBe("Parser");
   });
 
+  it("keeps the name that the user gave during the turn", async () => {
+    const { script, finish } = heldTurns();
+    const { runner, processes } = await world({ script });
+    const live = await runner.startProjectChat(initial);
+    await until(() => processes[0]?.prompts.length === 1, "the turn started");
+    await live.rename("Release checklist");
+    await processes[0]!.update({ sessionUpdate: "session_info_update", title: "Parser" });
+    await logUntil(live, "update");
+    finish();
+    await logUntil(live, "turn-end");
+    await live.written();
+    expect(live.chat.title).toBe("Release checklist");
+  });
+
   it("filters a steer echoed by the agent", async () => {
     const { script, finish } = heldTurns();
     script.steer = async (params, agent) => {

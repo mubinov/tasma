@@ -1,6 +1,6 @@
 import type { AcpObject } from "@tasma/protocol";
 
-const TITLE_LENGTH = 200;
+export const TITLE_LENGTH = 200;
 const PROMPT_PREFIX_LENGTH = 300;
 
 /** The first line with text, cut at `TITLE_LENGTH` code points so a cut never splits a surrogate pair. */

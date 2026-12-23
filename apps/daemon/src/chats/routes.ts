@@ -1,9 +1,9 @@
 // The routes over the chats of one task and the project chats of one project:
 // the list of the chats of a task, the start of the chat of the current step,
-// the start of a project chat, one chat, a long-poll read of the log of one
-// chat after a cursor, and the commands of a client on a chat: a message, a
-// cancel, an answer, a pick of a config option, a move of `seen` and a mark as
-// not active.
+// the start and the rename of a project chat, one chat, a long-poll read of the
+// log of one chat after a cursor, and the commands of a client on a chat: a
+// message, a cancel, an answer, a pick of a config option, a move of `seen` and
+// a mark as not active.
 
 import { isChatAgent, routes } from "@tasma/protocol";
 import type {
@@ -19,6 +19,7 @@ import type {
   Diagnostic,
   PermissionAnswer,
   ProjectChat,
+  ProjectChatRenameInput,
   ProjectChatStart,
   ProjectChatStartInput,
   QuestionAnswer,
@@ -34,6 +35,7 @@ import type { IncomingMessage } from "./files.js";
 import type { AnyLiveChat, ChatRegistry } from "./registry.js";
 import type { ChatRunner } from "./runner.js";
 import type { ProjectStart, StepChats } from "./start.js";
+import { TITLE_LENGTH } from "./title.js";
 
 /** The most bytes of entries in one reply. A reply always holds at least one entry, however large. */
 const CHAT_REPLY_BYTES = 1024 * 1024;
@@ -79,6 +81,8 @@ const OPTION_KEYS = Object.keys(
 );
 
 const SEEN_KEYS = Object.keys({ seq: true, client: true } satisfies Record<keyof ChatSeenInput, true>);
+
+const RENAME_KEYS = Object.keys({ title: true, client: true } satisfies Record<keyof ProjectChatRenameInput, true>);
 
 type FindChat = (request: HandlerRequest) => Promise<AnyLiveChat>;
 
@@ -243,6 +247,17 @@ function readSeenInput(raw: unknown): ChatSeenInput {
   return { seq, client: clientOf(body) };
 }
 
+function readRename(raw: unknown): ProjectChatRenameInput {
+  const body = objectBody(raw);
+  assertKeys(body, RENAME_KEYS);
+  if (typeof body.title !== "string") throw malformed('"title" takes a string');
+  const title = body.title.trim();
+  if (title === "") throw malformed('"title" takes at least one character that is not whitespace');
+  if (/[\r\n]/.test(title)) throw malformed('"title" takes no line break');
+  if (Array.from(title).length > TITLE_LENGTH) throw malformed(`"title" takes at most ${TITLE_LENGTH} characters`);
+  return { title, client: clientOf(body) };
+}
+
 /**
  * The entries after `after`, or a hold until the next one. The check of the
  * `seq` and the start of the wait run in one synchronous step, so an append
@@ -362,6 +377,16 @@ export function chatRoutes(chats: ChatRegistry, runner: ChatRunner, starts: Step
         const input = readProjectStart(request.body);
         const live = await starts.startProject(request.params.project!, input);
         return { data: { chat: live.chat }, diagnostics: live.diagnostics };
+      },
+    },
+    {
+      route: routes.renameProjectChat,
+      handler: async (request): Promise<Success<ProjectChat>> => {
+        assertNoQuery(request.query);
+        const { title } = readRename(request.body);
+        const live = await chats.getProjectChat(request.params.project!, chatOf(request.params.chat!));
+        await live.rename(title);
+        return { data: live.chat, diagnostics: [] };
       },
     },
     ...perChatRoutes(

@@ -1920,6 +1920,121 @@ describe("a project chat", () => {
     await expect(live.setTitle(title)).rejects.toMatchObject({ code: "chat-not-found" });
   });
 
+  describe("a rename by the user", () => {
+    const NAME = "Release checklist";
+
+    it("stores the title and the mark, publishes one event, and gives no mark in the chat", async () => {
+      const root = await tree();
+      const { chats, events } = await world(root);
+      const live = await chats.createProjectChat("ALPHA", PROJECT_INPUT, MESSAGE);
+
+      await live.rename(NAME);
+
+      expect(await record(root, 1)).toMatchObject({ title: NAME, named: true });
+      expect(live.chat.title).toBe(NAME);
+      expect(live.chat).not.toHaveProperty("named");
+      expect(events).toEqual([projectChatEvent(1, "working"), projectChatEvent(1, "working")]);
+    });
+
+    it("makes the chat ignore each later title of the agent, also one that waits behind the rename", async () => {
+      const root = await tree();
+      const { chats, events } = await world(root);
+      const live = await chats.createProjectChat("ALPHA", PROJECT_INPUT, MESSAGE);
+
+      await Promise.all([live.rename(NAME), live.setTitle("Draft")]);
+      await live.setTitle("Second draft");
+
+      expect(live.chat.title).toBe(NAME);
+      expect(await record(root, 1)).toMatchObject({ title: NAME, named: true });
+      expect(events).toHaveLength(2);
+    });
+
+    it("wins over a title of the agent called before it", async () => {
+      const { chats } = await world(await tree());
+      const live = await chats.createProjectChat("ALPHA", PROJECT_INPUT, MESSAGE);
+
+      await Promise.all([live.setTitle("Draft"), live.rename(NAME)]);
+
+      expect(live.chat.title).toBe(NAME);
+    });
+
+    it("to the current title stores the mark and publishes nothing, and writes nothing the second time", async () => {
+      const root = await tree();
+      const { chats, events } = await world(root);
+      const live = await chats.createProjectChat("ALPHA", PROJECT_INPUT, MESSAGE);
+      const file = join(projectChatFolder(root, "ALPHA", 1), "chat.json");
+
+      await live.rename(PROJECT_INPUT.title);
+      const before = await stat(file);
+      await live.rename(PROJECT_INPUT.title);
+
+      expect((await stat(file)).ino).toBe(before.ino);
+      expect(await record(root, 1)).toMatchObject({ title: PROJECT_INPUT.title, named: true });
+      expect(events).toEqual([projectChatEvent(1, "working")]);
+    });
+
+    it("replaces a name that the user gave before", async () => {
+      const root = await tree();
+      const { chats, events } = await world(root);
+      const live = await chats.createProjectChat("ALPHA", PROJECT_INPUT, MESSAGE);
+
+      await live.rename("Draft");
+      await live.rename(NAME);
+
+      expect(await record(root, 1)).toMatchObject({ title: NAME, named: true });
+      expect(events).toHaveLength(3);
+    });
+
+    it("stays after a restart", async () => {
+      const root = await tree();
+      await (await (await world(root)).chats.createProjectChat("ALPHA", PROJECT_INPUT, MESSAGE)).rename(NAME);
+
+      const live = await (await world(root)).chats.getProjectChat("ALPHA", 1);
+      await live.setTitle("Draft");
+
+      expect(live.chat.title).toBe(NAME);
+      expect(live.chat).not.toHaveProperty("named");
+    });
+
+    it("stays after a rename of the project", async () => {
+      const { chats, server } = await world(await tree());
+      const live = await chats.createProjectChat("ALPHA", PROJECT_INPUT, MESSAGE);
+      await live.rename(NAME);
+
+      expect((await send(server, "POST", "/projects/ALPHA/rename", { tag: "BETA" })).status).toBe(200);
+      await live.setTitle("Draft");
+
+      expect(live.tag).toBe("BETA");
+      expect(live.chat.title).toBe(NAME);
+    });
+
+    it("that cannot be written keeps the old title, and the titles of the agent still apply", async () => {
+      const root = await tree();
+      const { chats, events } = await world(root);
+      const live = await chats.createProjectChat("ALPHA", PROJECT_INPUT, MESSAGE);
+      const folder = projectChatFolder(root, "ALPHA", 1);
+      await chmod(folder, 0o500);
+      onTestFinished(() => chmod(folder, 0o700));
+
+      await expect(live.rename(NAME)).rejects.toMatchObject({ code: "EACCES" });
+
+      await chmod(folder, 0o700);
+      expect(live.chat.title).toBe(PROJECT_INPUT.title);
+      expect(await record(root, 1)).not.toHaveProperty("named");
+      expect(events).toHaveLength(1);
+      await live.setTitle("Draft");
+      expect(live.chat.title).toBe("Draft");
+    });
+
+    it("is refused with chat-not-found for a chat that is gone", async () => {
+      const { chats } = await world(await tree());
+      const live = await chats.createProjectChat("ALPHA", PROJECT_INPUT, MESSAGE);
+      chats.projectRemoved("ALPHA");
+
+      await expect(live.rename(NAME)).rejects.toMatchObject({ code: "chat-not-found" });
+    });
+  });
+
   it("writes its session, its options and its seen to its record, and publishes project-chat when seen moves", async () => {
     const root = await tree();
     const { chats, events } = await world(root);

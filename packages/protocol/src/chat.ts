@@ -260,6 +260,12 @@ export type ProjectChatStartInput = {
   files?: ChatFileInput[];
 };
 
+/**
+ * The daemon trims `title`, and refuses with `malformed-request` a title that
+ * is then empty, has a line break or has more than 200 code points.
+ */
+export type ProjectChatRenameInput = { title: string; client: string };
+
 /** A value for one config option of the agent of a chat, as ACP's `session/set_config_option` takes it. */
 export type ChatOptionChange = { configId: string; value: string; client: string };
 

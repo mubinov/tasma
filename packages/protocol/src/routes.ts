@@ -56,6 +56,7 @@ export const routes = {
   setProjectChatOption: { method: "POST", template: "/projects/{project}/chats/{chat}/options" },
   markProjectChatSeen: { method: "POST", template: "/projects/{project}/chats/{chat}/seen" },
   markProjectChatInactive: { method: "POST", template: "/projects/{project}/chats/{chat}/inactive" },
+  renameProjectChat: { method: "POST", template: "/projects/{project}/chats/{chat}/title" },
   readProjectChatItem: { method: "GET", template: "/projects/{project}/chats/{chat}/item" },
   readAgentOptions: { method: "GET", template: "/agents/{agent}/options" },
   readAgentCommands: { method: "GET", template: "/projects/{project}/agents/{agent}/commands" },

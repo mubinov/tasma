@@ -417,6 +417,13 @@ const invocations: Invocation[] = [
     body: { text: "Plan the parser", client: "app", options: { model: "large" } },
   },
   {
+    name: "renameProjectChat",
+    send: (client) => client.renameProjectChat("SAGA", 2, { title: "Release checklist", client: "app" }),
+    method: "POST",
+    path: "/projects/SAGA/chats/2/title",
+    body: { title: "Release checklist", client: "app" },
+  },
+  {
     name: "readProjectChatItem",
     send: (client) => client.readProjectChatItem("SAGA", 2),
     method: "GET",
