@@ -1,6 +1,6 @@
 import type { ScheduleDay } from "@tasma/protocol";
 import { describe, expect, it } from "vitest";
-import { daysAndTimes, nextRunDay, pastRunTime, runTime } from "../../src/lib/schedule-text";
+import { daysAndTimes, daysText, nextRunDay, pastRunTime, runTime } from "../../src/lib/schedule-text";
 
 /** An instant from a local date, so each test holds in every time zone. */
 function local(year: number, month: number, day: number, hours = 0, minutes = 0): Date {
@@ -23,6 +23,15 @@ describe("daysAndTimes", () => {
     ["all 7 days in another order", ["sun", "sat", "fri", "thu", "wed", "tue", "mon"], ["08:00"], "Every day at 08:00"],
   ])("gives %s", (_name, days, times, text) => {
     expect(daysAndTimes({ days, times })).toBe(text);
+  });
+});
+
+describe("daysText", () => {
+  it.each<[ScheduleDay[], string]>([
+    [["mon", "wed", "fri"], "Mon, Wed, Fri"],
+    [["mon", "tue", "wed", "sat"], "Mon–Wed, Sat"],
+  ])("gives the short names of %j", (days, text) => {
+    expect(daysText(days)).toBe(text);
   });
 });
 

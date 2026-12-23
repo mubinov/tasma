@@ -307,6 +307,37 @@ export function scheduleDeleteFailure(name: string): WriteFailure {
   };
 }
 
+/** A failure that the schedule dialog shows. Exactly one of `line` and `words` is there: the words of a refusal. */
+export type ScheduleSaveFailure = { title: string; line?: string; words?: string };
+
+function scheduleSaveFailure(title: string, unanswered: string, error: WriteError): ScheduleSaveFailure {
+  switch (failureKind(error.cause)) {
+    case "refused":
+      return { title, words: refusalWords(error) };
+    case "unanswered":
+    case "address":
+      return { title, line: unanswered };
+    case "unsent":
+      return { title, line: "The request did not start, so nothing changed." };
+  }
+}
+
+export function scheduleCreateFailure(error: WriteError): ScheduleSaveFailure {
+  return scheduleSaveFailure(
+    "The scheduled task was not created",
+    "No daemon answered. If the daemon saved it, it is in the list. Look there before you create it again.",
+    error,
+  );
+}
+
+export function scheduleEditFailure(error: WriteError): ScheduleSaveFailure {
+  return scheduleSaveFailure(
+    "The changes were not saved",
+    "No daemon answered. If the daemon saved the changes, the list shows them after the next read.",
+    error,
+  );
+}
+
 /** The write of a setting of the main configuration succeeded, and the config read that it started failed. */
 export const CONFIG_UNCHECKED_WORDS = "The setting is saved, but Tasma cannot read it now.";
 

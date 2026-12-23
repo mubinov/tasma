@@ -28,7 +28,9 @@ import {
   pageFailureLine,
   projectAddFailure,
   projectChatStartFailure,
+  scheduleCreateFailure,
   scheduleDeleteFailure,
+  scheduleEditFailure,
   scheduleSwitchFailure,
   skillAgentFailure,
   skillInstallFailure,
@@ -381,6 +383,31 @@ describe("the failures of a schedule write", () => {
   it.each(CASES)("say what happened for $label", ({ cause, switched, deleted }) => {
     expect(scheduleSwitchFailure("Water the plants", true).line(new WriteError(cause))).toBe(switched);
     expect(scheduleDeleteFailure("Water the plants").line(new WriteError(cause))).toBe(deleted);
+  });
+});
+
+describe("the failures that the schedule dialog shows", () => {
+  const UNSENT = "The request did not start, so nothing changed.";
+  const CREATED = "No daemon answered. If the daemon saved it, it is in the list. Look there before you create it again.";
+  const EDITED = "No daemon answered. If the daemon saved the changes, the list shows them after the next read.";
+
+  it.each([
+    { ...CAUSES.unanswered, created: CREATED, edited: EDITED },
+    { ...CAUSES.address, created: CREATED, edited: EDITED },
+    { ...CAUSES.unsent, created: UNSENT, edited: UNSENT },
+  ])("have a line and no words for $label", ({ cause, created, edited }) => {
+    const error = new WriteError(cause);
+
+    expect(scheduleCreateFailure(error)).toEqual({ title: "The scheduled task was not created", line: created });
+    expect(scheduleEditFailure(error)).toEqual({ title: "The changes were not saved", line: edited });
+  });
+
+  it("have the words of the daemon and no line for a refusal", () => {
+    const error = new WriteError(CAUSES.refused.cause);
+    const words = "store/status-unknown · status \"Gone\" is not configured";
+
+    expect(scheduleCreateFailure(error)).toEqual({ title: "The scheduled task was not created", words });
+    expect(scheduleEditFailure(error)).toEqual({ title: "The changes were not saved", words });
   });
 });
 

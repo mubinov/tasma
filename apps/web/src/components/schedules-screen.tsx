@@ -1,7 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
 import { useMutation, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi, Link } from "@tanstack/react-router";
-import type { Schedule, ScheduleRun } from "@tasma/protocol";
+import type { ProjectSummary, Schedule, ScheduleRun } from "@tasma/protocol";
 import { useId, useRef, useState, type ReactNode } from "react";
 import {
   scheduleDeleteOptions,
@@ -14,7 +14,7 @@ import { clockTime } from "../lib/chat-time";
 import { deleteScheduleWords } from "../lib/delete-words";
 import { useDocumentTitle } from "../lib/document-title";
 import type { FinalFocus } from "../lib/final-focus";
-import { DotsThreeVerticalIcon, WarningIcon } from "../lib/icons";
+import { DotsThreeVerticalIcon, PlusIcon, WarningIcon } from "../lib/icons";
 import { firstOrder, keepOrder, scheduleKey } from "../lib/schedule-order";
 import { daysAndTimes, nextRunDay, pastRunTime } from "../lib/schedule-text";
 import { focusDropped, useFocusLost } from "../lib/use-focus-lost";
@@ -22,10 +22,13 @@ import { useMinute } from "../lib/use-minute";
 import { usePendingFocus } from "../lib/use-pending-focus";
 import { scheduleDeleteFailure, scheduleSwitchFailure } from "../lib/write-failure";
 import { NAVIGATION_BY_PATH } from "../navigation";
+import { useNoticeStore } from "../store/notices";
+import { useUiStore } from "../store/ui";
 import { AppSwitch } from "./app-switch";
 import { ConfirmDialog } from "./confirm-dialog";
-import { MENU_ITEM_CLASS, POPUP_CLASS, POSITIONER_CLASS } from "./control-classes";
+import { BUTTON_CLASS, MENU_ITEM_CLASS, POPUP_CLASS, POSITIONER_CLASS } from "./control-classes";
 import { Diagnostics } from "./diagnostics";
+import { ScheduleDialog } from "./schedule-dialog";
 import { Tag } from "./tag";
 import { TopRow, TopRowTitle } from "./top-row";
 
@@ -84,14 +87,30 @@ function focusMenuButton(row: HTMLElement): void {
   row.querySelector<HTMLElement>("[aria-haspopup='menu']")!.focus();
 }
 
-/** Focuses the menu button of the row after the place, else of the row before it, else `<main>`. */
+/** Focuses "New scheduled task", else `<main>` when there are no projects. */
+function focusNewButton(main: HTMLElement): void {
+  (main.querySelector<HTMLElement>("[data-new-schedule]") ?? main).focus();
+}
+
+/** Focuses the menu button of the row after the place, else of the row before it, else "New scheduled task". */
 function focusBeside({ main, key, before }: RowPlace): void {
   const rows = rowsIn(main).filter((row) => keyOf(row) !== key);
   const next = rows.findLastIndex((row) => before.includes(keyOf(row))) + 1;
   const row = rows[next] ?? rows[next - 1];
 
   if (row === undefined) {
-    main.focus();
+    focusNewButton(main);
+  } else {
+    focusMenuButton(row);
+  }
+}
+
+/** Focuses the menu button of the row, or the place that it left. */
+function focusRow(place: RowPlace): void {
+  const row = rowAt(place);
+
+  if (row === undefined) {
+    focusBeside(place);
   } else {
     focusMenuButton(row);
   }
@@ -165,10 +184,11 @@ type ScheduleMenuProps = {
   describedBy: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onEdit: () => void;
   onDelete: () => void;
 };
 
-function ScheduleMenu({ name, describedBy, open, onOpenChange, onDelete }: ScheduleMenuProps): ReactNode {
+function ScheduleMenu({ name, describedBy, open, onOpenChange, onEdit, onDelete }: ScheduleMenuProps): ReactNode {
   return (
     <Menu.Root highlightItemOnHover={false} open={open} onOpenChange={onOpenChange}>
       <Menu.Trigger
@@ -181,6 +201,10 @@ function ScheduleMenu({ name, describedBy, open, onOpenChange, onDelete }: Sched
       <Menu.Portal>
         <Menu.Positioner align="end" sideOffset={4} className={POSITIONER_CLASS}>
           <Menu.Popup className={`min-w-36 ${POPUP_CLASS}`}>
+            <Menu.Item onClick={onEdit} className={MENU_ITEM_CLASS}>
+              Edit
+            </Menu.Item>
+            <Menu.Separator className="my-1.5 h-px bg-line" />
             <Menu.Item onClick={onDelete} className={MENU_ITEM_CLASS}>
               Delete
             </Menu.Item>
@@ -197,10 +221,19 @@ type ScheduleRowProps = FocusLost & {
   pendingOn: boolean | undefined;
   now: number;
   onSwitch: (on: boolean) => void;
+  onEdit: (row: HTMLLIElement) => void;
   onDelete: (row: HTMLLIElement) => void;
 };
 
-function ScheduleRow({ schedule, pendingOn, now, onSwitch, onDelete, onFocusLost }: ScheduleRowProps): ReactNode {
+function ScheduleRow({
+  schedule,
+  pendingOn,
+  now,
+  onSwitch,
+  onEdit,
+  onDelete,
+  onFocusLost,
+}: ScheduleRowProps): ReactNode {
   const { tag, name, enabled, last } = schedule;
   // The daemon alone knows the next run of a schedule that is turned on.
   const next = pendingOn === false ? undefined : schedule.next;
@@ -263,6 +296,9 @@ function ScheduleRow({ schedule, pendingOn, now, onSwitch, onDelete, onFocusLost
           describedBy={tagId}
           open={menuOpen}
           onOpenChange={setMenuOpen}
+          onEdit={() => {
+            onEdit(ref.current!);
+          }}
           onDelete={() => {
             onDelete(ref.current!);
           }}
@@ -290,8 +326,40 @@ function NoProjects(): ReactNode {
   );
 }
 
+function NewButton({ onClick }: { onClick: (main: HTMLElement) => void }): ReactNode {
+  const ref = useRef<HTMLButtonElement>(null);
+
+  useFocusLost(ref, (button) => {
+    button.closest("main")!.focus();
+  });
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      data-new-schedule
+      onClick={({ currentTarget }) => {
+        onClick(currentTarget.closest("main")!);
+      }}
+      className={`ml-auto ${BUTTON_CLASS}`}
+    >
+      <PlusIcon size={14} aria-hidden="true" />
+      New scheduled task
+    </button>
+  );
+}
+
 /** The delete dialog. A closed one keeps its schedule, so its words stay while it closes. */
 type DeleteAsk = Pick<Schedule, "tag" | "id" | "name"> & { open: boolean; place: RowPlace };
+
+/** What the open schedule dialog shows. */
+type DialogAsk = {
+  schedule: Schedule | null;
+  /** The project of `schedule`, or null for a new schedule, which can go to each project. */
+  project: ProjectSummary | null;
+  startTag: string;
+  returnFocus: () => void;
+};
 
 export function SchedulesScreen(): ReactNode {
   const { label: title } = NAVIGATION_BY_PATH["/schedules"];
@@ -302,9 +370,11 @@ export function SchedulesScreen(): ReactNode {
   const { mutate: sendDelete } = useMutation(scheduleDeleteOptions(queryClient, client));
   const switches = usePendingScheduleSwitches();
   const deletes = usePendingScheduleDeletes();
+  const lastCreateProject = useUiStore((state) => state.lastCreateProject);
   const ordered = useScheduleOrder(schedules, isFetching);
   const rows = ordered.filter((schedule) => !deletes.has(scheduleKey(schedule)));
   const [deleteAsk, setDeleteAsk] = useState<DeleteAsk | null>(null);
+  const [dialogAsk, setDialogAsk] = useState<DialogAsk | null>(null);
   // The screen moves the focus itself: the row can leave while the dialog is open.
   const deleteFocusRef = useRef<FinalFocus>("keep");
   const moveFocus = usePendingFocus();
@@ -330,16 +400,48 @@ export function SchedulesScreen(): ReactNode {
     });
   }
 
+  function newSchedule(main: HTMLElement): void {
+    const last = projects.find((project) => project.tag === lastCreateProject);
+
+    setDialogAsk({
+      schedule: null,
+      project: null,
+      startTag: (last ?? projects[0]!).tag,
+      returnFocus: () => {
+        focusNewButton(main);
+      },
+    });
+  }
+
+  function editSchedule(schedule: Schedule, row: HTMLLIElement): void {
+    const { tag } = schedule;
+    const place = placeOfRow(row);
+
+    setDialogAsk({
+      schedule,
+      // The two lists come from separate reads, so the project can be missing for a moment.
+      project: projects.find((project) => project.tag === tag) ?? { tag },
+      startTag: tag,
+      returnFocus: () => {
+        focusRow(place);
+      },
+    });
+  }
+
+  function closeDialog({ schedule, returnFocus }: DialogAsk, saved: string | null): void {
+    setDialogAsk(null);
+    moveFocus(() => {
+      returnFocus();
+      if (saved !== null) {
+        useNoticeStore.getState().announce(`“${saved}” was ${schedule === null ? "created" : "saved"}.`);
+      }
+    });
+  }
+
   function cancelDelete(ask: DeleteAsk): void {
     setDeleteAsk({ ...ask, open: false });
     moveFocus(() => {
-      const row = rowAt(ask.place);
-
-      if (row === undefined) {
-        focusBeside(ask.place);
-      } else {
-        focusMenuButton(row);
-      }
+      focusRow(ask.place);
     });
   }
 
@@ -360,6 +462,7 @@ export function SchedulesScreen(): ReactNode {
     <>
       <TopRow>
         <TopRowTitle id={headingId}>{title}</TopRowTitle>
+        {projects.length > 0 && <NewButton onClick={newSchedule} />}
       </TopRow>
       <Diagnostics items={diagnostics} subject="the scheduled tasks" className="mt-6" />
       {rows.length > 0 && (
@@ -383,6 +486,9 @@ export function SchedulesScreen(): ReactNode {
                   onSwitch={(on) => {
                     sendSwitch({ tag, id, name, on, failure: scheduleSwitchFailure(name, on) });
                   }}
+                  onEdit={(row) => {
+                    editSchedule(schedule, row);
+                  }}
                   onDelete={(row) => {
                     setDeleteAsk({ tag, id, name, open: true, place: placeOfRow(row) });
                   }}
@@ -396,6 +502,18 @@ export function SchedulesScreen(): ReactNode {
       {rows.length === 0 && projects.length === 0 && <NoProjects />}
       {rows.length === 0 && projects.length > 0 && diagnostics.length === 0 && (
         <p className={EMPTY_CLASS}>No scheduled tasks yet.</p>
+      )}
+      {dialogAsk !== null && (
+        <ScheduleDialog
+          queryClient={queryClient}
+          client={client}
+          schedule={dialogAsk.schedule}
+          projects={dialogAsk.project === null ? projects : [dialogAsk.project]}
+          startTag={dialogAsk.startTag}
+          onClose={(saved) => {
+            closeDialog(dialogAsk, saved);
+          }}
+        />
       )}
       {deleteAsk !== null && (
         <ConfirmDialog

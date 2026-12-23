@@ -41,6 +41,10 @@ function request(method: "PATCH" | "DELETE", { id }: Schedule): string {
   return `${method} /projects/SHOP/schedules/${String(id)}`;
 }
 
+function newButton(): HTMLElement {
+  return screen.getByRole("button", { name: "New scheduled task" });
+}
+
 function rows(): HTMLElement[] {
   return within(screen.getByRole("list", { name: "Scheduled tasks" })).getAllByRole("listitem", { hidden: true });
 }
@@ -88,6 +92,7 @@ async function open(
 
   return {
     user: userEvent.setup(),
+    router,
     replies: stub.replies,
     sent: () => stub.requests.filter(({ method }) => method !== "GET").map(({ method, path, body }) => ({ method, path, body })),
     /** Makes the next answer of the daemon land. */
@@ -116,7 +121,7 @@ async function confirm(user: UserEvent): Promise<void> {
 
 beforeEach(() => {
   useNoticeStore.setState({ notices: [], dismissed: new Map(), announced: [] });
-  useUiStore.setState({ modalDialogs: 0 });
+  useUiStore.setState({ modalDialogs: 0, lastCreateProject: null });
   vi.useFakeTimers({ now: new Date(2026, 11, 22, 10), toFake: ["Date"] });
 });
 
@@ -200,14 +205,17 @@ it("describes the controls of schedules with the same name by the project", asyn
 });
 
 describe("the menu and the dialog", () => {
-  it("has only Delete in the menu", async () => {
+  it("has Edit and Delete in the menu, with a separator between them", async () => {
     const { user } = await open(ALL);
 
     await user.click(menuButton("Bravo"));
 
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Delete"]);
-    expect(within(menu).queryByRole("separator")).toBeNull();
+    expect([...menu.querySelectorAll("[role]")].map((part) => part.textContent || part.getAttribute("role"))).toEqual([
+      "Edit",
+      "separator",
+      "Delete",
+    ]);
   });
 
   it("asks before the delete, with the focus on Cancel", async () => {
@@ -305,7 +313,7 @@ describe("a confirmed delete", () => {
     expect(document.activeElement).toBe(menuButton("Bravo"));
   });
 
-  it("shows the empty state and moves the focus to main when it deletes the only row", async () => {
+  it("shows the empty state and moves the focus to New scheduled task when it deletes the only row", async () => {
     const { user } = await open([ALPHA], { [request("DELETE", ALPHA)]: heldBack().reply });
     await openDialog(user, "Alpha");
 
@@ -313,7 +321,7 @@ describe("a confirmed delete", () => {
 
     expect(screen.queryByRole("list", { name: "Scheduled tasks" })).toBeNull();
     expect(screen.getByText("No scheduled tasks yet.")).toBeTruthy();
-    expect(document.activeElement).toBe(screen.getByRole("main"));
+    expect(document.activeElement).toBe(newButton());
   });
 
   it("succeeds after a refresh removed the row, and moves the focus from the place that the row had", async () => {
@@ -379,5 +387,158 @@ describe("a refresh that removes a row", () => {
 
     expect(screen.queryByRole("menu")).toBeNull();
     expect(document.activeElement).toBe(menuButton("Cargo"));
+  });
+});
+
+describe("the dialog of a schedule", () => {
+  const POST = "POST /projects/SHOP/schedules";
+
+  function announced(): string[] {
+    return useNoticeStore.getState().announced.map(({ words }) => words);
+  }
+
+  function nameField(): HTMLInputElement {
+    return screen.getByRole("textbox", { name: "Name" });
+  }
+
+  async function focusInName(): Promise<void> {
+    await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(nameField());
+    });
+  }
+
+  async function openNew(user: UserEvent): Promise<void> {
+    await user.click(newButton());
+    await focusInName();
+  }
+
+  async function openEdit(user: UserEvent, name: string): Promise<void> {
+    await user.click(menuButton(name));
+    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    await focusInName();
+  }
+
+  async function click(user: UserEvent, name: string): Promise<void> {
+    await user.click(screen.getByRole("button", { name }));
+    await settle();
+  }
+
+  it("creates a schedule, says so, and gives the focus back to the button", async () => {
+    const { user, sent, replies } = await open([ALPHA], { [POST]: successReply(BRAVO) });
+    await openNew(user);
+    await user.type(nameField(), "Bravo");
+    await user.type(screen.getByRole("textbox", { name: "Prompt" }), "Do the work");
+    replies["/schedules"] = successReply([ALPHA, BRAVO]);
+
+    await click(user, "Create");
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sent()).toHaveLength(1);
+    expect(names()).toEqual(["Alpha", "Bravo"]);
+    expect(document.activeElement).toBe(newButton());
+    expect(announced()).toEqual(["Creating…", "“Bravo” was created."]);
+  });
+
+  it("saves an edit in the row, says so, and gives the focus back to the menu button", async () => {
+    const { user, sent, replies } = await open(ALL, { [request("PATCH", BRAVO)]: successReply(BRAVO) });
+    await openEdit(user, "Bravo");
+    await user.type(nameField(), " two");
+    replies["/schedules"] = successReply([ALPHA, { ...BRAVO, name: "Bravo two" }, CARGO]);
+
+    await click(user, "Save");
+
+    expect(sent()).toEqual([{ method: "PATCH", path: "/projects/SHOP/schedules/2", body: { name: "Bravo two" } }]);
+    expect(names()).toEqual(["Alpha", "Bravo two", "Cargo"]);
+    expect(document.activeElement).toBe(menuButton("Bravo two"));
+    expect(announced()).toEqual(["Saving…", "“Bravo two” was saved."]);
+  });
+
+  it("announces nothing after a Save with no difference", async () => {
+    const { user, sent } = await open(ALL);
+    await openEdit(user, "Bravo");
+
+    await click(user, "Save");
+
+    expect(sent()).toEqual([]);
+    expect(document.activeElement).toBe(menuButton("Bravo"));
+    expect(announced()).toEqual([]);
+  });
+
+  it("keeps its values when a refresh changes the schedule, and then removes it with its project", async () => {
+    const { user, refresh, replies } = await open(ALL);
+    await openEdit(user, "Bravo");
+
+    await refresh([ALPHA, { ...BRAVO, name: "Renamed", times: ["10:00"] }, CARGO]);
+    expect(nameField().value).toBe("Bravo");
+    expect(screen.getByRole<HTMLInputElement>("combobox", { name: "Time" }).value).toBe("08:00");
+
+    replies["/projects"] = successReply([]);
+    await refresh([]);
+    expect(nameField().value).toBe("Bravo");
+  });
+
+  it("starts on the last project of New task", async () => {
+    useUiStore.setState({ lastCreateProject: "SHOP" });
+    const { user } = await open(ALL, { "/projects": successReply([{ tag: "DOCS" }, { tag: "SHOP" }]) });
+
+    await openNew(user);
+
+    expect(screen.getByRole("button", { name: "Project, SHOP" })).toBeTruthy();
+  });
+
+  it("starts on the first project when the last project of New task does not exist", async () => {
+    useUiStore.setState({ lastCreateProject: "GONE" });
+    const { user } = await open(ALL, { "/projects": successReply([{ tag: "DOCS" }, { tag: "SHOP" }]) });
+
+    await openNew(user);
+
+    expect(screen.getByRole("button", { name: "Project, DOCS" })).toBeTruthy();
+  });
+
+  it("edits a schedule whose project is not in the list of projects", async () => {
+    const { user } = await open([ALPHA], { "/projects": successReply([]) });
+
+    await openEdit(user, "Alpha");
+
+    expect(descriptionOf(screen.getByRole("dialog"))).toBe("The scheduled task is in SHOP.");
+  });
+
+  it.each([
+    ["the next row", ALL, [ALPHA, CARGO], () => menuButton("Cargo")],
+    ["the row before when no row is after it", [ALPHA, BRAVO], [ALPHA], () => menuButton("Alpha")],
+    ["New scheduled task when no row is left", [BRAVO], [], newButton],
+  ])("gives the focus after an edit of a row that left to %s", async (_, before, after, target) => {
+    const { user, refresh } = await open(before);
+    await openEdit(user, "Bravo");
+    await refresh(after);
+
+    await click(user, "Cancel");
+
+    expect(document.activeElement).toBe(target());
+  });
+
+  it("gives the focus to main when the button left while New was open", async () => {
+    const { user, router, replies } = await open([]);
+    await openNew(user);
+    replies["/projects"] = successReply([]);
+    await act(() => router.options.context.queryClient.invalidateQueries({ queryKey: daemonKeys.projects() }));
+    await settle();
+
+    await click(user, "Cancel");
+
+    expect(document.activeElement).toBe(screen.getByRole("main"));
+  });
+
+  it("has no button with no projects, and moves its focus to main when it leaves", async () => {
+    const { router, replies } = await open([]);
+    newButton().focus();
+    replies["/projects"] = successReply([]);
+
+    await act(() => router.options.context.queryClient.invalidateQueries({ queryKey: daemonKeys.projects() }));
+    await settle();
+
+    expect(screen.queryByRole("button", { name: "New scheduled task" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("main"));
   });
 });

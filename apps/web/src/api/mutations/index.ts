@@ -46,12 +46,14 @@ export type { ContinueAfterLimitWrite, DefaultAgentWrite } from "./config";
 export { bodyCorrection, failureKind, refusalPath, refusalWords, titleCorrection, WriteError } from "./notices";
 export type { FailureKind, SkippedNotice, WriteFailure } from "./notices";
 export {
+  scheduleCreateOptions,
   scheduleDeleteOptions,
+  scheduleEditOptions,
   scheduleSwitchOptions,
   usePendingScheduleDeletes,
   usePendingScheduleSwitches,
 } from "./schedules";
-export type { ScheduleDelete, ScheduleSwitch } from "./schedules";
+export type { ScheduleCreate, ScheduleDelete, ScheduleEdit, ScheduleSwitch } from "./schedules";
 export {
   addWorkflowOptions,
   closeSkillInstallFailure,

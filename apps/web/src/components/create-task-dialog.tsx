@@ -1,11 +1,9 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Field } from "@base-ui/react/field";
-import { Menu } from "@base-ui/react/menu";
 import { useMutation, type QueryClient } from "@tanstack/react-query";
 import type { Client, Config, ProjectSummary, TaskEntry } from "@tasma/protocol";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { bodyCorrection, createRefusal, taskCreateOptions, type Created } from "../api/mutations";
-import { boardOrder } from "../lib/board";
 import type { FinalFocus } from "../lib/final-focus";
 import { CaretDownIcon, WarningIcon } from "../lib/icons";
 import {
@@ -16,10 +14,11 @@ import {
   type PickedValues,
   type TaskDraft,
 } from "../lib/task-draft";
+import { projectWords } from "../lib/project-words";
 import { priorityChoices, statusChoices, workflowChoices } from "../lib/task-properties";
 import { BLANK_TITLE, isBlankTitle } from "../lib/text-draft";
 import { useFocusEmptiedWhileOpening } from "../lib/use-focus-emptied-while-opening";
-import { useFocusLost } from "../lib/use-focus-lost";
+import { useSelectedProject } from "../lib/use-selected-project";
 import { asSentences, useNoticeStore } from "../store/notices";
 import { useModalDialog } from "../store/ui";
 import { ConfirmDialog } from "./confirm-dialog";
@@ -32,13 +31,11 @@ import {
   DIALOG_VIEWPORT_CLASS,
   FIELD_BORDER_CLASS,
   FIELD_ERROR_CLASS,
-  POPUP_CLASS,
-  POSITIONER_CLASS,
   PROPERTY_TRIGGER_CLASS,
 } from "./control-classes";
 import { LabelPicker } from "./label-picker";
 import { KeyHint, MarkdownEditor, MarkdownEditorHint } from "./markdown-editor";
-import { ProjectMenuItems, ProjectName } from "./project-select";
+import { ProjectField } from "./project-field";
 import { PropertyMenu } from "./property-menu";
 
 const CANNOT_CANCEL = "The task is being created and cannot be cancelled now.";
@@ -93,10 +90,6 @@ function Caret(): ReactNode {
   return <CaretDownIcon size={14} aria-hidden="true" className="shrink-0 text-dim" />;
 }
 
-function projectWords({ name, tag }: ProjectSummary): string {
-  return name === undefined ? tag : `${name} ${tag}`;
-}
-
 function workflowWords(before: string | null, after: string | null): string[] {
   if (after === before) {
     return [];
@@ -112,68 +105,6 @@ function changedWords(before: TaskDraft, after: TaskDraft): string[] {
     ...(after.priority === before.priority ? [] : [`Priority is now ${after.priority ?? "None"}.`]),
     ...workflowWords(before.workflow, after.workflow),
   ];
-}
-
-type ProjectFieldProps = {
-  labelId: string;
-  projects: readonly ProjectSummary[];
-  selected: ProjectSummary;
-  onPick: (tag: string) => void;
-  /** The menu has closed, and focus is back on its trigger. */
-  onClosed: () => void;
-  onFocusLost: () => void;
-};
-
-function ProjectField({ labelId, projects, selected, onPick, onClosed, onFocusLost }: ProjectFieldProps): ReactNode {
-  const triggerId = useId();
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-
-  useFocusLost(triggerRef, onFocusLost, open);
-
-  return (
-    <Menu.Root
-      highlightItemOnHover={false}
-      open={open}
-      onOpenChange={setOpen}
-      onOpenChangeComplete={(opened) => {
-        if (!opened) {
-          onClosed();
-        }
-      }}
-    >
-      <Menu.Trigger
-        ref={triggerRef}
-        id={triggerId}
-        aria-labelledby={`${labelId} ${triggerId}`}
-        className={PROPERTY_TRIGGER_CLASS.field}
-      >
-        <ProjectName name={selected.name} tag={selected.tag} />
-        <Caret />
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Positioner align="end" sideOffset={4} className={POSITIONER_CLASS}>
-          {/* The modal dialog locks the scroll of the page, and the list of all projects can be longer than the
-              window. */}
-          <Menu.Popup
-            aria-labelledby={labelId}
-            className={`max-h-(--available-height) min-w-52 overflow-y-auto ${POPUP_CLASS}`}
-          >
-            <Menu.RadioGroup
-              value={selected.tag}
-              onValueChange={(next: string) => {
-                if (next !== selected.tag) {
-                  onPick(next);
-                }
-              }}
-            >
-              <ProjectMenuItems projects={projects} />
-            </Menu.RadioGroup>
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
-  );
 }
 
 /**
@@ -198,17 +129,8 @@ export function CreateTaskDialog({
 }: CreateTaskDialogProps): ReactNode {
   const { mutateAsync: create, isPending } = useMutation(taskCreateOptions(queryClient, client));
   const [tag, setTag] = useState(startTag);
-  const current = projects.find((project) => project.tag === tag);
-  // A selected project that leaves the board is still the one a create goes to.
-  const [kept, setKept] = useState(current!);
-  if (current !== undefined && current !== kept) {
-    setKept(current);
-  }
-  const selected = current ?? kept;
-  const menuProjects = current === undefined
-    ? boardOrder(projects.map((project) => project.tag), [tag])
-        .map((menuTag) => projects.find((project) => project.tag === menuTag) ?? selected)
-    : projects;
+  const { selected, menuProjects } = useSelectedProject(projects, tag);
+  const [projectOpen, setProjectOpen] = useState(false);
   const [first] = useState(() => firstDraft(
     column?.[startTag] ?? selected.config.default_status,
     selected.config.workflows,
@@ -234,6 +156,7 @@ export function CreateTaskDialog({
   const titleRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const projectId = useId();
+  const projectTriggerId = useId();
   const statusId = useId();
   const priorityId = useId();
   const labelsId = useId();
@@ -440,7 +363,13 @@ export function CreateTaskDialog({
                   <>
                     <span id={projectId} className={ROW_LABEL_CLASS}>Project</span>
                     <ProjectField
-                      labelId={projectId}
+                      triggerId={projectTriggerId}
+                      triggerName={{ "aria-labelledby": `${projectId} ${projectTriggerId}` }}
+                      menuName={{ "aria-labelledby": projectId }}
+                      className={PROPERTY_TRIGGER_CLASS.field}
+                      align="end"
+                      open={projectOpen}
+                      onOpenChange={setProjectOpen}
                       projects={menuProjects}
                       selected={selected}
                       onPick={pickProject}

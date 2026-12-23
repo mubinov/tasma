@@ -407,13 +407,13 @@ describe("the focus after a refresh", () => {
     expect(document.activeElement).toBe(menuButton("Bravo"));
   });
 
-  it("goes to main when the last row leaves", async () => {
+  it("goes to New scheduled task when the last row leaves", async () => {
     const refresh = await open([ALPHA]);
     chatLink("Alpha").focus();
 
     await refresh([]);
 
-    expect(document.activeElement).toBe(screen.getByRole("main"));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "New scheduled task" }));
   });
 
   it("does not move when a row without it leaves", async () => {

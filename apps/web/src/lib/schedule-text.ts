@@ -1,23 +1,29 @@
 import type { Schedule, ScheduleDay } from "@tasma/protocol";
 import { clockTime, dayAndYear } from "./chat-time";
 
-const WEEK: readonly [ScheduleDay, string][] = [
-  ["mon", "Mon"],
-  ["tue", "Tue"],
-  ["wed", "Wed"],
-  ["thu", "Thu"],
-  ["fri", "Fri"],
-  ["sat", "Sat"],
-  ["sun", "Sun"],
+type WeekDay = { day: ScheduleDay; short: string; long: string };
+
+export const WEEK: readonly WeekDay[] = [
+  { day: "mon", short: "Mon", long: "Monday" },
+  { day: "tue", short: "Tue", long: "Tuesday" },
+  { day: "wed", short: "Wed", long: "Wednesday" },
+  { day: "thu", short: "Thu", long: "Thursday" },
+  { day: "fri", short: "Fri", long: "Friday" },
+  { day: "sat", short: "Sat", long: "Saturday" },
+  { day: "sun", short: "Sun", long: "Sunday" },
 ];
 
+export const WEEKDAYS: readonly ScheduleDay[] = ["mon", "tue", "wed", "thu", "fri"];
+
+export const WEEKEND: readonly ScheduleDay[] = ["sat", "sun"];
+
 /** "Mon–Wed, Sat": three or more days in a row are a range. */
-function daysText(days: readonly ScheduleDay[]): string {
+export function daysText(days: readonly ScheduleDay[]): string {
   const rows: string[][] = [[]];
 
-  for (const [day, name] of WEEK) {
+  for (const { day, short } of WEEK) {
     if (days.includes(day)) {
-      rows.at(-1)!.push(name);
+      rows.at(-1)!.push(short);
     } else {
       rows.push([]);
     }
@@ -51,7 +57,7 @@ function runDay(date: Date, now: number): string {
   }
 
   // getDay() counts from Sunday.
-  const [, weekday] = WEEK[(date.getDay() + 6) % 7]!;
+  const { short: weekday } = WEEK[(date.getDay() + 6) % 7]!;
   return `${weekday} ${dayAndYear(date, now)}`;
 }
 

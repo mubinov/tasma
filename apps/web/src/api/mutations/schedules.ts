@@ -1,5 +1,5 @@
 import { mutationOptions, type QueryClient } from "@tanstack/react-query";
-import { ProtocolError, type Client } from "@tasma/protocol";
+import { ProtocolError, type Client, type ScheduleChange, type ScheduleInput } from "@tasma/protocol";
 import { scheduleKey } from "../../lib/schedule-order";
 import { reopenNotice, useNoticeStore } from "../../store/notices";
 import { daemonKeys } from "../queries";
@@ -17,28 +17,37 @@ export type ScheduleSwitch = ScheduleWrite & { on: boolean };
 
 export type ScheduleDelete = ScheduleWrite;
 
+export type ScheduleCreate = { tag: string; input: ScheduleInput };
+
+export type ScheduleEdit = { tag: string; id: number; change: ScheduleChange };
+
 // Under the projects, because `usePendingVariables` reads only that prefix.
 const SWITCH_KEY = [...daemonKeys.projects(), "schedule-switch"] as const;
 
 const DELETE_KEY = [...daemonKeys.projects(), "schedule-delete"] as const;
 
-/** One queue, so a delete is sent after a switch change of the same schedule. */
+const CREATE_KEY = [...daemonKeys.projects(), "schedule-create"] as const;
+
+const EDIT_KEY = [...daemonKeys.projects(), "schedule-edit"] as const;
+
+/** One queue, so a delete or an edit is sent after a switch change of the same schedule. */
 const SCHEDULE_WRITE_SCOPE = { id: "schedule-write" };
 
 function failureKey(write: ScheduleWrite): string {
   return `schedule-write-failure:${scheduleKey(write)}`;
 }
 
-/**
- * The write stays pending until the list holds its result, so the screen shows
- * no old value for a moment. The announcement comes after that wait: the switch
- * refuses a change before it.
- */
+/** Ends when the list holds the result of a write, so the screen shows no old value for a moment. */
+async function listRead(queryClient: QueryClient): Promise<void> {
+  await queryClient.invalidateQueries({ queryKey: daemonKeys.schedules() });
+  await readsEnded(queryClient, daemonKeys.schedules());
+}
+
+/** The announcement comes after the wait: the switch refuses a change before it. */
 async function writeEnded(queryClient: QueryClient, write: ScheduleWrite, result: string): Promise<void> {
   useNoticeStore.getState().closeNotice(failureKey(write));
 
-  await queryClient.invalidateQueries({ queryKey: daemonKeys.schedules() });
-  await readsEnded(queryClient, daemonKeys.schedules());
+  await listRead(queryClient);
 
   useNoticeStore.getState().announce(`“${write.name}” was ${result}.`);
 }
@@ -93,6 +102,42 @@ export function scheduleDeleteOptions(queryClient: QueryClient, client: Client) 
       writeFailed(queryClient, write, error);
     },
   });
+}
+
+/** A write of the schedule dialog, which stays open until the write ends and shows the failure itself. */
+function dialogWriteOptions<Write>(
+  queryClient: QueryClient,
+  mutationKey: readonly string[],
+  request: (write: Write) => Promise<unknown>,
+) {
+  return mutationOptions<void, WriteError, Write>({
+    mutationKey,
+    mutationFn: async (write) => {
+      try {
+        await request(write);
+      } catch (cause) {
+        throw new WriteError(cause);
+      }
+    },
+    retry: 0,
+    scope: SCHEDULE_WRITE_SCOPE,
+    onSuccess: () => listRead(queryClient),
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: daemonKeys.schedules() });
+    },
+  });
+}
+
+export function scheduleCreateOptions(queryClient: QueryClient, client: Client) {
+  return dialogWriteOptions<ScheduleCreate>(queryClient, CREATE_KEY, ({ tag, input }) => (
+    client.createSchedule(tag, input)
+  ));
+}
+
+export function scheduleEditOptions(queryClient: QueryClient, client: Client) {
+  return dialogWriteOptions<ScheduleEdit>(queryClient, EDIT_KEY, ({ tag, id, change }) => (
+    client.updateSchedule(tag, id, change)
+  ));
 }
 
 /** The values that the pending and queued switch writes set, by `scheduleKey`. */

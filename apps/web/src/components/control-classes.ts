@@ -9,6 +9,10 @@ export const TRIGGER_CLASS
 export const FIELD_TRIGGER_CLASS
   = "flex min-h-8 w-full min-w-0 items-center justify-between gap-1.5 rounded-control border border-line bg-surface py-1 pr-2 pl-2.5 text-left text-sm text-text hover:border-graphic data-[popup-open]:border-graphic";
 
+/** `FIELD_TRIGGER_CLASS` inside a sentence: as wide as its value. `data-invalid` marks an error. */
+export const SENTENCE_TRIGGER_CLASS
+  = "inline-flex min-h-8 min-w-0 max-w-full items-center justify-between gap-1.5 rounded-control border bg-surface py-1 pr-2 pl-2.5 text-left text-sm text-text not-data-invalid:border-line not-data-invalid:hover:border-graphic not-data-invalid:data-[popup-open]:border-graphic data-invalid:border-signal";
+
 /** The caret of a trigger in the picker line, which has `group/picker`. */
 export const PICKER_CARET_CLASS = "shrink-0 text-dim group-aria-expanded/picker:rotate-180 group-aria-expanded/picker:text-text";
 
@@ -136,6 +140,9 @@ export const DIALOG_PANEL_CLASS
 // Its own constant: an appended `max-w-*` would not override the first one.
 export const DIALOG_PANEL_WIDE_CLASS
   = "my-auto w-full max-w-[560px] rounded-panel border border-line bg-surface px-6 pt-5 pb-6 shadow-float";
+
+export const DIALOG_PANEL_MEDIUM_CLASS
+  = "my-auto w-full max-w-[520px] rounded-panel border border-line bg-surface px-6 pt-5 pb-6 shadow-float";
 
 export const DIALOG_ACTIONS_CLASS = "mt-5 flex justify-end gap-2";
 
