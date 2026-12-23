@@ -94,11 +94,11 @@ type VirtualListProps<T> = ListName & ToTop & {
    */
   onEnd?: () => void;
   /**
-   * Rows that come before the rows in view do not move them while the pointer is in the region, or while the region
-   * holds a focus that no press in it gave. Otherwise a list at its top stays at its top and shows the rows, unless
-   * the row of `selectedKey` is whole in view and would not be whole at the top. A scrolled list keeps the rows in view
-   * in place, unless a new row comes first and the row of `selectedKey` is whole in view, now and at the top: then the
-   * list goes to its top. While the scroll of `goToTop` runs, an update keeps the offset.
+   * Rows that come before the rows in view do not move them while the region holds a focus that no press in it gave, or
+   * while the list is scrolled and the pointer is in the region. Otherwise a list at its top stays at its top and shows
+   * the rows, unless the row of `selectedKey` is whole in view and would not be whole at the top. A scrolled list keeps
+   * the rows in view in place, unless a new row comes first and the row of `selectedKey` is whole in view, now and at
+   * the top: then the list goes to its top. While the scroll of `goToTop` runs, an update keeps the offset.
    */
   anchorTop?: boolean;
   /** The row that `anchorTop` keeps whole in view. */
@@ -295,7 +295,7 @@ export function VirtualList<T>({
 
   // "end" keeps the rows in view in place, "start" keeps the offset, and "top" is "start" and then a move to the top.
   function anchorOf(virtualizer: Virtualizer<HTMLDivElement, Element>): "start" | "end" | "top" {
-    if (pointerIn || (focusIn && !pointerFocus)) {
+    if ((pointerIn && !atTop) || (focusIn && !pointerFocus)) {
       return "end";
     }
 

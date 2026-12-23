@@ -749,7 +749,8 @@ describe("footer", () => {
 });
 
 describe("anchorTop", () => {
-  const anchored = (items: readonly string[]) => rovingList({ items, anchorTop: true });
+  const anchored = (items: readonly string[], selectedKey?: string) =>
+    rovingList({ items, anchorTop: true, selectedKey });
   const added = ["new 1", "new 0", ...rows];
 
   it("shows rows that come first at the top while the list is at its top, with neither the pointer nor the focus in it", () => {
@@ -772,7 +773,7 @@ describe("anchorTop", () => {
     expect(region.top()).toBe(320 + 2 * ROW_HEIGHT);
   });
 
-  it("keeps the rows in view in place when rows come first while the pointer is in the list", () => {
+  it("shows rows that come first at the top while the list is at its top and the pointer is in it", () => {
     const { container, rerender } = render(anchored(rows));
     const element = regionOf(container);
     const region = scrollable(element);
@@ -780,7 +781,8 @@ describe("anchorTop", () => {
 
     rerender(anchored(added));
 
-    expect(region.top()).toBe(2 * ROW_HEIGHT);
+    expect(region.top()).toBe(0);
+    expect(screen.getAllByRole("listitem")[0]?.textContent).toBe("new 1");
   });
 
   it("keeps the rows in view in place when rows come first while the focus is in the list, and not after the focus leaves", () => {
@@ -797,55 +799,48 @@ describe("anchorTop", () => {
     expect(region.top()).toBe(0);
   });
 
-  it("keeps the rows in view in place when rows come first to a list that mounted under the pointer", () => {
+  it("keeps the rows in view in place when a row comes first to a scrolled list that mounted under the pointer", () => {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the element as `this`
     const matches = Element.prototype.matches;
     vi.spyOn(Element.prototype, "matches").mockImplementation(function (this: Element, selectors: string) {
       return selectors === ":hover" ? this.tagName === "DIV" : matches.call(this, selectors);
     });
-    const { container, rerender } = render(anchored(rows));
+    const { container, rerender } = render(anchored(rows, "row 3"));
     const region = scrollable(regionOf(container));
+    region.scrollTo(ROW_HEIGHT);
 
-    rerender(anchored(added));
+    rerender(anchored(["new 0", ...rows], "row 3"));
 
     expect(region.top()).toBe(2 * ROW_HEIGHT);
   });
 
-  it.each([
-    ["the pointer", (region: HTMLElement) => {
-      fireEvent.pointerEnter(region);
-    }],
-    ["the focus", () => {
-      stubFocusVisible(false);
-      link("row 5").focus();
-    }],
-  ])("keeps the view when the first row in view goes to a later place while %s is in the list", (_case, enter) => {
+  it("keeps the view when the first row in view goes to a later place while the focus is in the list", () => {
     const { container, rerender } = render(anchored(rows));
-    const element = regionOf(container);
-    const region = scrollable(element);
-    enter(element);
+    const region = scrollable(regionOf(container));
+    stubFocusVisible(false);
+    link("row 5").focus();
 
     rerender(anchored([...rows.slice(1, 11), "row 0", ...rows.slice(11)]));
 
     expect(region.top()).toBe(0);
   });
 
-  it("keeps the view when the first row in view and the row after it change places while the pointer is in the list", () => {
+  it("keeps the view when the first row in view and the row after it change places while the focus is in the list", () => {
     const { container, rerender } = render(anchored(rows));
-    const element = regionOf(container);
-    const region = scrollable(element);
-    fireEvent.pointerEnter(element);
+    const region = scrollable(regionOf(container));
+    stubFocusVisible(false);
+    link("row 5").focus();
 
     rerender(anchored(["row 1", "row 0", ...rows.slice(2)]));
 
     expect(region.top()).toBe(0);
   });
 
-  it("keeps the rows after the first row in view in place when it goes to a later place and a row comes first", () => {
+  it("keeps the rows after the first row in view in place when it goes to a later place and a row comes first while the focus is in the list", () => {
     const { container, rerender } = render(anchored(rows));
-    const element = regionOf(container);
-    const region = scrollable(element);
-    fireEvent.pointerEnter(element);
+    const region = scrollable(regionOf(container));
+    stubFocusVisible(false);
+    link("row 5").focus();
 
     rerender(anchored(["new 0", ...rows.slice(1, 11), "row 0", ...rows.slice(11)]));
 
@@ -873,14 +868,15 @@ describe("anchorTop", () => {
     expect(region.top()).toBe(320 - ROW_HEIGHT);
   });
 
-  it("shows rows that come first at the top again after the pointer leaves", () => {
-    const { container, rerender } = render(anchored(rows));
+  it("goes to its top again when a row comes first after the pointer leaves", () => {
+    const { container, rerender } = render(anchored(rows, "row 3"));
     const element = regionOf(container);
     const region = scrollable(element);
+    region.scrollTo(ROW_HEIGHT);
     fireEvent.pointerEnter(element);
     fireEvent.pointerLeave(element);
 
-    rerender(anchored(added));
+    rerender(anchored(["new 0", ...rows], "row 3"));
 
     expect(region.top()).toBe(0);
   });
@@ -958,15 +954,39 @@ describe("selectedKey and renderToTop", () => {
   }
 
   describe("a list at its top", () => {
-    it("keeps the rows in view in place while the pointer is in the list, and shows the button", () => {
+    it("stays at its top and shows the new rows while the pointer is in the list", () => {
       const { container, rerender } = render(list(rows, "row 2"));
       const region = scrollable(regionOf(container));
       fireEvent.pointerEnter(regionOf(container));
 
       rerender(list(added, "row 2"));
 
+      expect(region.top()).toBe(0);
+      expect(firstRow()).toBe("new 0");
+      expect(topButton()).toBeNull();
+    });
+
+    it("keeps the rows in view in place while the pointer is in the list when the selected row would not be whole at the top", () => {
+      const { container, rerender } = render(list(rows, "row 9"));
+      const region = scrollable(regionOf(container));
+      fireEvent.pointerEnter(regionOf(container));
+
+      rerender(list(added, "row 9"));
+
       expect(region.top()).toBe(ROW_HEIGHT);
       expect(topButton()).not.toBeNull();
+    });
+
+    it("keeps the rows in view in place while the pointer and a focus with no press are in the list", () => {
+      const { container, rerender } = render(list(rows));
+      const region = scrollable(regionOf(container));
+      fireEvent.pointerEnter(regionOf(container));
+      stubFocusVisible(false);
+      link("row 5").focus();
+
+      rerender(list(added));
+
+      expect(region.top()).toBe(ROW_HEIGHT);
     });
 
     it("keeps the rows in view in place when the selected row is whole in view and would not be whole at the top", () => {
@@ -983,13 +1003,14 @@ describe("selectedKey and renderToTop", () => {
       const { container, rerender } = render(list(rows, "row 3"));
       const region = scrollable(regionOf(container));
       withoutScrollEvents(regionOf(container));
-      fireEvent.pointerEnter(regionOf(container));
+      stubFocusVisible(false);
+      link("row 5").focus();
 
       rerender(list(added, "row 3"));
       expect(region.top()).toBe(ROW_HEIGHT);
       expect(topButton()).not.toBeNull();
 
-      fireEvent.pointerLeave(regionOf(container));
+      screen.getByRole("button", { name: "Before" }).focus();
       rerender(list(["new 1", ...added], "row 3"));
       expect(region.top()).toBe(0);
     });
@@ -998,13 +1019,14 @@ describe("selectedKey and renderToTop", () => {
       const few = rows.slice(0, 3);
       const { container, rerender } = render(list(few));
       const region = clamping(regionOf(container));
-      fireEvent.pointerEnter(regionOf(container));
+      stubFocusVisible(false);
+      link("row 1").focus();
 
       rerender(list(["new 0", ...few]));
       expect(region.top()).toBe(0);
       expect(topButton()).toBeNull();
 
-      fireEvent.pointerLeave(regionOf(container));
+      screen.getByRole("button", { name: "Before" }).focus();
       rerender(list(["new 1", ...added]));
       expect(region.top()).toBe(0);
       expect(firstRow()).toBe("new 1");
@@ -1049,7 +1071,7 @@ describe("selectedKey and renderToTop", () => {
 
       fireEvent.pointerEnter(regionOf(container));
       rerender(list(["new 1", ...added], "row 3"));
-      expect(region.top()).toBe(ROW_HEIGHT);
+      expect(region.top()).toBe(0);
     });
 
     it("reads the height of a row that a resize measured before the update", () => {
@@ -1216,11 +1238,12 @@ describe("selectedKey and renderToTop", () => {
       region.scrollTo(0);
       expect(topButton()).toBeNull();
 
+      region.scrollTo(ROW_HEIGHT);
       update();
-      expect(region.top()).toBe(ROW_HEIGHT);
+      expect(region.top()).toBe(2 * ROW_HEIGHT);
 
       fireEvent.pointerLeave(regionOf(container));
-      region.scrollTo(0);
+      region.scrollTo(ROW_HEIGHT);
       rerender(list(["new 1", ...added], "row 3"));
       expect(region.top()).toBe(0);
     });
@@ -1335,10 +1358,11 @@ describe("selectedKey and renderToTop", () => {
       const { rerender, region, scrollTo } = await goingToTop();
       scrollTo.mockRestore();
       region.scrollTo(0);
+      region.scrollTo(160);
 
       rerender(list(added));
 
-      expect(region.top()).toBe(ROW_HEIGHT);
+      expect(region.top()).toBe(160 + ROW_HEIGHT);
     });
 
     it.each([
