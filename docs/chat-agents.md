@@ -162,6 +162,68 @@ When a usage limit of Claude or Codex stops a chat, for example the 5-hour limit
 - Tasma does not continue a chat that you marked as not active, an old chat of a step that you restarted, or a chat of a closed task.
 - While an agent is at its usage limit, a new step chat with no agent that you pick, whose step names that agent, runs in the default agent. It fails when the step requires the agent, or when the default agent is that same agent. See [When a step agent is not available](#when-a-step-agent-is-not-available).
 
+## Schedules
+
+A schedule starts a new project chat with a prompt at the times that you set. The chat has no task. With no agent in the schedule, the chat uses the default agent and the start values of New chat. The options of a schedule apply only to its chats: they do not change the start values of your next chats.
+
+- A run starts up to 1 minute after its time. The times are in the time zone of the Mac.
+- A run occurs only while the Tasma daemon runs and the Mac is awake. The daemon continues after the app quits. After a restart of the Mac, it does not run until you open Tasma or run `tasma`.
+- Missed runs: when the daemon runs again or the Mac wakes, Tasma starts only the last missed run of each schedule, and only within 24 hours after its time.
+- Tasma skips a run while the last chat of the schedule still works. The chat also works while it waits for a permission or for the answer to a question, and while a `[job]` or a subagent runs. A skipped run does not run later. A chat that only waits for your next message does not stop a run.
+- A start that Tasma refuses makes no chat, for example when the project has no folder. An agent that cannot run makes a chat with the error of the table in [Errors](#errors). A usage limit acts as in a new chat.
+- The agent of a scheduled chat stops 1 hour after its last answer, as in each chat with no task.
+
+### The schedules file
+
+The schedules of a project are in `~/.tasma/projects/<TAG>/schedules.yml`. You can edit this file by hand:
+
+```yaml
+next_schedule_id: 3
+schedules:
+  - id: 1
+    name: Morning inbox
+    prompt: Sort the new letters in the folder inbox.
+    days: [mon, tue, wed, thu, fri]
+    times: ["08:30", "14:00"]
+    enabled: true
+  - id: 2
+    name: Weekly report
+    prompt: |
+      Read the notes of this week.
+      Write a report of one page.
+    days: [fri]
+    times: ["16:00"]
+    enabled: true
+    agent: claude
+    options:
+      mode: acceptEdits
+```
+
+| Field | Rule |
+|---|---|
+| `id` | Required. A whole number of 1 or more, different for each schedule of the file. |
+| `name` | Required. One line of text that is not blank. |
+| `prompt` | Required. Text that is not blank. It is the first message of the chat. |
+| `days` | Required. A list of one or more different values of `mon`, `tue`, `wed`, `thu`, `fri`, `sat` and `sun`. |
+| `times` | Required. A list of one or more different times from `"00:00"` to `"23:59"`, each with 2 digits for the hour and 2 for the minute. |
+| `enabled` | Required. `true` or `false`. A schedule with `false` does not run. |
+| `agent` | Optional. `claude` or `codex`. |
+| `options` | Optional, and only with `agent`. At most 16 entries from the name of an option of the agent to a value, for example `mode: acceptEdits`. No name and no value is empty. |
+
+The values of `mode` are not the names that the app shows:
+
+| Agent | Values of `mode` |
+|---|---|
+| `claude` | `default` (Manual), `acceptEdits` (Accept edits), `auto` (Auto), `bypassPermissions` (Bypass permissions) |
+| `codex` | `read-only` (Read-only), `workspace-write` (Workspace access), `agent` (Auto review), `agent-full-access` (Full access), `permission-profile:<name>` (a permission profile of your Codex config) |
+
+- **Check the values of `options`.** When the agent does not offer or does not accept a value, for example `mode: manual`, Tasma does not apply it, and the chat runs with the start value of New chat. That mode can have more permissions than you want, for example Bypass permissions when your Claude Code settings select it: see the start mode of each agent in [When the agent runs](#when-the-agent-runs). The run still counts as started.
+- A schedule with the value `plan` of `mode` for `claude`, or of `collaboration_mode` for `codex`, makes no chat: Tasma refuses the start.
+- Tasma sets `next_schedule_id`, the id of the next new schedule. Do not make it lower.
+- An entry that breaks a rule does not run, and the other entries do. When the file cannot be read, no schedule of the project runs.
+- Tasma sees an edit within 1 minute. A new schedule, a new time and a schedule that you turn on do not run for a time that is already past.
+- The file `schedule-runs.json` in the same folder belongs to Tasma. Do not edit it.
+
 ## Errors
 
 A chat that cannot run its agent, whose agent refuses a command, or whose agent Tasma stops after a long job, fails with one of these texts. After you correct the cause, send a message in the chat. Tasma starts the agent again. In a chat with no task, `Start a new chat for this step.` reads `Start a new chat.`, and you start a new chat of the project.

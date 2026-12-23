@@ -51,6 +51,7 @@ import type { ProjectHost } from "../projects/host.js";
 import { projectRoutes } from "../projects/routes.js";
 import { scheduleRoutes } from "../schedules/routes.js";
 import { createScheduleRuns } from "../schedules/runs.js";
+import { createScheduler } from "../schedules/scheduler.js";
 import { createSetupChecks } from "../setup/checks.js";
 import { setupRoutes } from "../setup/routes.js";
 import { createSkillInstaller } from "../setup/skill-install.js";
@@ -320,6 +321,7 @@ export async function startDaemon(options: {
   const installer = createSkillInstaller({ adapters, env });
   const lister = createFileLister();
   const scheduleRuns = createScheduleRuns({ root });
+  const scheduler = createScheduler({ root, host, writes, runs: scheduleRuns, chats, starts, publish, stderr });
   const entries = [
     ...projectRoutes(host, writes, chats),
     ...scheduleRoutes({ root, writes, publish, runs: scheduleRuns, stderr }),
@@ -346,6 +348,7 @@ export async function startDaemon(options: {
 
   async function closeServing(): Promise<void> {
     limitContinue.close();
+    const schedulerClosed = scheduler.close();
     // Before the holds close, so the reply of each released held read closes its connection.
     connections.closeAfterEachReply();
     feed.close();
@@ -357,6 +360,8 @@ export async function startDaemon(options: {
     installer.stop();
     lister.stop();
     await drain(server, drainMs);
+    // Before the record goes: the next daemon can write the same run state.
+    await schedulerClosed;
     // The daemon never calls process.exit, so an agent process or an index left
     // open would hold its pipes or its watch handle and the process would never
     // end.
@@ -431,6 +436,7 @@ export async function startDaemon(options: {
   watching.tree = await watchTree({ root, onChange: publish });
   watching.rescans = startRescans({ feed, tree: watching.tree, host });
   limitContinue.start();
+  scheduler.start();
 
   let stopping: Promise<void> | undefined;
 

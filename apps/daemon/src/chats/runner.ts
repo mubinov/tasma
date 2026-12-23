@@ -32,6 +32,7 @@ import type {
   Diagnostic,
   PermissionAnswer,
   ProjectChat,
+  ProjectChatSchedule,
   QuestionAnswer,
 } from "@tasma/protocol";
 import { AgentClosed, connectAgent, errorReason, isInvalidRequest, SessionNotFound, spawnAgent } from "../agents/acp.js";
@@ -165,6 +166,9 @@ export type ChatRunner = {
    * Each entry of `options` waits for the session as a pick does, and applies
    * before the first prompt; no caller waits for it, so a fault of it is a
    * line on stderr. A hidden value in `options` is an `option-refused` refusal.
+   * With `schedule`, the chat states it, and the options are no picks: the
+   * record of the chat has them from its creation, so each new session of the
+   * chat gets them, and they do not become the defaults of the agent.
    */
   startProjectChat(input: {
     tag: string;
@@ -174,6 +178,7 @@ export type ChatRunner = {
     client: string;
     options?: Readonly<Record<string, string>>;
     files?: readonly IncomingFile[];
+    schedule?: ProjectChatSchedule;
   }): Promise<LiveChat<ProjectChat>>;
   running(live: AnyLiveChat): RunningChat | undefined;
   /**
@@ -1320,6 +1325,7 @@ export function createChatRunner(options: {
    * `run.session` in the step that finds no waiting pick left, unless the run
    * ended. Gives the answers of the waiting picks that it applied; a waiting
    * pick that it did not reach stays in `run.waiting`, for the end of the run.
+   * A pick of the chat that a new session does not offer gives a line on stderr.
    */
   async function applyOptions(run: Run, { session, created, logged }: OpenedSession): Promise<PickAnswer[]> {
     if (run.quiet) return [];
@@ -1333,10 +1339,11 @@ export function createChatRunner(options: {
     }
     if (run.options.length > 0) await append(run, optionsEvent(run.options));
     const defaults = created && run.options.length > 0 ? await files.defaultsOf(agent, run.options) : {};
+    const chosen = live.chat.options ?? {};
     const plan = applyPlan(agent, run.options, {
       defaults,
       logged: resumedValues(agent, run.options, logged),
-      chosen: live.chat.options ?? {},
+      chosen,
       waiting: run.waiting,
     });
 
@@ -1349,6 +1356,10 @@ export function createChatRunner(options: {
         const answer = await applyPick(run, session, pick, answers);
         if (answer === "closed") return answers;
         taken ||= answer === "taken";
+      }
+      const own = chosen[configId];
+      if (created && !taken && own !== undefined && offering(run.options, configId, own) === undefined) {
+        stderr.write(chatFault(live, `the agent offers no value "${own}" for "${configId}", so it did not apply`));
       }
       let rest = taken ? [] : values;
       let value = valueToSend(agent, run.options, configId, rest);
@@ -1843,17 +1854,17 @@ export function createChatRunner(options: {
       return live;
     },
 
-    async startProjectChat({ tag, title, agent, text, client, options: picks, files: attached }) {
+    async startProjectChat({ tag, title, agent, text, client, options: picks, files: attached, schedule }) {
       const refusal = hiddenOption(agent, picks ?? {});
       if (refusal !== undefined) throw new ChatStartRefusal("option-refused", refusal);
       const { adapter, path } = await startSetup(tag, agent);
       const launch = await launchOf(adapter);
       const live = await chats.createProjectChat(
         tag,
-        { title, agent, folder: path },
+        { title, agent, folder: path, ...(schedule === undefined ? {} : { schedule, options: picks }) },
         { text, client, files: attached },
       );
-      await launchCreated(live, adapter, launch, path, projectIdleMs, picks);
+      await launchCreated(live, adapter, launch, path, projectIdleMs, schedule === undefined ? picks : undefined);
       return live;
     },
 

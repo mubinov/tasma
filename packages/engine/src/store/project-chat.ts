@@ -55,7 +55,13 @@ export type ProjectChatRecord = {
 /** `null` of `limitResetsAt` removes it. */
 export type ProjectChatChange = ChatChange & { title?: string; limitResetsAt?: string | null };
 
-export type ProjectChatInput = { title: string; agent: ChatAgent; folder: string; schedule?: ProjectChatSchedule };
+export type ProjectChatInput = {
+  title: string;
+  agent: ChatAgent;
+  folder: string;
+  options?: Readonly<Record<string, string>>;
+  schedule?: ProjectChatSchedule;
+};
 
 export type ProjectChatList = { chats: ProjectChatRecord[]; diagnostics: StoreDiagnostic[] };
 
@@ -108,8 +114,15 @@ export async function createProjectChat(options: ProjectOptions, input: ProjectC
   const fault = projectInputFault(input);
   if (fault !== undefined) fail("field-required", fault);
   await makeChatDirectories(paths, projectChats, SUBJECT);
-  const { title, agent, folder, schedule } = input;
-  const stored = { title, agent, folder, created: now(), ...(schedule === undefined ? {} : { schedule }) };
+  const { title, agent, folder, options: picks, schedule } = input;
+  const stored = {
+    title,
+    agent,
+    folder,
+    created: now(),
+    ...(picks === undefined ? {} : { options: picks }),
+    ...(schedule === undefined ? {} : { schedule }),
+  };
   return { chat: await writeNewChat(projectChats, stored), ...stored };
 }
 

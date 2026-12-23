@@ -5,7 +5,14 @@
 
 import { openWorkflows, TaskStoreError } from "@tasma/engine";
 import type { WorkflowStep } from "@tasma/engine";
-import type { AgentFallback, ChatAgent, Diagnostic, ProjectChat, ProjectChatStartInput } from "@tasma/protocol";
+import type {
+  AgentFallback,
+  ChatAgent,
+  Diagnostic,
+  ProjectChat,
+  ProjectChatSchedule,
+  ProjectChatStartInput,
+} from "@tasma/protocol";
 import { DaemonError } from "../http/failure.js";
 import type { ProjectHost } from "../projects/host.js";
 import { taskKey } from "../tasks/serialize.js";
@@ -21,7 +28,10 @@ import { titleOf } from "./title.js";
 type StepStart = { live: LiveChat; started: boolean; diagnostics: Diagnostic[]; fallback?: AgentFallback };
 
 /** The start of a project chat after the check of its body. */
-export type ProjectStart = Omit<ProjectChatStartInput, keyof IncomingMessage> & IncomingMessage;
+export type ProjectStart = Omit<ProjectChatStartInput, keyof IncomingMessage> & IncomingMessage & {
+  /** Set only by the scheduler. No route takes it from a client. */
+  schedule?: ProjectChatSchedule;
+};
 
 export type StepChats = {
   /**
@@ -188,7 +198,7 @@ export function createStepChats(options: {
     start: (tag, task, client, restart, given) =>
       locked(taskKey(tag, task), () => startOf(tag, task, client, restart, given)),
 
-    async startProject(tag, { text, client, options, agent: given, files }) {
+    async startProject(tag, { text, client, options, agent: given, files, schedule }) {
       // The runner answers `project-invalid` for a tag with an invalid form.
       await host.open(tag);
       // A body with no text has a file, whose name has a character that is not whitespace.
@@ -201,6 +211,7 @@ export function createStepChats(options: {
         client,
         ...(options === undefined ? {} : { options }),
         ...(files === undefined ? {} : { files }),
+        ...(schedule === undefined ? {} : { schedule }),
       }));
     },
   };

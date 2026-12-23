@@ -315,6 +315,16 @@ describe("readProjectChat, listProjectChats and updateProjectChat", () => {
   });
 });
 
+it("stores the options that the chat is created with", async () => {
+  const root = await tempRoot();
+  const picks = { mode: "default" };
+
+  const created = await createProjectChat(options(root), { ...PROJECT_CHAT_INPUT, options: picks });
+
+  expect(created).toEqual({ chat: 1, ...PROJECT_CHAT_INPUT, created: created.created, options: picks });
+  await expect(readProjectChat(options(root), 1)).resolves.toEqual(created);
+});
+
 describe("the schedule of a project chat", () => {
   const SCHEDULE = { id: 3, name: "Morning inbox", at: "2026-03-04T08:00:00+02:00" };
 

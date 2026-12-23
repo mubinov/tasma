@@ -38,6 +38,7 @@ import {
   get,
   head,
   logFile,
+  noAgentEnv,
   onWorkflow,
   OTHER_UID,
   plant,
@@ -516,18 +517,6 @@ describe("a chat that an earlier daemon left in a turn", () => {
     ]);
   });
 });
-
-/**
- * The environment of a daemon on which no agent is ready: no agent is on PATH
- * and the login shell fails.
- */
-async function noAgentEnv(): Promise<AgentEnv> {
-  const home = await target();
-  const shell = join(home, "shell");
-  await writeFile(shell, "#!/bin/sh\nexit 1\n");
-  await chmod(shell, 0o755);
-  return { SHELL: shell, HOME: home, PATH: "" };
-}
 
 /** The events of chat 1 of task ONE-<digits>. */
 async function eventsOf(root: string, digits: string): Promise<ChatEvent[]> {

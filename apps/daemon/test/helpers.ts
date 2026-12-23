@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import { writeAttachment } from "@tasma/engine";
 import type { IndexedProject } from "@tasma/engine";
 import { attachmentKind, DAEMON_RECORD_FILE } from "@tasma/protocol";
 import type { ChatEvent, ChatFile, DaemonRecord, Diagnostic, Failure } from "@tasma/protocol";
+import type { AgentEnv } from "../src/agents/adapter.js";
 import { REMOVED_VARIABLES } from "../src/agents/process.js";
 import type { AnyLiveChat } from "../src/chats/registry.js";
 import { DaemonError } from "../src/http/failure.js";
@@ -137,6 +138,18 @@ export async function target(): Promise<string> {
   const path = join(await projectsRoot(), "saga");
   await mkdir(path);
   return path;
+}
+
+/**
+ * The environment of a daemon on which no agent is ready: no agent is on PATH
+ * and the login shell fails.
+ */
+export async function noAgentEnv(): Promise<AgentEnv> {
+  const home = await target();
+  const shell = join(home, "shell");
+  await writeFile(shell, "#!/bin/sh\nexit 1\n");
+  await chmod(shell, 0o755);
+  return { SHELL: shell, HOME: home, PATH: "" };
 }
 
 /** A record standing under the name a claim takes, as a daemon that is gone left one. */

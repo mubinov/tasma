@@ -867,6 +867,22 @@ describe("a start of a project chat", () => {
     }]);
   });
 
+  it("gives the runner the schedule of the start, and uses the default agent when the start names none", async () => {
+    const { starts, projectCalls } = await world("codex");
+    const schedule = { id: 3, name: "Morning inbox", at: "2026-01-15T10:30:00.000Z" };
+
+    await starts.startProject("ALPHA", { ...INPUT, schedule });
+
+    expect(projectCalls).toEqual([{
+      tag: "ALPHA",
+      title: "Plan the release",
+      agent: "codex",
+      text: INPUT.text,
+      client: "app",
+      schedule,
+    }]);
+  });
+
   it("gives the runner no options when the start has none", async () => {
     const { starts, projectCalls } = await world();
 
@@ -874,6 +890,7 @@ describe("a start of a project chat", () => {
 
     expect(projectCalls[0]).not.toHaveProperty("options");
     expect(projectCalls[0]).not.toHaveProperty("files");
+    expect(projectCalls[0]).not.toHaveProperty("schedule");
   });
 
   describe("with files", () => {
