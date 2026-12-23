@@ -1,4 +1,4 @@
-import { FlowArrowIcon, FoldersIcon, GearIcon, ListChecksIcon, type IconComponent } from "./lib/icons";
+import { CalendarDotsIcon, FlowArrowIcon, FoldersIcon, GearIcon, ListChecksIcon, type IconComponent } from "./lib/icons";
 
 export type NavigationEntry = {
   path: string;
@@ -29,6 +29,11 @@ export const PRIMARY_NAVIGATION = [
     path: "/workflows",
     label: "Workflows",
     icon: FlowArrowIcon,
+  },
+  {
+    path: "/schedules",
+    label: "Scheduled tasks",
+    icon: CalendarDotsIcon,
   },
 ] as const satisfies readonly NavigationEntry[];
 

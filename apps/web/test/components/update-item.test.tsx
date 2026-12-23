@@ -31,7 +31,7 @@ it.each([
   await renderApp();
 
   expect(screen.queryByRole("button", { name: /update|install|restart/i })).toBeNull();
-  expect(screen.getAllByRole("listitem")).toHaveLength(5);
+  expect(screen.getAllByRole("listitem")).toHaveLength(6);
 });
 
 it.each([

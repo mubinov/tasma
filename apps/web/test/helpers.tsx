@@ -227,10 +227,10 @@ export function stubIntersectionObserver() {
  * holds back.
  *
  * The default map answers `/health`, a complete start read of the setup, an
- * empty `/projects`, an empty `/workflows`, an empty `/chats`, the `off`
- * agent state and `userConfig()`, which is what every test that only mounts
- * the tree needs. A caller's entries extend it, and override by key. The map is
- * returned too: an entry set later answers the next request.
+ * empty `/projects`, an empty `/workflows`, an empty `/schedules`, an empty
+ * `/chats`, the `off` agent state and `userConfig()`, which is what every test
+ * that only mounts the tree needs. A caller's entries extend it, and override by
+ * key. The map is returned too: an entry set later answers the next request.
  */
 export function stubTransport(replies: Record<string, TransportReply | Promise<TransportReply>> = {}) {
   const paths: string[] = [];
@@ -240,6 +240,7 @@ export function stubTransport(replies: Record<string, TransportReply | Promise<T
     "/setup?mode=start": completeSetup(),
     "/projects": successReply([]),
     "/workflows": successReply([]),
+    "/schedules": successReply([]),
     "/chats": successReply({ items: [], total: 0, active: 0 }),
     "/chats/state": successReply({ state: "off" }),
     "/config": successReply(userConfig()),

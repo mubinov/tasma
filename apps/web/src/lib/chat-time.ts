@@ -27,6 +27,13 @@ function shortDay(date: Date): string {
   return `${String(date.getDate())} ${monthName(date).slice(0, 3)}`;
 }
 
+/** "12 Mar", or "12 Mar 2025" in another year than `now`. */
+export function dayAndYear(date: Date, now: number): string {
+  const day = shortDay(date);
+
+  return date.getFullYear() === new Date(now).getFullYear() ? day : `${day} ${String(date.getFullYear())}`;
+}
+
 /** "now", "12m", "5h", "3d", then "12 Mar", or "12 Mar 2025" in another year than `now`. */
 export function shortChatTime(created: string, now: number): string {
   const date = new Date(created);
@@ -45,12 +52,11 @@ export function shortChatTime(created: string, now: number): string {
     return `${String(Math.floor(ago / DAY))}d`;
   }
 
-  const day = shortDay(date);
-  return date.getFullYear() === new Date(now).getFullYear() ? day : `${day} ${String(date.getFullYear())}`;
+  return dayAndYear(date, now);
 }
 
 /** "14:05". */
-function clockTime(date: Date): string {
+export function clockTime(date: Date): string {
   return [date.getHours(), date.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":");
 }
 

@@ -20,6 +20,7 @@ import {
   chatListQuery,
   projectQuery,
   projectsQuery,
+  schedulesQuery,
   setupQuery,
   taskChatsQuery,
   taskQuery,
@@ -34,6 +35,7 @@ import { ErrorScreen, RouteFailure } from "./components/error-boundary";
 import { PlaceholderScreen } from "./components/placeholder-screen";
 import { ProjectScreen } from "./components/project-screen";
 import { ProjectsScreen } from "./components/projects-screen";
+import { SchedulesScreen } from "./components/schedules-screen";
 import { SettingsScreen } from "./components/settings-screen";
 import { SetupScreen } from "./components/setup-screen";
 import { StartLoader } from "./components/start-loader";
@@ -362,6 +364,18 @@ const workflowRoute = createRoute({
   component: WorkflowScreen,
 });
 
+const schedulesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/schedules",
+  loader: async ({ context: { queryClient, client } }) => {
+    await Promise.all([
+      queryClient.query({ ...schedulesQuery(client), staleTime: "static" }),
+      queryClient.query({ ...projectsQuery(client), staleTime: "static" }),
+    ]);
+  },
+  component: SchedulesScreen,
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings",
@@ -385,6 +399,7 @@ export const routeTree = rootRoute.addChildren([
   taskRoute,
   projectsRoute.addChildren([projectsIndexRoute, projectRoute]),
   workflowsRoute.addChildren([workflowsIndexRoute, workflowRoute]),
+  schedulesRoute,
   settingsRoute,
   setupRoute,
 ]);

@@ -108,6 +108,13 @@ export function projectQuery(client: Client, tag: string) {
   });
 }
 
+export function schedulesQuery(client: Client) {
+  return queryOptions({
+    queryKey: daemonKeys.schedules(),
+    queryFn: () => client.listSchedules(),
+  });
+}
+
 export function tasksQuery(client: Client, tag: string) {
   return queryOptions({
     queryKey: daemonKeys.tasks(tag),

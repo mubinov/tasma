@@ -4,6 +4,7 @@ import { ArrowLeftIcon } from "@phosphor-icons/react/ArrowLeft";
 import { ArrowRightIcon } from "@phosphor-icons/react/ArrowRight";
 import { ArrowUpIcon } from "@phosphor-icons/react/ArrowUp";
 import { BellSlashIcon } from "@phosphor-icons/react/BellSlash";
+import { CalendarDotsIcon } from "@phosphor-icons/react/CalendarDots";
 import { CaretDownIcon } from "@phosphor-icons/react/CaretDown";
 import { CaretRightIcon } from "@phosphor-icons/react/CaretRight";
 import { CaretUpIcon } from "@phosphor-icons/react/CaretUp";
@@ -43,6 +44,7 @@ export {
   ArrowRightIcon,
   ArrowUpIcon,
   BellSlashIcon,
+  CalendarDotsIcon,
   CaretDownIcon,
   CaretRightIcon,
   CaretUpIcon,
