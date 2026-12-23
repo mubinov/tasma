@@ -1,8 +1,9 @@
-// How a body reaches a write verb: the two flags it may arrive through, the
-// three sources they name, and the rule that joins one body to another.
+// How a long text reaches a write verb: the two flags it may arrive through and
+// the three sources they name. A body is such a text, and so is the prompt of a
+// schedule. Also the rule that joins one body to another.
 //
-// Its own module because every write verb the CLI gains states a body the same
-// way, and a second copy of the rule is what would let two of them differ.
+// Its own module because every write verb the CLI gains states such a text the
+// same way, and a second copy of the rule is what would let two of them differ.
 //
 // An append is two calls with nothing between them: the stored body is read,
 // and the join is written back. No route carries a precondition, so a write
@@ -52,30 +53,41 @@ function readFault(error: unknown): string {
   return typeof code === "string" ? code : errorText(error);
 }
 
+/** What `--<flag>` and `--<flag>-file` parsed to. */
+export type TextFlags = { inline: string | undefined; path: string | undefined };
+
+/** The fault that the two flags of a text show before anything is read. */
+export function refuseText(io: Io, flag: string, { inline, path }: TextFlags): number | undefined {
+  if (inline !== undefined && path !== undefined) {
+    return reportUsage(io, `--${flag} and --${flag}-file exclude each other`);
+  }
+
+  if (inline === "") return reportUsage(io, `--${flag} needs a value`);
+
+  return path === "" ? reportUsage(io, `--${flag}-file needs a path`) : undefined;
+}
+
 /**
- * The body the flags state, nothing where they state none, or the code a fault
+ * The text the flags state, nothing where they state none, or the code a fault
  * in them reported with.
  *
  * Standard input is read only where `-` was typed, so no verb blocks on a
  * terminal it was not asked to read.
  *
  * A file is taken as it stands: nothing is trimmed, no line break is normalised,
- * and an empty file is an empty body, because a file the caller pointed at is a
+ * and an empty file is an empty text, because a file the caller pointed at is a
  * deliberate value where an empty flag is a shell variable that went unset. The
  * CLI caps no size; the daemon's own limit answers `request-too-large`.
  */
-export async function readBody(io: Io, values: BodyFlags): Promise<string | undefined | number> {
-  const inline = values.body;
-  const path = values["body-file"];
+export async function readText(io: Io, flag: string, flags: TextFlags): Promise<string | undefined | number> {
+  const refused = refuseText(io, flag, flags);
 
-  if (inline !== undefined && path !== undefined) {
-    return reportUsage(io, "--body and --body-file exclude each other");
-  }
+  if (refused !== undefined) return refused;
 
-  if (inline === "") return reportUsage(io, "--body needs a value");
+  const { inline, path } = flags;
+
   if (inline !== undefined) return inline;
   if (path === undefined) return undefined;
-  if (path === "") return reportUsage(io, "--body-file needs a path");
 
   try {
     return path === STANDARD_INPUT ? await readSource(io.stdin) : await readFile(path, "utf8");
@@ -84,6 +96,11 @@ export async function readBody(io: Io, values: BodyFlags): Promise<string | unde
     // invocation rather than an answer the daemon gave.
     return reportUsage(io, `cannot read ${path}: ${readFault(error)}`);
   }
+}
+
+/** The body the flags state, by the rules of `readText`. */
+export function readBody(io: Io, values: BodyFlags): Promise<string | undefined | number> {
+  return readText(io, "body", { inline: values.body, path: values["body-file"] });
 }
 
 /**

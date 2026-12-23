@@ -139,6 +139,16 @@ export function applyClears(change: Record<string, unknown>, clears: readonly st
   for (const field of clears) change[field] = null;
 }
 
+/** The words a switch takes, and the value each sets. */
+const SWITCH_WORDS = { on: true, off: false } as const;
+
+/** The value a switch flag states, or the code the fault in it reported with. */
+export function readSwitch(io: Io, flag: string, word: string): boolean | number {
+  if (!Object.hasOwn(SWITCH_WORDS, word)) return reportUsage(io, `--${flag} needs on or off: ${word}`);
+
+  return SWITCH_WORDS[word as keyof typeof SWITCH_WORDS];
+}
+
 /** The fault where an edit states no field, no clear and no body: nothing to send. */
 export function refuseNoChange(
   io: Io,

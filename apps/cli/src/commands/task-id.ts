@@ -1,6 +1,7 @@
-// How a task and a project are named on the command line. Its own module
-// because the reads and the writes of the `task` noun and of the `project` noun
-// sit in separate files and all name the same things the same way.
+// How a task, a project, a comment and a schedule are named on the command line.
+// Its own module because the reads and the writes of the `task`, `project` and
+// `schedule` nouns sit in separate files and all name the same things the same
+// way.
 
 import { isPathComponent, reportUsage } from "../shell.js";
 import type { Io } from "../types.js";
@@ -54,4 +55,41 @@ export function readProjectTag(io: Io, command: string, text: string | undefined
 /** The project a verb acts on, from a positional argument, or the code the fault in its tag reported with. */
 export function readProjectTagArgument(io: Io, command: string, text: string | undefined): string | number {
   return readTag(io, text, `${command} needs a project tag`);
+}
+
+/** A number as it may be typed in an address: a decimal run, and nothing else. */
+const DECIMAL = /^\d+$/;
+
+/**
+ * The number one argument states, or the code the fault in it reported with.
+ * `what` is how a fault names the number.
+ *
+ * The number is wrapped, because an exit code is a number too and the caller has
+ * to tell one from the other.
+ */
+export function readNumber(
+  io: Io,
+  command: string,
+  what: string,
+  text: string | undefined,
+): { id: number } | number {
+  if (text === undefined) return reportUsage(io, `${command} needs a ${what}`);
+
+  const id = Number(text);
+
+  return DECIMAL.test(text) && Number.isSafeInteger(id) ? { id } : reportUsage(io, `not a ${what}: ${text}`);
+}
+
+/** A schedule: the tag of its project, and its number in that project. */
+export type ScheduleAddress = { tag: string; id: number };
+
+/** The schedule a verb acts on, from its two arguments, or the code the fault in them reported with. */
+export function readScheduleAddress(io: Io, command: string, positionals: string[]): ScheduleAddress | number {
+  const tag = readProjectTagArgument(io, command, positionals[0]);
+
+  if (typeof tag === "number") return tag;
+
+  const number = readNumber(io, command, "schedule number", positionals[1]);
+
+  return typeof number === "number" ? number : { tag, id: number.id };
 }

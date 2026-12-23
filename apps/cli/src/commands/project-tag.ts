@@ -1,7 +1,8 @@
 // How a verb learns which project it acts on: the tag the caller stated, or the
 // project the daemon says holds the working directory. Its own module because
-// the three verbs that resolve a project — `task list`, `task create` and
-// `project current` — sit in three files and must read the answer the same way.
+// the verbs that resolve a project — the `list` and the `create` of `task` and of
+// `schedule`, and `project current` — sit in separate files and must read the
+// answer the same way.
 //
 // No path is compared here. A directory is sent and a tag is read: the CLI
 // expands no `~`, resolves no link and lists no project to compare itself.

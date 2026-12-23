@@ -18,7 +18,7 @@ import type { Io, Options, Target } from "../types.js";
 import { appended, BODY_HELP, BODY_OPTIONS, readBody } from "./body.js";
 import { applyClears, flagsGiven, refuseAppend, refuseClears, refuseEmpty, refuseNoChange } from "./change.js";
 import type { Fields } from "./change.js";
-import { readTaskId } from "./task-id.js";
+import { readNumber, readTaskId } from "./task-id.js";
 import type { TaskId } from "./task-id.js";
 import { HELP_OPTION, readVerb, usageBlock } from "./verb.js";
 
@@ -84,30 +84,9 @@ const DELETE_HELP = usageBlock("comment delete <task-id> <n>");
 /** What the field flags parsed to, which both writes read the same way. */
 type FieldValues = { title?: string; author?: string; collapsed?: boolean };
 
-/** A comment id as it may be typed: a decimal run, and nothing else. */
-const DECIMAL = /^\d+$/;
-
-/** The comment id one argument states, or nothing where it states none. */
-function commentIdOf(text: string): number | undefined {
-  if (!DECIMAL.test(text)) return undefined;
-
-  const value = Number(text);
-
-  return Number.isSafeInteger(value) ? value : undefined;
-}
-
-/**
- * The comment the verb acts on, or the code the fault in its id reported with.
- *
- * The id is wrapped, because an exit code is a number as much as a comment id is
- * and the caller has to tell one from the other.
- */
+/** The comment the verb acts on, or the code the fault in its id reported with. */
 function readCommentId(io: Io, command: string, text: string | undefined): { id: number } | number {
-  if (text === undefined) return reportUsage(io, `${command} needs a comment id`);
-
-  const id = commentIdOf(text);
-
-  return id === undefined ? reportUsage(io, `not a comment id: ${text}`) : { id };
+  return readNumber(io, command, "comment id", text);
 }
 
 /** The 1-based inclusive range a comment header carries, or nothing where it carries none. */

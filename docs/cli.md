@@ -37,17 +37,17 @@ The daemon refuses each request without its token, except its health check and t
 
 ## Shared rules
 
-**Project.** `task list` and `task create` act on the project that `-p, --project <tag>` names. An empty tag is an error. Without this flag, tasma asks the daemon which project holds the working directory and writes `tasma: project <tag>, from <dir>` to stderr. If no project holds the directory, the command fails with exit code 2.
+**Project.** `task list`, `task create`, `schedule list` and `schedule create` act on the project that `-p, --project <tag>` names. An empty tag is an error. Without this flag, tasma asks the daemon which project holds the working directory and writes `tasma: project <tag>, from <dir>` to stderr. If no project holds the directory, the command fails with exit code 2.
 
 **Values.** A value that starts with `-` must be written as `--<flag>=<value>`, for example `--order=-1`. The value `-` alone is not affected. In a command that writes, a flag with an empty value is an error.
 
-**Body.** A command with a body reads it from `--body <text>` or `--body-file <path>`, never from both. `--body-file -` reads standard input. The file content is used as it is: an empty file is an empty body.
+**Body.** A command with a body reads it from `--body <text>` or `--body-file <path>`, never from both. `--body-file -` reads standard input. The file content is used as it is: an empty file is an empty body. The prompt of a schedule follows the same rules, with `--prompt <text>` and `--prompt-file <path>`.
 
 **Edit.** An edit command changes only the fields its flags give. It needs at least one change.
 - To remove a field, use `--clear <field>`, one time for each field. You cannot use `--clear` and a flag for the same field together.
 - `--append` adds the new body after the stored body, with one empty line between them. It needs `--body` or `--body-file`. The read and the write are two requests: a change made between them is lost.
 
-**Output.** stdout carries the result: a table, a text, the id, tag or workflow name that a write command changed, the line of `workflow install`, the number of a chat, or the line of a `daemon` command. The help and the version also go to stdout. Tables have no header row, columns are separated by 2 or more spaces, and `-` marks an empty value. Notes and errors go to stderr, and each note and error line starts with `tasma:`.
+**Output.** stdout carries the result: a table, a text, the id, tag or workflow name that a write command changed, the line of `workflow install`, the number of a chat or of a schedule, or the line of a `daemon` command. The help and the version also go to stdout. Tables have no header row, columns are separated by 2 or more spaces, and `-` marks an empty value. Notes and errors go to stderr, and each note and error line starts with `tasma:`.
 
 ## project
 
@@ -222,6 +222,68 @@ tasma: chat <n> of <id> runs in <agent>, not in <step agent> that its step names
 ```
 
 Prints the chat number. A note on stderr says whether the chat is new or was already open. Exits 1 when the task has no workflow, when its step is not in its workflow, when the project has no folder, when the chat fails at its start, when `--agent` is not given and the step requires an agent that Tasma cannot run, when `--agent` names another agent than the chat of the step that continues, when `--agent` names an agent other than `claude` and `codex`, or, with `--restart`, when the task moves to another step while the old agent stops.
+
+## schedule
+
+A schedule starts a chat in a project with a saved prompt, on days of the week at one or more times. The Tasma app shows the schedules under "Scheduled tasks". A schedule is named by the tag of its project and its number `<n>` in that project, a whole number.
+
+### `tasma schedule list [options]`
+
+List the schedules of one project.
+
+- `-p, --project <tag>`: which project to list.
+- `--all`: list the schedules of every project. You cannot use it together with `--project`.
+
+Columns: project tag, number, `on` or `off`, days, times, next run, time of the last run, result of the last run, name.
+
+```
+SHOP  1  on   mon,wed,fri  09:00,18:00  2026-12-23T09:00:00+02:00  2026-12-21T18:00:00+02:00  started chat 31  Sort new issues
+SHOP  2  off  sat          10:00        -                          -                          -                Clean old branches
+```
+
+The run times are in the time zone of the shell, with its offset. A schedule that is off has no next run. The result of the last run is one of:
+
+- `starting`: the start of the chat is not complete.
+- `started chat <n>`: the run started this chat of the project.
+- `skipped`: the run started no chat. `schedule view` shows the reason.
+- `failed`: the start of the chat failed. `schedule view` shows the reason.
+
+### `tasma schedule view <tag> <n>`
+
+Print one schedule as key and value rows: `project`, `id`, `name`, `enabled`, `days`, `times`, `agent`, `options`, `next` and `last`. Then print an empty line and the prompt. Each option after the first is on its own row, with an empty key. `last` shows the time and the result of the last run, with the reason of a run that was skipped or failed.
+
+### `tasma schedule create --name <name> (--prompt <text> | --prompt-file <path>) --days <days> --times <times> [options]`
+
+Create a schedule in a project. Prints the number of the schedule.
+
+- `-p, --project <tag>`: which project the schedule joins.
+- `--name <name>`: the name, one line.
+- `--prompt <text>`, `--prompt-file <path>`: the message that each run sends to the agent. Give one of the two.
+- `--days <days>`: the days of the week, with commas between them: `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun`.
+- `--times <times>`: the times of each day as `HH:MM`, with commas between them.
+- `--enabled <on|off>`: whether the schedule runs. The default is `on`.
+- `--agent <agent>`: the agent of each run, `claude` or `codex`.
+- `--option <id>=<value>`: an option of the agent, for example `model=opus`. Repeat it for each option. An option needs an agent. A run does not use an option value that the agent does not offer when the run starts.
+
+You can also repeat `--days` and `--times`: the values of all the flags make one list. Do not put a space after a comma.
+
+```bash
+tasma schedule create --name "Weekly report" --days fri --times 20:00 \
+  --prompt "Write a report of the tasks closed this week." --agent claude --option model=opus
+```
+
+### `tasma schedule edit <tag> <n> [options]`
+
+Change the fields of a schedule. Prints the number of the schedule.
+
+- `--name`, `--prompt`, `--prompt-file`, `--days`, `--times`, `--enabled`, `--agent`, `--option`: as in `schedule create`.
+- `--days` and `--times` replace the stored list. The `--option` flags together replace all stored options.
+- A new agent with no `--option` removes the stored options.
+- `--clear <field>`: remove `agent` or `options`. `--clear agent` also removes the options.
+
+### `tasma schedule delete <tag> <n>`
+
+Remove a schedule. The command does not ask for confirmation. Prints the number of the schedule.
 
 ## workflow
 

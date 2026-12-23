@@ -8,9 +8,11 @@ import { parseArgs } from "node:util";
 import type { UserConfig, UserConfigChange } from "@tasma/protocol";
 import { attempt, refuseAnswer } from "../failure.js";
 import { cell, fieldsOf, keyRows, table } from "../output.js";
-import { noun, reportUsage, wireText } from "../shell.js";
+import { noun, wireText } from "../shell.js";
 import type { Io, Options, Target } from "../types.js";
-import { absolutePath, applyClears, flagsGiven, keyOf, refuseClears, refuseEmpty, refuseNoChange } from "./change.js";
+import {
+  absolutePath, applyClears, flagsGiven, keyOf, readSwitch, refuseClears, refuseEmpty, refuseNoChange,
+} from "./change.js";
 import type { Fields } from "./change.js";
 import { HELP_OPTION, readVerb, usageBlock } from "./verb.js";
 
@@ -57,9 +59,6 @@ const KEYS = [
 
 /** The keys a daemon of an earlier version does not send. `view` prints them as `-`. */
 const LATER_KEYS: ReadonlySet<string> = new Set(["default_agent", "continue_after_limit"]);
-
-/** The words `--continue-after-limit` takes, and the value each sets. */
-const SWITCH_WORDS = { on: true, off: false } as const;
 
 /** What `view` marks a key with whose value the file does not set. */
 const BUILT_IN_MARK = "(built-in default)";
@@ -149,14 +148,12 @@ async function edit(args: string[], io: Io, target: Target, cwd: string): Promis
     change.workflows_path = path;
   }
 
-  const continueAfterLimit = values["continue-after-limit"];
+  if (values["continue-after-limit"] !== undefined) {
+    const continueAfterLimit = readSwitch(io, "continue-after-limit", values["continue-after-limit"]);
 
-  if (continueAfterLimit !== undefined) {
-    if (!Object.hasOwn(SWITCH_WORDS, continueAfterLimit)) {
-      return reportUsage(io, `--continue-after-limit needs on or off: ${continueAfterLimit}`);
-    }
+    if (typeof continueAfterLimit === "number") return continueAfterLimit;
 
-    change.continue_after_limit = SWITCH_WORDS[continueAfterLimit as keyof typeof SWITCH_WORDS];
+    change.continue_after_limit = continueAfterLimit;
   }
 
   applyClears(change, clears);
