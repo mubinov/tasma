@@ -108,8 +108,19 @@ const invocations: Invocation[] = [
     path: "/projects/a%20b%3F/files",
   },
   {
-    // The one route that takes a path in its query rather than a tag in its
-    // path, so the separators travel encoded.
+    // A path travels in the query, with its separators encoded.
+    name: "readProjectFile",
+    send: (client) => client.readProjectFile("SAGA", "/srv/repo/a b&c.ts"),
+    method: "GET",
+    path: "/projects/SAGA/file?path=%2Fsrv%2Frepo%2Fa%20b%26c.ts",
+  },
+  {
+    name: "readProjectFile with the version that the caller has",
+    send: (client) => client.readProjectFile("SAGA", "/srv/repo/cart.ts", "1-2-3"),
+    method: "GET",
+    path: "/projects/SAGA/file?path=%2Fsrv%2Frepo%2Fcart.ts&version=1-2-3",
+  },
+  {
     name: "resolveProject",
     send: (client) => client.resolveProject("/srv/repo"),
     method: "GET",

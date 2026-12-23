@@ -109,6 +109,18 @@ async function openEntry(path: string, flags: number): Promise<OpenedEntry> {
   }
 }
 
+/** At most `size` bytes from the start of the file, never more than it holds. */
+export async function readUpTo(handle: FileHandle, size: number): Promise<Uint8Array> {
+  const bytes = new Uint8Array(size);
+  let filled = 0;
+  while (filled < size) {
+    const { bytesRead } = await handle.read(bytes, filled, size - filled, filled);
+    if (bytesRead === 0) break;
+    filled += bytesRead;
+  }
+  return bytes.subarray(0, filled);
+}
+
 /** `openRegularEntry` without the stat. */
 export async function openRegularFile(path: string, follow = false): Promise<FileHandle | "absent" | "irregular"> {
   const opened = await openRegularEntry(path, follow);

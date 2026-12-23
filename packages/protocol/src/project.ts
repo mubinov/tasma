@@ -88,6 +88,14 @@ export type ProjectFiles = {
   truncated: boolean;
 };
 
+/**
+ * The text of one file of a project. `version` is an opaque string. `changed`
+ * is false when the file still has the version that the caller sent.
+ */
+export type ProjectFile
+  = | { changed: true; version: string; text: string }
+    | { changed: false; version: string };
+
 export type Project = ProjectSummary & {
   config: Config;
   /**

@@ -28,13 +28,22 @@ import { ProtocolError, TransportError } from "./errors.js";
 import type { Envelope, Failure, Success } from "./errors.js";
 import type { EventsReply } from "./events.js";
 import type { Health } from "./health.js";
-import type { Project, ProjectChange, ProjectFiles, ProjectInput, ProjectRename, ProjectSummary } from "./project.js";
+import type {
+  Project,
+  ProjectChange,
+  ProjectFile,
+  ProjectFiles,
+  ProjectInput,
+  ProjectRename,
+  ProjectSummary,
+} from "./project.js";
 import type {
   ChatEventsQuery,
   ChatListQuery,
   EventsQuery,
   Method,
   PathQuery,
+  ProjectFileQuery,
   ProjectQuery,
   Route,
   SetupQuery,
@@ -99,6 +108,12 @@ export type Client = {
   renameProject(tag: string, rename: ProjectRename): Promise<Success<Project>>;
   /** Refused with `project-has-no-folder` when the project has no path or its path is not a directory. */
   listProjectFiles(tag: string): Promise<Success<ProjectFiles>>;
+  /**
+   * The text of the file at `path`, an absolute path in the folder of the
+   * project. With the `version` of an earlier read, a file that did not change
+   * answers with no text.
+   */
+  readProjectFile(tag: string, path: string, version?: string): Promise<Success<ProjectFile>>;
   /** The project of the tree that holds `directory`, and `null` where none of them does. */
   resolveProject(directory: string): Promise<Success<ProjectSummary | null>>;
   listTasks(tag: string, filter?: TaskFilter): Promise<Success<TaskList>>;
@@ -397,6 +412,12 @@ export function createClient(transport: Transport): Client {
     deleteProject: (tag) => call<ProjectSummary>(routes.deleteProject, { project: tag }),
     renameProject: (tag, rename) => call<Project>(routes.renameProject, { project: tag }, { body: rename }),
     listProjectFiles: (tag) => call<ProjectFiles>(routes.listProjectFiles, { project: tag }),
+    readProjectFile: (tag, path, version) =>
+      call<ProjectFile>(
+        routes.readProjectFile,
+        { project: tag },
+        { query: { path, version } satisfies ProjectFileQuery },
+      ),
     resolveProject: (directory) =>
       call<ProjectSummary | null>(routes.resolveProject, {}, { query: { path: directory } satisfies ProjectQuery }),
     listTasks: (tag, filter) => call<TaskList>(routes.listTasks, { project: tag }, { query: filter }),

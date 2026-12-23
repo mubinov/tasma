@@ -2,8 +2,9 @@
 // a listing keeps. Every route that reads a query reads it here — the task listing its
 // filter, the read of one task its options, the read of a task's text its
 // selection, the resolution of a project the directory it asks about, the read of
-// the feed and the read of a chat log their cursors, the list of the chats of all
-// projects its filter and its cursor, the setup read its mode and its skip flag,
+// a file of a project its path and its version, the read of the feed and the
+// read of a chat log their cursors, the list of the chats of all projects its
+// filter and its cursor, the setup read its mode and its skip flag,
 // and every route over the store that takes no query the assertion that none was
 // sent — so one set of rules covers them all. The liveness route stands outside them: the server
 // answers it ahead of every table and reads no request to answer it.
@@ -14,11 +15,13 @@
 // argument for ignoring one — an older daemon meeting a newer client — does not
 // apply to a daemon and a client that ship from one repository at one version.
 
+import { isAbsolute } from "node:path";
 import type { ListedEntry, TextSelection } from "@tasma/engine";
 import type {
   ChatEventsQuery,
   ChatListQuery,
   EventsQuery,
+  ProjectFileQuery,
   ProjectQuery,
   SetupQuery,
   TaskFilter,
@@ -49,6 +52,8 @@ const READ_KEYS = Object.keys({ comments: true } satisfies Record<keyof TaskRead
 const TEXT_KEYS = Object.keys({ collapsed: true, comment: true } satisfies Record<keyof TaskTextOptions, true>);
 
 const RESOLVE_KEYS = Object.keys({ path: true } satisfies Record<keyof ProjectQuery, true>);
+
+const FILE_KEYS = Object.keys({ path: true, version: true } satisfies Record<keyof ProjectFileQuery, true>);
 
 const EVENTS_KEYS = Object.keys({ after: true } satisfies Record<keyof EventsQuery, true>);
 
@@ -100,6 +105,14 @@ function text(query: URLSearchParams, key: string): string | undefined {
 function list(query: URLSearchParams, key: string): string[] | undefined {
   const values = query.getAll(key).filter((value) => value !== "");
   return values.length === 0 ? undefined : values;
+}
+
+function requiredPath(query: URLSearchParams): string {
+  const path = text(query, "path");
+  if (path === undefined) {
+    throw new DaemonError("malformed-request", 'this route requires the query key "path"');
+  }
+  return path;
 }
 
 /** A value written as exactly `true` or `false`, and refused in any other spelling. */
@@ -158,11 +171,17 @@ export function readTextSelection(query: URLSearchParams): TextSelection {
  */
 export function readProjectQuery(query: URLSearchParams): string {
   assertDeclared(query, RESOLVE_KEYS);
-  const path = text(query, "path");
-  if (path === undefined) {
-    throw new DaemonError("malformed-request", 'this route requires the query key "path"');
+  return requiredPath(query);
+}
+
+/** Which file a read gives, and the version that the caller has. An empty version reads as none. */
+export function readProjectFileQuery(query: URLSearchParams): ProjectFileQuery {
+  assertDeclared(query, FILE_KEYS);
+  const path = requiredPath(query);
+  if (!isAbsolute(path) || path.includes("\0")) {
+    throw new DaemonError("malformed-request", 'the query key "path" takes an absolute path with no NUL character');
   }
-  return path;
+  return { path, version: text(query, "version") };
 }
 
 /** The cursor a read of the feed starts after. `?after=` reads as no cursor, the rule of `text`. */

@@ -6,6 +6,7 @@ import {
   readChatEventsQuery,
   readChatListQuery,
   readEventsQuery,
+  readProjectFileQuery,
   readProjectQuery,
   readSetupQuery,
   readTaskFilter,
@@ -226,6 +227,38 @@ describe("readProjectQuery", () => {
 
     expect(error.code).toBe("malformed-request");
     expect(error.message).toContain("path");
+  });
+});
+
+describe("readProjectFileQuery", () => {
+  it("reads the path and the version", () => {
+    expect(readProjectFileQuery(query("path=%2Fsrv%2Fshop%2Fcart.ts&version=1-2"))).toEqual({
+      path: "/srv/shop/cart.ts",
+      version: "1-2",
+    });
+  });
+
+  it.each([
+    ["states no version", "path=%2Fsrv"],
+    ["states an empty version", "path=%2Fsrv&version="],
+  ])("reads a query that %s as a read with no version", (_name, search) => {
+    expect(readProjectFileQuery(query(search))).toEqual({ path: "/srv", version: undefined });
+  });
+
+  it.each([
+    ["states no path", "version=1-2", "path"],
+    ["states an empty path", "path=", "path"],
+    ["states a relative path", "path=src%2Fcart.ts", "absolute"],
+    ["states a path from the home folder", "path=~%2Fshop%2Fcart.ts", "absolute"],
+    ["states a path with a NUL character", "path=%2Fsrv%2Fa%00b", "NUL"],
+    ["states the path twice", "path=%2Fa&path=%2Fb", "path"],
+    ["states the version twice", "path=%2Fa&version=1&version=2", "version"],
+    ["states a key the route does not declare", "path=%2Fa&line=3", "line"],
+  ])("refuses a query that %s", (_name, search, word) => {
+    const error = refused(() => readProjectFileQuery(query(search)));
+
+    expect(error.code).toBe("malformed-request");
+    expect(error.message).toContain(word);
   });
 });
 

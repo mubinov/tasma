@@ -19,6 +19,7 @@ export const routes = {
   deleteProject: { method: "DELETE", template: "/projects/{project}" },
   renameProject: { method: "POST", template: "/projects/{project}/rename" },
   listProjectFiles: { method: "GET", template: "/projects/{project}/files" },
+  readProjectFile: { method: "GET", template: "/projects/{project}/file" },
   resolveProject: { method: "GET", template: "/project" },
   listTasks: { method: "GET", template: "/projects/{project}/tasks" },
   createTask: { method: "POST", template: "/projects/{project}/tasks" },
@@ -88,6 +89,12 @@ export const OPEN_ROUTES: readonly Route[] = [routes.health];
 
 /** Which directory a resolution asks about, absolute or starting with `~/`. */
 export type ProjectQuery = { path: string };
+
+/**
+ * Which file of a project a read gives. `path` is absolute. `version` is the
+ * version that the caller has, sent back unchanged; an empty value is no value.
+ */
+export type ProjectFileQuery = { path: string; version?: string };
 
 /**
  * Where a read of the feed starts: after the event `after` names. A read with
@@ -173,11 +180,11 @@ export type TaskTextOptions = { collapsed?: boolean; comment?: never } | { comme
 /**
  * What `buildPath` appends to a path, and what a client method may pass as one.
  *
- * Every type written to be passed as one — `ProjectQuery`, `EventsQuery`,
- * `ChatEventsQuery`, `ChatListQuery`, `SetupQuery`, `TaskFilter`,
- * `TaskReadOptions`, `TaskTextOptions` — is a type alias rather than an
- * interface, because only an alias carries the implicit index signature a
- * record of this shape requires.
+ * Every type written to be passed as one — `ProjectQuery`, `ProjectFileQuery`,
+ * `EventsQuery`, `ChatEventsQuery`, `ChatListQuery`, `SetupQuery`,
+ * `TaskFilter`, `TaskReadOptions`, `TaskTextOptions` — is a type alias rather
+ * than an interface, because only an alias carries the implicit index signature
+ * a record of this shape requires.
  */
 export type PathQuery = Record<string, string | string[] | boolean | number | undefined>;
 

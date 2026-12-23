@@ -5,7 +5,7 @@
 
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import { type FileHandle, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   createConfined,
@@ -14,6 +14,7 @@ import {
   entryAt,
   makeDirectory,
   openConfinedEntry,
+  readUpTo,
 } from "./atomic.js";
 import { assertChatDirectory, chatDirectory, chatPath, openTaskChats } from "./chat.js";
 import { causeOf, fail } from "./errors.js";
@@ -85,18 +86,6 @@ async function openChat(options: ProjectOptions, task: string | undefined, chat:
  */
 async function confinedPath(attachments: string, id: string, name: string): Promise<string> {
   return join(await realpath(dirname(attachments)), ATTACHMENTS, id, name);
-}
-
-/** At most `size` bytes from the start of the file, never more than it holds. */
-async function readUpTo(handle: FileHandle, size: number): Promise<Uint8Array> {
-  const bytes = new Uint8Array(size);
-  let filled = 0;
-  while (filled < size) {
-    const { bytesRead } = await handle.read(bytes, filled, size - filled, filled);
-    if (bytesRead === 0) break;
-    filled += bytesRead;
-  }
-  return bytes.subarray(0, filled);
 }
 
 /** Stores one file of a chat under a new id. `task` is `undefined` for a project chat. */

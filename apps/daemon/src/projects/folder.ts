@@ -1,4 +1,5 @@
-// The folder of a project: where its chats run and whose files the `@` menu lists.
+// The folder of a project: where its chats run and whose files the daemon
+// lists and reads.
 
 import { stat } from "node:fs/promises";
 import { readProjectDeclaration } from "@tasma/engine";
