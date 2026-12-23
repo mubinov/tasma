@@ -84,7 +84,7 @@ function learnedEffort(efforts: Efforts | undefined, model: string): PickerOptio
  * effort is the one of the list while the shown model is the start model,
  * else the learned effort of the shown model.
  */
-function lineOptions(
+export function lineOptions(
   listOptions: readonly PickerOption[],
   efforts: Efforts | undefined,
   shownOf: (option: PickerOption) => string,

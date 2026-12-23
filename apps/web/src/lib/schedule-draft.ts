@@ -1,11 +1,13 @@
 import type { Schedule, ScheduleChange, ScheduleDay, ScheduleInput } from "@tasma/protocol";
+import type { AgentValues } from "./schedule-agent";
 import { WEEK, WEEKDAYS } from "./schedule-text";
+import { byOptionId } from "./use-chat-option-picks";
 
 /** One time field. `key` names the field, because its text and its place can change. */
 export type TimeDraft = { key: number; text: string };
 
 /** The fields of the schedule dialog, as they show them. The days are in week order. */
-export type ScheduleDraft = {
+export type ScheduleDraft = AgentValues & {
   name: string;
   prompt: string;
   days: readonly ScheduleDay[];
@@ -27,11 +29,18 @@ export function weekOrder(days: readonly ScheduleDay[]): ScheduleDay[] {
 }
 
 export function newDraft(): ScheduleDraft {
-  return { name: "", prompt: "", days: WEEKDAYS, times: [{ key: 0, text: "09:00" }] };
+  return { name: "", prompt: "", days: WEEKDAYS, times: [{ key: 0, text: "09:00" }], agent: null, options: {} };
 }
 
-export function draftOfSchedule({ name, prompt, days, times }: Schedule): ScheduleDraft {
-  return { name, prompt, days: weekOrder(days), times: times.toSorted().map((text, key) => ({ key, text })) };
+export function draftOfSchedule({ name, prompt, days, times, agent, options }: Schedule): ScheduleDraft {
+  return {
+    name,
+    prompt,
+    days: weekOrder(days),
+    times: times.toSorted().map((text, key) => ({ key, text })),
+    agent: agent ?? null,
+    options: options ?? {},
+  };
 }
 
 /** The text with no spaces at its ends and with two digits for the hour: "9:00" gives "09:00". */
@@ -113,10 +122,25 @@ export function scheduleInput(draft: ScheduleDraft): ScheduleInput {
     days: [...draft.days],
     times: sortedTimes(draft),
     enabled: true,
+    ...(draft.agent === null ? {} : { agent: draft.agent }),
+    ...(Object.keys(draft.options).length === 0 ? {} : { options: { ...draft.options } }),
   };
 }
 
-export type ScheduleField = "name" | "prompt" | "days" | "times";
+export type ScheduleField = "name" | "prompt" | "days" | "times" | "agent" | "options";
+
+function sameAgent(left: AgentValues, right: AgentValues): boolean {
+  const entries = Object.entries(left.options);
+
+  return left.agent === right.agent
+    && entries.length === Object.keys(right.options).length
+    && entries.every(([id, value]) => byOptionId(right.options, id) === value);
+}
+
+/** The options go only with their agent, so they never reach another one that the file got in the meantime. */
+function agentChange({ agent, options }: AgentValues): ScheduleChange {
+  return agent === null ? { agent } : { agent, options: { ...options } };
+}
 
 /** The fields that differ from `first`, and those of `unsure`, whose saved value is not known. */
 export function scheduleChange(
@@ -131,6 +155,7 @@ export function scheduleChange(
     ...(draft.prompt !== first.prompt || unsure.has("prompt") ? { prompt: draft.prompt } : {}),
     ...(draft.days.join() !== first.days.join() || unsure.has("days") ? { days: [...draft.days] } : {}),
     ...(times.join() !== sortedTimes(first).join() || unsure.has("times") ? { times } : {}),
+    ...(!sameAgent(first, draft) || unsure.has("agent") ? agentChange(draft) : {}),
   };
 }
 

@@ -13,6 +13,9 @@ export const FIELD_TRIGGER_CLASS
 export const SENTENCE_TRIGGER_CLASS
   = "inline-flex min-h-8 min-w-0 max-w-full items-center justify-between gap-1.5 rounded-control border bg-surface py-1 pr-2 pl-2.5 text-left text-sm text-text not-data-invalid:border-line not-data-invalid:hover:border-graphic not-data-invalid:data-[popup-open]:border-graphic data-invalid:border-signal";
 
+/** One line of the sentence of the schedule dialog. */
+export const SENTENCE_LINE_CLASS = "flex flex-wrap items-center gap-2";
+
 /** The caret of a trigger in the picker line, which has `group/picker`. */
 export const PICKER_CARET_CLASS = "shrink-0 text-dim group-aria-expanded/picker:rotate-180 group-aria-expanded/picker:text-text";
 

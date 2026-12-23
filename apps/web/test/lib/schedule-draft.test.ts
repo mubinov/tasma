@@ -38,6 +38,8 @@ function draft(times: string[], changes: Partial<ScheduleDraft> = {}): ScheduleD
     prompt: "Read the new issues",
     days: ["mon"],
     times: times.map((text, key) => ({ key, text })),
+    agent: null,
+    options: {},
     ...changes,
   };
 }
@@ -53,6 +55,8 @@ describe("the start values", () => {
       prompt: "",
       days: ["mon", "tue", "wed", "thu", "fri"],
       times: [{ key: 0, text: "09:00" }],
+      agent: null,
+      options: {},
     });
   });
 
@@ -62,6 +66,17 @@ describe("the start values", () => {
       prompt: "Read the new issues",
       days: ["mon", "fri"],
       times: [{ key: 0, text: "09:00" }, { key: 1, text: "18:00" }],
+      agent: "codex",
+      options: { model: "sample" },
+    });
+  });
+
+  it("of an edit are the default agent and no options when the schedule has none", () => {
+    const { tag, id, name, prompt, days, times, enabled } = SAVED;
+
+    expect(draftOfSchedule({ tag, id, name, prompt, days, times, enabled })).toMatchObject({
+      agent: null,
+      options: {},
     });
   });
 });
@@ -193,6 +208,17 @@ it("creates a schedule that is on, with the days and the times in order and the 
   });
 });
 
+it.each<[string, Partial<ScheduleDraft>, object]>([
+  ["no agent and no options for the default agent", {}, {}],
+  ["the agent alone when it has no options", { agent: "codex" }, { agent: "codex" }],
+  ["the agent and its options", { agent: "codex", options: { model: "sample" } }, { agent: "codex", options: { model: "sample" } }],
+])("creates a schedule with %s", (_, changes, sent) => {
+  const { agent, options } = scheduleInput(draft(["09:00"], changes));
+
+  expect(scheduleInput(draft(["09:00"], changes))).toEqual({ ...scheduleInput(draft(["09:00"])), ...sent });
+  expect({ agent, options }).toEqual({ agent: undefined, options: undefined, ...sent });
+});
+
 describe("an edit", () => {
   const first = draftOfSchedule(SAVED);
 
@@ -221,6 +247,27 @@ describe("an edit", () => {
       times: ["09:00", "18:00"],
     });
     expect(scheduleChange(first, first, new Set(["name", "days"]))).toEqual({ name: first.name, days: first.days });
+  });
+
+  it.each<[string, Partial<ScheduleDraft>, object]>([
+    ["agent: null for the default agent", { agent: null, options: {} }, { agent: null }],
+    ["another agent with no options", { agent: "claude", options: {} }, { agent: "claude", options: {} }],
+    ["the agent also when only an option differs", { options: { model: "other" } }, { agent: "codex", options: { model: "other" } }],
+    ["the whole map when an option was added", { options: { model: "sample", mode: "auto" } }, { agent: "codex", options: { model: "sample", mode: "auto" } }],
+    ["an empty map when the last option was removed", { options: {} }, { agent: "codex", options: {} }],
+  ])("sends %s", (_, changes, change) => {
+    expect(scheduleChange(first, { ...first, ...changes })).toEqual(change);
+    expect(isChanged(first, { ...first, ...changes })).toBe(true);
+  });
+
+  it("has no difference for the same options in another order", () => {
+    const two = { ...first, options: { model: "sample", mode: "auto" } };
+
+    expect(scheduleChange(two, { ...two, options: { mode: "auto", model: "sample" } })).toEqual({});
+  });
+
+  it("sends the saved agent and options again when their saved value is not known", () => {
+    expect(scheduleChange(first, first, new Set(["agent", "options"]))).toEqual({ agent: "codex", options: { model: "sample" } });
   });
 
   it("differs by an empty time that was added", () => {

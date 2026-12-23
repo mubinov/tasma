@@ -7,7 +7,17 @@ import { createAppQueryClient } from "../../src/api/client";
 import { ScheduleDialog } from "../../src/components/schedule-dialog";
 import { useNoticeStore } from "../../src/store/notices";
 import { useUiStore } from "../../src/store/ui";
-import { descriptionOf, heldBack, refusalReply, stubResizeObservers, stubTransport, successReply } from "../helpers";
+import { modelOption } from "../chat-fixtures";
+import {
+  descriptionOf,
+  FULL_SKIPPED,
+  heldBack,
+  refusalReply,
+  setupStatus,
+  stubResizeObservers,
+  stubTransport,
+  successReply,
+} from "../helpers";
 
 const SHOP: ProjectSummary = { tag: "SHOP", name: "Web shop" };
 
@@ -60,6 +70,8 @@ async function setup({ schedule, replies = {} }: Options = {}) {
     [CREATE]: successReply(SAVED),
     "POST /projects/DOCS/schedules": successReply(SAVED),
     [EDIT]: successReply(SAVED),
+    [FULL_SKIPPED]: successReply(setupStatus()),
+    "/agents/claude/options": successReply({ agent: "claude", options: [modelOption("large", [{ value: "large", name: "Large" }])] }),
     ...replies,
   });
   const client = createClient(stub.transport);

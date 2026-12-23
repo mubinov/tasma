@@ -7,6 +7,7 @@ import { failureKind, scheduleCreateOptions, scheduleEditOptions, type WriteErro
 import type { FinalFocus } from "../lib/final-focus";
 import { WarningIcon } from "../lib/icons";
 import { projectWords } from "../lib/project-words";
+import { agentErrorText, agentFields, type AgentValues } from "../lib/schedule-agent";
 import {
   changeTime,
   draftErrors,
@@ -27,6 +28,7 @@ import {
 import { useAfterPress } from "../lib/use-after-press";
 import { useFocusEmptiedWhileOpening } from "../lib/use-focus-emptied-while-opening";
 import { usePendingFocus } from "../lib/use-pending-focus";
+import { useScheduleAgentReads } from "../lib/use-schedule-agent-reads";
 import { useSelectedProject } from "../lib/use-selected-project";
 import { scheduleCreateFailure, scheduleEditFailure, type ScheduleSaveFailure } from "../lib/write-failure";
 import { asSentences, useNoticeStore } from "../store/notices";
@@ -42,10 +44,12 @@ import {
   FIELD_ERROR_CLASS,
   NOTE_SIGNAL_TITLE_CLASS,
   NOTICE_WORDS_CLASS,
+  SENTENCE_LINE_CLASS,
   SENTENCE_TRIGGER_CLASS,
 } from "./control-classes";
 import { ProjectField } from "./project-field";
 import { ProjectName } from "./project-select";
+import { ScheduleAgentFields, type AgentList } from "./schedule-agent-fields";
 import { ScheduleDaysField } from "./schedule-days-field";
 import { ScheduleTimeField } from "./schedule-time-field";
 
@@ -85,8 +89,6 @@ const LABEL_CLASS = "mb-1.5 block text-sm text-dim";
 
 const TEXT_CLASS = `block w-full rounded-control bg-surface px-2.5 text-sm text-text placeholder:text-dim ${FIELD_BORDER_CLASS}`;
 
-const LINE_CLASS = "flex flex-wrap items-center gap-2";
-
 function announce(words: string): void {
   useNoticeStore.getState().announce(words);
 }
@@ -114,6 +116,9 @@ function freshTexts(before: DraftErrors, { days, times }: DraftErrors): string[]
     ...new Set(fresh.map(([, error]) => TIME_ERRORS[error])),
   ];
 }
+
+/** The open list: the one of a field, or of the time with this key. */
+type OpenList = "days" | "project" | AgentList | number;
 
 type ScheduleDialogProps = {
   queryClient: QueryClient;
@@ -154,8 +159,8 @@ export function ScheduleDialog({
   /** The fields of an edit whose answer was lost: the daemon can hold the sent value or the first one. */
   const unsureRef = useRef<ReadonlySet<ScheduleField>>(new Set());
   const [sending, setSending] = useState(false);
-  /** The open list: of the days, of the projects, or of the time with this key. */
-  const [openList, setOpenList] = useState<"days" | "project" | number | null>(null);
+  const reads = useScheduleAgentReads(queryClient, client, draft.agent);
+  const [openList, setOpenList] = useState<OpenList | null>(null);
   const projectWordsRef = useRef<string | null>(null);
   const [failure, setFailure] = useState<ScheduleSaveFailure | null>(null);
   const [discardAsked, setDiscardAsked] = useState(false);
@@ -198,6 +203,10 @@ export function ScheduleDialog({
     if (days.join() !== draftRef.current.days.join()) {
       change({ days });
     }
+  }
+
+  function changeAgent(values: AgentValues): void {
+    show({ ...draftRef.current, ...values }, errorsRef.current);
   }
 
   function changeText(key: number, text: string): void {
@@ -267,7 +276,7 @@ export function ScheduleDialog({
   }
 
   /** Two lists can report in one click: the one that closes and the one that opens. */
-  function changeOpen(list: "days" | "project" | number, open: boolean): void {
+  function changeOpen(list: OpenList, open: boolean): void {
     setOpenList((current) => {
       if (open) {
         return list;
@@ -322,6 +331,7 @@ export function ScheduleDialog({
     onClose(null);
   }
 
+  /** With no error in `found`, the error is one of the agent fields. */
   function firstWithError(found: DraftErrors): HTMLElement {
     if (found.name) {
       return nameRef.current!;
@@ -329,14 +339,19 @@ export function ScheduleDialog({
     if (found.prompt) {
       return promptRef.current!;
     }
-    return found.days ? daysRef.current! : timeInput([...found.times.keys()][0]!);
+    if (found.days) {
+      return daysRef.current!;
+    }
+    return found.times.size > 0
+      ? timeInput([...found.times.keys()][0]!)
+      : formRef.current!.querySelector<HTMLElement>("[data-agent-list][aria-invalid]")!;
   }
 
-  function refuse(found: DraftErrors): void {
+  function refuse(found: DraftErrors, agentError: string | null): void {
     // After the render, so the description of the field has its error when the focus arrives.
     moveFocus(() => {
       const field = firstWithError(found);
-      const texts = errorTexts(found);
+      const texts = [...errorTexts(found), ...(agentError === null ? [] : [agentError])];
       // A field that gets the focus is read with its error. One that has the focus already is not.
       const said = document.activeElement === field ? texts : texts.slice(1);
 
@@ -362,6 +377,7 @@ export function ScheduleDialog({
 
     const sent = normalDraft(draftRef.current);
     const found = draftErrors(sent);
+    const agentError = agentErrorText(sent, agentFields(sent, reads.lists));
 
     // Closing the time list this way returns no focus, so a focus on one of its buttons would go to the page.
     if (typeof openList === "number") {
@@ -371,8 +387,8 @@ export function ScheduleDialog({
     show(sent, found);
     setOpenList(null);
     setFailure(null);
-    if (hasErrors(found)) {
-      refuse(found);
+    if (hasErrors(found) || agentError !== null) {
+      refuse(found, agentError);
       return;
     }
 
@@ -489,7 +505,7 @@ export function ScheduleDialog({
                 </Field.Root>
                 <div className="flex flex-col gap-2.5 rounded-card bg-surface-2 px-4 py-3.5 text-sm text-subtle">
                   <div>
-                    <div className={LINE_CLASS}>
+                    <div className={SENTENCE_LINE_CLASS}>
                       <span>Run every</span>
                       <ScheduleDaysField
                         days={draft.days}
@@ -549,7 +565,7 @@ export function ScheduleDialog({
                       <p key={error} id={timeErrorId(error)} className={FIELD_ERROR_CLASS}>{TIME_ERRORS[error]}</p>
                     ))}
                   </div>
-                  <div className={LINE_CLASS}>
+                  <div className={SENTENCE_LINE_CLASS}>
                     <span>in the project</span>
                     {schedule === null
                       ? (
@@ -574,6 +590,14 @@ export function ScheduleDialog({
                           </span>
                         )}
                   </div>
+                  <ScheduleAgentFields
+                    values={draft}
+                    reads={reads}
+                    openList={openList}
+                    onOpenChange={changeOpen}
+                    onChange={changeAgent}
+                    moveFocus={moveFocus}
+                  />
                 </div>
               </div>
               {failure !== null && (
