@@ -5,6 +5,9 @@
 //! new copy through Launch Services. An active copy exits once the new copy is
 //! active, or at `HANDOVER_LIMIT`. A copy that is not active exits as soon as
 //! the launch completes.
+//!
+//! This copy leaves the Dock before the launch: while it holds the pinned
+//! icon, the Dock makes a second icon for the new copy.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -15,15 +18,18 @@ use std::time::Duration;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSApplication, NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration,
+    NSApplication, NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace,
+    NSWorkspaceOpenConfiguration,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSString, NSURL};
 use tauri::{AppHandle, Manager as _};
 
-use crate::{WINDOW, alert, command, menu};
+use crate::{WINDOW, alert, command, dock, menu};
 
 const HANDOVER_TICK: Duration = Duration::from_millis(50);
 const HANDOVER_LIMIT: Duration = Duration::from_secs(10);
+/// macOS refuses to activate a copy that has only just returned to the Dock.
+const RESTORE_DELAY: Duration = Duration::from_millis(300);
 
 /// The words of `RESTART_FAILED` in `apps/web`, held to it by a test.
 const FAILED_TITLE: &str = "Tasma could not restart.";
@@ -59,14 +65,18 @@ trait Steps: Sync {
     /// Saves the window frame, then hides the window.
     fn put_away(&self) -> impl Future<Output = ()> + Send;
 
-    fn show(&self) -> impl Future<Output = ()> + Send;
-
-    /// Reads whether this copy is active and launches `bundle` with
-    /// `activates` set to that, in one call on the main thread.
+    /// Reads whether this copy is active, takes it out of the Dock when
+    /// `bundle` is at its path, and launches `bundle` with `activates` set to
+    /// what was read, in one call on the main thread. Answers what was read,
+    /// and the launch.
     fn launch(
         &self,
         bundle: PathBuf,
-    ) -> impl Future<Output = Result<(bool, Self::Launched), String>> + Send;
+    ) -> impl Future<Output = (bool, Result<Self::Launched, String>)> + Send;
+
+    /// Returns this copy to the Dock and shows the window. With `active`, also
+    /// makes this copy the active application.
+    fn restore(&self, active: bool) -> impl Future<Output = ()> + Send;
 
     fn is_active(&self, launched: &Self::Launched) -> impl Future<Output = bool> + Send;
 
@@ -77,7 +87,7 @@ trait Steps: Sync {
 }
 
 /// Launches `bundle` and exits once the new copy has taken over. A failure
-/// keeps this copy running, with its window shown again.
+/// keeps this copy running, back in the Dock with its window shown.
 async fn hand_over<S: Steps>(steps: &S, running: &Handover, bundle: Option<PathBuf>) {
     if !running.begin() {
         return;
@@ -91,8 +101,10 @@ async fn hand_over<S: Steps>(steps: &S, running: &Handover, bundle: Option<PathB
 
     steps.put_away().await;
 
-    match steps.launch(bundle).await {
-        Ok((active, launched)) => {
+    let (active, launched) = steps.launch(bundle).await;
+
+    match launched {
+        Ok(launched) => {
             if active {
                 wait_for(steps, &launched, HANDOVER_TICK, HANDOVER_LIMIT).await;
             }
@@ -100,7 +112,7 @@ async fn hand_over<S: Steps>(steps: &S, running: &Handover, bundle: Option<PathB
             steps.exit();
         }
         Err(reason) => {
-            steps.show().await;
+            steps.restore(active).await;
             steps.fail(reason).await;
             running.end();
         }
@@ -168,16 +180,18 @@ impl Steps for Application {
         .await;
     }
 
-    async fn show(&self) {
-        if let Some(window) = self.0.get_webview_window(WINDOW) {
-            let _ = window.show();
-        }
-    }
-
-    async fn launch(&self, bundle: PathBuf) -> Result<(bool, Self::Launched), String> {
+    async fn launch(&self, bundle: PathBuf) -> (bool, Launch) {
         let (sender, receiver) = mpsc::channel();
         let active = alert::on_main(&self.0, move |marker| {
-            let active = NSApplication::sharedApplication(marker).isActive();
+            let application = NSApplication::sharedApplication(marker);
+            let active = application.isActive();
+
+            // The Dock cannot bring back the icon of a copy whose bundle is
+            // not at its path, and the launch fails without it.
+            if bundle.exists() {
+                application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+            }
+
             open(&bundle, active, sender);
 
             active
@@ -188,11 +202,38 @@ impl Steps for Application {
             .ok()
             .flatten();
 
-        match (active, answer) {
-            (Some(active), Some(Ok(launched))) => Ok((active, launched)),
-            (_, Some(Err(reason))) => Err(reason),
-            _ => Err(NO_ANSWER.to_string()),
+        (
+            active.unwrap_or(false),
+            answer.unwrap_or_else(|| Err(NO_ANSWER.to_string())),
+        )
+    }
+
+    async fn restore(&self, active: bool) {
+        let app = self.0.clone();
+
+        alert::on_main(&self.0, move |marker| {
+            NSApplication::sharedApplication(marker)
+                .setActivationPolicy(NSApplicationActivationPolicy::Regular);
+            dock::reapply_after_return(&app);
+
+            if let Some(window) = app.get_webview_window(WINDOW) {
+                let _ = window.show();
+            }
+        })
+        .await;
+
+        if !active {
+            return;
         }
+
+        tokio::time::sleep(RESTORE_DELAY).await;
+
+        alert::on_main(&self.0, |marker| {
+            // `activate` is refused here.
+            #[allow(deprecated)]
+            NSApplication::sharedApplication(marker).activateIgnoringOtherApps(true);
+        })
+        .await;
     }
 
     async fn is_active(&self, launched: &Self::Launched) -> bool {
@@ -383,7 +424,8 @@ mod tests {
 
     /// Records each step, and answers a launch as told.
     struct Recorder {
-        launch: Result<bool, String>,
+        active: bool,
+        launch: Result<(), String>,
         /// The probe at which the new copy is active.
         active_at: u32,
         probes: AtomicU32,
@@ -391,8 +433,9 @@ mod tests {
     }
 
     impl Recorder {
-        fn new(launch: Result<bool, String>, active_at: u32) -> Self {
+        fn new(active: bool, launch: Result<(), String>, active_at: u32) -> Self {
             Self {
+                active,
                 launch,
                 active_at,
                 probes: AtomicU32::new(0),
@@ -416,13 +459,13 @@ mod tests {
             self.record("put away");
         }
 
-        async fn show(&self) {
-            self.record("show");
+        async fn launch(&self, bundle: PathBuf) -> (bool, Result<(), String>) {
+            self.record(format!("launch {}", bundle.display()));
+            (self.active, self.launch.clone())
         }
 
-        async fn launch(&self, bundle: PathBuf) -> Result<(bool, ()), String> {
-            self.record(format!("launch {}", bundle.display()));
-            self.launch.clone().map(|active| (active, ()))
+        async fn restore(&self, active: bool) {
+            self.record(format!("restore, active: {active}"));
         }
 
         async fn is_active(&self, (): &()) -> bool {
@@ -450,7 +493,7 @@ mod tests {
     #[test]
     fn an_inactive_copy_exits_at_once_after_the_launch() {
         let running = Handover::default();
-        let steps = Recorder::new(Ok(false), 1);
+        let steps = Recorder::new(false, Ok(()), 1);
 
         run(&steps, &running, bundle());
 
@@ -464,7 +507,7 @@ mod tests {
     #[test]
     fn an_active_copy_exits_once_the_new_copy_is_active() {
         let running = Handover::default();
-        let steps = Recorder::new(Ok(true), 3);
+        let steps = Recorder::new(true, Ok(()), 3);
 
         run(&steps, &running, bundle());
 
@@ -484,7 +527,7 @@ mod tests {
 
     #[test]
     fn the_wait_ends_at_its_limit() {
-        let steps = Recorder::new(Ok(true), u32::MAX);
+        let steps = Recorder::new(true, Ok(()), u32::MAX);
         let limit = Duration::from_millis(30);
         let started = Instant::now();
 
@@ -495,32 +538,34 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_launch_shows_the_window_and_a_later_restart_runs() {
-        let running = Handover::default();
-        let steps = Recorder::new(Err("no app".to_string()), 1);
+    fn a_failed_launch_restores_the_app_before_the_alert_and_a_later_restart_runs() {
+        for active in [true, false] {
+            let running = Handover::default();
+            let steps = Recorder::new(active, Err("no app".to_string()), 1);
 
-        run(&steps, &running, bundle());
+            run(&steps, &running, bundle());
 
-        assert_eq!(
-            steps.done(),
-            [
-                "put away",
-                "launch /Applications/Example.app",
-                "show",
-                "fail: no app"
-            ]
-        );
+            assert_eq!(
+                steps.done(),
+                [
+                    "put away".to_string(),
+                    "launch /Applications/Example.app".to_string(),
+                    format!("restore, active: {active}"),
+                    "fail: no app".to_string(),
+                ]
+            );
 
-        let again = Recorder::new(Ok(false), 1);
-        run(&again, &running, bundle());
+            let again = Recorder::new(false, Ok(()), 1);
+            run(&again, &running, bundle());
 
-        assert_eq!(again.done().last().map(String::as_str), Some("exit"));
+            assert_eq!(again.done().last().map(String::as_str), Some("exit"));
+        }
     }
 
     #[test]
     fn an_unknown_bundle_fails_before_the_window_is_hidden() {
         let running = Handover::default();
-        let steps = Recorder::new(Ok(false), 1);
+        let steps = Recorder::new(false, Ok(()), 1);
 
         run(&steps, &running, None);
 
@@ -531,7 +576,7 @@ mod tests {
     #[test]
     fn a_restart_during_a_hand_over_does_nothing() {
         let running = Handover::default();
-        let steps = Recorder::new(Ok(false), 1);
+        let steps = Recorder::new(false, Ok(()), 1);
 
         assert!(running.begin());
         run(&steps, &running, bundle());

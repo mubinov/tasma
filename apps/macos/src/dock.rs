@@ -2,6 +2,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::{AnyThread as _, MainThreadMarker};
 use objc2_app_kit::{NSApplication, NSImage};
 use objc2_foundation::NSData;
@@ -18,6 +19,10 @@ pub(crate) const PATH: &str = "/dock";
 const OFF: &str = "off";
 const RUNNING: &str = "running";
 const NEEDS_YOU: &str = "needs-you";
+
+/// The Dock drops an image that it gets up to 300 ms after the application
+/// returns, and keeps one that it gets after 600 ms.
+const RETURN_DELAY_NANOSECONDS: i64 = 1_000_000_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum State {
@@ -75,6 +80,11 @@ impl Shown {
 
         Some(image(self.state, self.style))
     }
+
+    /// Makes the next `change` give the image of the current pair.
+    fn forget(&mut self) {
+        self.applied = None;
+    }
 }
 
 #[derive(Default)]
@@ -120,6 +130,23 @@ pub(crate) fn show<R: Runtime>(app: &AppHandle<R>, state: State) {
 
 pub(crate) fn restyle<R: Runtime>(app: &AppHandle<R>, theme: Option<Theme>) {
     update_and_apply(app, |shown| shown.style = Style::of(theme));
+}
+
+/// Applies the current image again, once the Dock keeps it. Call it when the
+/// application returns to the Dock, which then shows the icon of the bundle.
+///
+/// The main queue also runs while an alert is open. `run_on_main_thread` does
+/// not: its tasks wait until the alert closes.
+pub(crate) fn reapply_after_return<R: Runtime>(app: &AppHandle<R>) {
+    let app = app.clone();
+
+    let _ = DispatchQueue::main().after(
+        DispatchTime::NOW.time(RETURN_DELAY_NANOSECONDS),
+        move || {
+            app.state::<Dock>().lock().forget();
+            apply(&app);
+        },
+    );
 }
 
 pub(crate) fn handles(path: &str) -> bool {
@@ -275,6 +302,16 @@ mod tests {
         shown.change();
 
         assert_eq!(shown.change(), None);
+    }
+
+    #[test]
+    fn the_same_pair_gives_its_image_again_after_a_forget() {
+        let mut shown = Shown::default();
+
+        shown.change();
+        shown.forget();
+
+        assert_eq!(shown.change(), Some(image(State::Off, Style::Default)));
     }
 
     #[test]

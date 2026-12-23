@@ -68,8 +68,9 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
 # in a named app, and of the launch of the new copy at the restart after an
 # update. The version Tauri already resolves, so no second copy is built.
 block2 = "0.6.2"
-# Holds the drag band in state that any thread can reach. The version Tauri
-# already resolves, so no second copy is built.
+# Holds the drag band in state that any thread can reach, and runs the delayed
+# Dock image while an alert is open. The version Tauri already resolves, so no
+# second copy is built.
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std", "objc2"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "std",
