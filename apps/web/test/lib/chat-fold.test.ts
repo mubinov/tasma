@@ -388,7 +388,7 @@ describe("foldChatEntries: tool calls", () => {
     const view = foldChatEntries(first, EDIT_LOG.slice(2, 5));
 
     expect(partsAt(first, 1)).toEqual([
-      { type: "tool", tool: tool({ id: "toolu_01EditParser", title: "Edit", kind: "edit", startedAt: atSeq(2), input: {} }) },
+      { type: "tool", tool: tool({ id: "toolu_01EditParser", title: "Edit", kind: "edit", startedAt: atSeq(2), input: {}, locations: [] }) },
     ]);
     expect(partsAt(view, 1)).toEqual([
       {
@@ -401,6 +401,7 @@ describe("foldChatEntries: tool calls", () => {
           startedAt: atSeq(2),
           input: { file_path: "/work/saga/src/parser.ts", old_string: "parse(", new_string: "parseAll(" },
           content: [{ type: "diff", path: "/work/saga/src/parser.ts", oldText: "parse(", newText: "parseAll(" }],
+          locations: [{ path: "/work/saga/src/parser.ts" }],
         }),
       },
     ]);
@@ -501,6 +502,30 @@ describe("foldChatEntries: tool calls", () => {
       { type: "diff", path: "/work/saga/null.ts", oldText: null, newText: "c" },
       { type: "terminal", terminal: "term-1" },
     ]);
+  });
+
+  it("keeps the locations, replaces them with a new list, and keeps them for an update with no list", () => {
+    const first = foldEvents([
+      toolCall({ toolCallId: "t1", locations: [{ path: "/work/saga/a.ts" }] }),
+      toolCallUpdate({ toolCallId: "t1", status: "in_progress" }),
+      toolCallUpdate({ toolCallId: "t1", locations: null }),
+    ]);
+    const view = foldEvents([toolCallUpdate({ toolCallId: "t1", locations: [{ path: "/work/saga/b.ts", line: 4 }] })], first);
+
+    expect(toolOf(first, "t1").locations).toEqual([{ path: "/work/saga/a.ts" }]);
+    expect(toolOf(view, "t1").locations).toEqual([{ path: "/work/saga/b.ts", line: 4 }]);
+  });
+
+  it("leaves out a location with no text path, and a line that is not an integer of 0 or more", () => {
+    const path = "/work/saga/a.ts";
+    const view = foldEvents([
+      toolCall({
+        toolCallId: "t1",
+        locations: [{ line: 1 }, { path: 5 }, "text", null, { path, line: 0 }, { path, line: -1 }, { path, line: 1.5 }, { path, line: "2" }, { path, line: null }],
+      }),
+    ]);
+
+    expect(toolOf(view, "t1").locations).toStrictEqual([{ path, line: 0 }, { path }, { path }, { path }, { path }]);
   });
 
   it("keeps the path, the old text and the new text of an edit, of the final diff of its hook, and of a new file", () => {

@@ -22,6 +22,7 @@ import {
   chatAnnouncements,
   chatAnswerText,
   chatDiff,
+  chatDiffLines,
   chatMessageActivity,
   chatNoticeText,
   chatOptionValueName,
@@ -1343,6 +1344,20 @@ describe("chatRequestEnd", () => {
   it("gives nothing for an open request", () => {
     expect(chatRequestEnd(permission("open"))).toBeUndefined();
     expect(chatRequestEnd(question("open"))).toBeUndefined();
+  });
+});
+
+describe("chatDiffLines", () => {
+  it("gives the same object for the same diff", () => {
+    const diff = { path: "/work/saga/a.ts", oldText: "a", newText: "b" };
+
+    expect(chatDiffLines(diff)).toBe(chatDiffLines(diff));
+    expect(chatDiffLines({ ...diff })).not.toBe(chatDiffLines(diff));
+    expect(chatDiffLines(diff)).toEqual({
+      lines: [{ kind: "removed", text: "a" }, { kind: "added", text: "b" }],
+      additions: 1,
+      deletions: 1,
+    });
   });
 });
 

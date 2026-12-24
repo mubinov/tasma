@@ -37,6 +37,10 @@ export type ChatNoticeData = { notice: ChatNotice; agent: ChatAgent };
 
 export type ChatDiffLine = { kind: "context" | "added" | "removed"; text: string };
 
+export type ChatDiffSource = Omit<Extract<ChatToolContent, { type: "diff" }>, "type">;
+
+export type ChatDiffLines = { lines: readonly ChatDiffLine[]; additions: number; deletions: number };
+
 export type ChatDiff = { filename: string; lines: ChatDiffLine[]; additions: number; deletions: number };
 
 /** A terminal as the kit `TerminalBlock` shows it, or the output of a tool that ended with no exit code. */
@@ -639,14 +643,19 @@ function addedTurnNotices(before: ChatView, after: ChatView): ChatNotice[] {
   return noticesOf(after.messages).filter((notice) => (notice.kind === "stopped" || notice.kind === "interrupted") && !known.has(notice));
 }
 
+/** The fold keeps the identity of a diff that did not change, so a new chat event compares only new diffs. */
+const DIFF_LINES = new WeakMap<ChatDiffSource, ChatDiffLines>();
+
 /**
- * The rows of a diff, with the path inside the chat folder as the file name
- * when the file is in the folder. A change above `DIFF_EDIT_LIMIT` lines shows
- * the whole old text as removed and the whole new text as added. A mark row
- * stands for the lines that the diff leaves out: the unchanged lines away from
- * a change, the end of a long run of changes, and the lines after the last row.
+ * Every line of a diff, with no marks. A change above `DIFF_EDIT_LIMIT` lines
+ * gives the whole old text as removed and the whole new text as added.
  */
-export function chatDiff(diff: Omit<Extract<ChatToolContent, { type: "diff" }>, "type">, folder: string): ChatDiff {
+export function chatDiffLines(diff: ChatDiffSource): ChatDiffLines {
+  const known = DIFF_LINES.get(diff);
+  if (known !== undefined) {
+    return known;
+  }
+
   const oldText = diff.oldText ?? "";
   const changes = diffLines(oldText, diff.newText, { maxEditLength: DIFF_EDIT_LIMIT }) ?? [
     { removed: true, added: false, value: oldText },
@@ -657,12 +666,25 @@ export function chatDiff(diff: Omit<Extract<ChatToolContent, { type: "diff" }>, 
     return lineTexts(change.value).map((text): ChatDiffLine => ({ kind, text }));
   });
 
-  return {
-    filename: pathIn(diff.path, folder),
-    lines: diffRows(lines),
+  const result: ChatDiffLines = {
+    lines,
     additions: lines.filter((line) => line.kind === "added").length,
     deletions: lines.filter((line) => line.kind === "removed").length,
   };
+  DIFF_LINES.set(diff, result);
+  return result;
+}
+
+/**
+ * The rows of a diff, with the path inside the chat folder as the file name
+ * when the file is in the folder. A mark row stands for the lines that the
+ * diff leaves out: the unchanged lines away from a change, the end of a long
+ * run of changes, and the lines after the last row.
+ */
+export function chatDiff(diff: ChatDiffSource, folder: string): ChatDiff {
+  const { lines, additions, deletions } = chatDiffLines(diff);
+
+  return { filename: pathIn(diff.path, folder), lines: diffRows(lines), additions, deletions };
 }
 
 /** A row of a diff, and the count of the lines of the diff that it stands for. */

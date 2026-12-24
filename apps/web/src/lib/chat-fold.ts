@@ -113,6 +113,8 @@ export type ChatTool = {
   /** The ACP `rawOutput`. */
   output?: unknown;
   content: readonly ChatToolContent[];
+  /** The ACP `locations`. Absent until the agent sends a list. */
+  locations?: readonly ChatToolLocation[];
   /** The output and the exit code of each terminal of the tool, by terminal id. */
   terminals: Readonly<Record<string, ChatTerminal>>;
   permission?: ChatPermission;
@@ -123,6 +125,8 @@ export type ChatToolContent
   = | { type: "text"; text: string }
     | { type: "diff"; path: string; oldText: string | null; newText: string }
     | { type: "terminal"; terminal: string };
+
+export type ChatToolLocation = { path: string; line?: number };
 
 export type ChatTerminal = { output?: string; exitCode?: number | null };
 
@@ -595,7 +599,7 @@ function changeTool(step: Step, id: string, change: (tool: ChatTool) => ChatTool
 /** The tool with the fields of an ACP `ToolCall` or `ToolCallUpdate`: each field that is present and not null. */
 function mergeTool(tool: ChatTool, update: AcpObject): ChatTool {
   const change: Partial<ChatTool> = {};
-  const { title, kind, status, rawInput, rawOutput, content } = update;
+  const { title, kind, status, rawInput, rawOutput, content, locations } = update;
 
   if (typeof title === "string") {
     change.title = title;
@@ -614,6 +618,9 @@ function mergeTool(tool: ChatTool, update: AcpObject): ChatTool {
   }
   if (Array.isArray(content)) {
     change.content = content.flatMap(toolContent);
+  }
+  if (Array.isArray(locations)) {
+    change.locations = locations.flatMap(toolLocation);
   }
   const terminals = mergeTerminals(tool.terminals, update._meta);
   if (terminals !== tool.terminals) {
@@ -646,6 +653,14 @@ function toolContent(item: unknown): ChatToolContent[] {
     default:
       return [];
   }
+}
+
+function toolLocation(item: unknown): ChatToolLocation[] {
+  const { path, line } = recordOf(item);
+  if (typeof path !== "string") {
+    return [];
+  }
+  return [{ path, ...(typeof line === "number" && Number.isInteger(line) && line >= 0 ? { line } : {}) }];
 }
 
 /** The terminals with `_meta.terminal_output` and `_meta.terminal_exit` of a tool call update. */
