@@ -9,6 +9,7 @@ import { useSidePanelStore } from "../../src/store/side-panel";
 import { useUiStore } from "../../src/store/ui";
 import { chatPath, chatRecord } from "../chat-daemon";
 import { chatHeading, missing, NOW, OPEN_PATH, renderDashboard, stubDashboard, stubLayout } from "../dashboard-fixtures";
+import { filePath, fileReadsSettled, fileRefusal, fileReply } from "../file-daemon";
 import {
   descriptionOf,
   heldBack,
@@ -22,7 +23,19 @@ import {
 } from "../helpers";
 import { stubWindowWidth } from "../setup/match-media";
 import { frame } from "../setup/notice-store";
-import { CART, closeButton, MAIN, noPanel, openTabs, panel, stubInert, tab, tabNames, TASK } from "../side-panel-fixtures";
+import {
+  CART,
+  closeButton,
+  FILE_LINK_WAYS,
+  MAIN,
+  noPanel,
+  openTabs,
+  panel,
+  stubInert,
+  tab,
+  tabNames,
+  TASK,
+} from "../side-panel-fixtures";
 import { comment, task } from "../task-screen-fixtures";
 import { spoken } from "../update-fixtures";
 
@@ -54,7 +67,19 @@ const ACME_PROJECT = successReply({
   live: true,
   config: { statuses: ["Open"], default_status: "Open", final_statuses: [], priorities: [], workflows: [], instructions: [] },
 });
-const ACME_TASK = task({ fields: { id: "ACME-7", title: "Ship it", status: "Open" }, body: "[plan](docs/plan.md)" });
+const ACME_TASK = task({
+  fields: { id: "ACME-7", title: "Ship it", status: "Open" },
+  body: "[the plan](docs/plan.md) [the notes](/tmp/notes.txt#L4)",
+  comments: [comment(1, { body: "[the rules](docs/rules.md)" })],
+});
+const ACME_REPLIES = {
+  "/projects/ACME": ACME_PROJECT,
+  "/projects/ACME/tasks/ACME-7": ACME_TASK,
+  "/projects/ACME/tasks/ACME-7/chats": successReply([]),
+  [filePath("/repos/acme/docs/plan.md", undefined, "ACME")]: fileReply("# Plan", "1"),
+  [filePath("/repos/acme/docs/rules.md", undefined, "ACME")]: fileReply("# Rules", "1"),
+  [filePath("/tmp/notes.txt", undefined, "ACME")]: fileRefusal("file-outside-project"),
+};
 
 type Parts = { fields?: Partial<Frontmatter>; body?: string; comments?: Comment[] };
 
@@ -71,6 +96,7 @@ type Replies = Record<string, TransportReply | Promise<TransportReply>>;
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
+  vi.mocked(openFile).mockClear();
   stubThreadDom();
   stubLayout();
   stubScrollIntoView();
@@ -189,16 +215,10 @@ describe("the content", () => {
     expect(inTab().getByText("No findings.")).toBeTruthy();
   });
 
-  it("reads the project of the task, and opens a file link from its folder", async () => {
-    const { user } = await renderTab({
-      "/projects/ACME": ACME_PROJECT,
-      "/projects/ACME/tasks/ACME-7": ACME_TASK,
-      "/projects/ACME/tasks/ACME-7/chats": successReply([]),
-    }, { target: ACME });
+  it("reads the project of the task", async () => {
+    await renderTab(ACME_REPLIES, { target: ACME });
 
     expect(title()).toBe("Ship it");
-    await user.click(inTab().getByRole("link", { name: "plan" }));
-    expect(openFile).toHaveBeenCalledExactlyOnceWith("/repos/acme/docs/plan.md", undefined);
   });
 
   it("shows a pending step at once", async () => {
@@ -543,6 +563,36 @@ describe("the task links", () => {
       expect(tabNames()).toEqual(["SAGA-4", "SAGA-3"]);
     });
     await expectFocus(() => tab("SAGA-3"));
+  });
+});
+
+describe.each(FILE_LINK_WAYS)("a file link, by %s", (_name, open) => {
+  it.each([
+    ["the body", "the plan", "plan.md"],
+    ["a comment", "the rules", "rules.md"],
+  ])("in %s opens a tab of the project of the task, which gets the focus", async (_place, name, file) => {
+    const { router } = await renderTab(ACME_REPLIES, { target: ACME });
+    await open(inTab().getByRole("link", { name }));
+    await fileReadsSettled(router);
+
+    expect(useSidePanelStore.getState().panels.get("SAGA/SAGA-3/2")!.tabs).toEqual([
+      ACME,
+      { kind: "file", tag: "ACME", path: `/repos/acme/docs/${file}` },
+    ]);
+    await expectFocus(() => tab(file));
+    expect(inTab().getByRole("group", { name: `${file}, formatted` })).toBeTruthy();
+    expect(openFile).not.toHaveBeenCalled();
+  });
+
+  it("to a file outside the project opens the editor, and keeps the focus", async () => {
+    const { router } = await renderTab(ACME_REPLIES, { target: ACME });
+    const link = inTab().getByRole("link", { name: "the notes" });
+    await open(link);
+    await fileReadsSettled(router);
+
+    expect(openFile).toHaveBeenCalledExactlyOnceWith("/tmp/notes.txt", 4);
+    expect(tabNames()).toEqual(["ACME-7"]);
+    expect(focused()).toBe(link);
   });
 });
 

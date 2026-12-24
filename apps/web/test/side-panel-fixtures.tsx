@@ -1,10 +1,11 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useEffect, useRef, type ReactNode } from "react";
-import { onTestFinished } from "vitest";
+import { expect, onTestFinished } from "vitest";
 import type { ChatPlace } from "../src/api/queries";
 import type { PanelContentProps } from "../src/components/side-panel-kinds";
 import { openInSidePanel } from "../src/lib/open-in-side-panel";
 import { targetTitle, type PanelTarget } from "../src/lib/side-panel-targets";
+import { frame } from "./setup/notice-store";
 
 export const MAIN: ChatPlace = { tag: "SAGA", task: "SAGA-3", chat: 2 };
 export const CART: PanelTarget = { kind: "file", tag: "SAGA", path: "/repos/saga/src/cart.ts" };
@@ -72,6 +73,40 @@ export function closeButton(name: string): HTMLElement {
 export function edge(): HTMLElement {
   return screen.getByRole("separator", { name: "Side panel width" });
 }
+
+/** The menu of a link that has the focus. */
+export async function linkMenu(link: HTMLElement): Promise<HTMLElement> {
+  act(() => {
+    link.focus();
+  });
+  fireEvent.contextMenu(link);
+  const menu = await screen.findByRole("menu");
+  await waitFor(() => {
+    expect(menu.contains(document.activeElement)).toBe(true);
+  });
+  return menu;
+}
+
+export function itemNames(menu: HTMLElement): (string | null)[] {
+  return within(menu).getAllByRole("menuitem").map((item) => item.textContent);
+}
+
+/** Each way to open a file link in the side panel. The link has the focus before it. */
+export const FILE_LINK_WAYS: [string, (link: HTMLElement) => Promise<void>][] = [
+  ["a click", async (link) => {
+    await act(async () => {
+      link.focus();
+      fireEvent.click(link);
+    });
+  }],
+  ["its menu", async (link) => {
+    fireEvent.click(within(await linkMenu(link)).getByRole("menuitem", { name: "Open in side panel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+    await frame();
+  }],
+];
 
 /** Gives the panel and its container a width, which jsdom does not have. */
 export function setWidths(widths: { panel: number; container: number }): void {

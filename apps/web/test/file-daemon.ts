@@ -7,9 +7,9 @@ import { frame } from "./setup/notice-store";
 
 type Router = Awaited<ReturnType<typeof renderWithRouter>>;
 
-/** The path of a read of a file of SAGA, as the client asks for it. */
-export function filePath(path: string, version?: string): string {
-  return buildPath(routes.readProjectFile, { project: "SAGA" }, version === undefined ? { path } : { path, version });
+/** The path of a read of a file, as the client asks for it. */
+export function filePath(path: string, version?: string, project = "SAGA"): string {
+  return buildPath(routes.readProjectFile, { project }, version === undefined ? { path } : { path, version });
 }
 
 /** Every read of a file has its answer, and the page shows it. */

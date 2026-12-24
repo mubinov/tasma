@@ -23,6 +23,7 @@ import { useSidePanelStore } from "../../src/store/side-panel";
 import { useUiStore } from "../../src/store/ui";
 import { stubAnimations } from "../helpers";
 import { frame } from "../setup/notice-store";
+import { itemNames } from "../side-panel-fixtures";
 
 vi.mock(import("../../src/api/app"), () => ({ appAvailable: vi.fn(() => true) }));
 
@@ -70,10 +71,6 @@ async function renderLinks(text: string, { path = "/", keys = false } = {}) {
 async function openMenu(link: HTMLElement = screen.getByRole("link")): Promise<HTMLElement> {
   fireEvent.contextMenu(link, { clientX: 10, clientY: 10 });
   return screen.findByRole("menu");
-}
-
-function itemNames(menu: HTMLElement): (string | null)[] {
-  return within(menu).getAllByRole("menuitem").map((item) => item.textContent);
 }
 
 function stubClipboard(writeText: (text: string) => Promise<void>) {
@@ -166,7 +163,7 @@ describe("the link menu", () => {
 
   it.each([
     { text: "[the task](tasma://task/AB-1)", name: "Task link", items: ["Open task", "Copy link"] },
-    { text: "[spec](.specs/AB-1.md)", name: "File link", items: ["Open", "Show in Finder", "Copy path"] },
+    { text: "[spec](.specs/AB-1.md)", name: "File link", items: ["Open in editor", "Show in Finder", "Copy path"] },
     { text: "[open](vscode://file/Users/x/proj/a.ts:3)", name: "Editor link", items: ["Open", "Copy link"] },
     { text: "[write](mailto:someone@example.com)", name: "Mail link", items: ["Open", "Copy link"] },
   ])("of a $name lists its items, and has the name of its kind", async ({ text, name, items }) => {
@@ -396,7 +393,7 @@ describe("the items of a file link", () => {
     const user = userEvent.setup();
     await renderLinks("[a.ts](src/a.ts#L42)");
 
-    await user.click(within(await openMenu()).getByRole("menuitem", { name: "Open" }));
+    await user.click(within(await openMenu()).getByRole("menuitem", { name: "Open in editor" }));
     await user.click(within(await openMenu()).getByRole("menuitem", { name: "Show in Finder" }));
 
     expect(openFile).toHaveBeenCalledExactlyOnceWith("/work/saga/src/a.ts", 42);
@@ -438,7 +435,7 @@ describe("an item that fails", () => {
     },
     {
       text: "[a.ts](src/a.ts#L42)",
-      item: "Open",
+      item: "Open in editor",
       fails: () => vi.mocked(openFile).mockRejectedValue(new FileActionError("The app refused.", 404)),
       notice: { title: "Tasma cannot open the file.", line: "The file does not exist.", words: ["/work/saga/src/a.ts"] },
     },

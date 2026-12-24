@@ -107,6 +107,7 @@ export function FileTab({ target }: PanelContentProps<FileTarget>): ReactNode {
               text={read.file.text}
               target={hasLine(target) ? target : undefined}
               folder={path.slice(0, path.lastIndexOf("/"))}
+              tag={tag}
               headingBase={3}
               renderHeader={(viewButton) => (
                 <>

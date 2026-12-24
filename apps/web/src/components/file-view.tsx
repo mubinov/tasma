@@ -18,6 +18,8 @@ export type FileViewProps = {
   target?: { line: number } | undefined;
   /** The absolute folder of the file, for the relative links of Markdown. */
   folder: string;
+  /** The tag of the project of the file, for file links that open in the side panel. */
+  tag?: string | undefined;
   /** The level of the highest heading of formatted Markdown. */
   headingBase: HeadingBase;
   /** Draws the row above the text. It gets the source button, or null when there is none. */
@@ -62,7 +64,7 @@ function FileSource({ name, text, target, regionRef }: FileSourceProps): ReactNo
  * fills the height of its parent, which must be definite. Give each file its own
  * `key`: a new `text` with the same `key` is a new version of the same file.
  */
-export function FileView({ name, text, target, folder, headingBase, renderHeader }: FileViewProps): ReactNode {
+export function FileView({ name, text, target, folder, tag, headingBase, renderHeader }: FileViewProps): ReactNode {
   const regionRef = useRef<HTMLDivElement>(null);
   const [lastTarget, setLastTarget] = useState(target);
   const [wantsSource, setWantsSource] = useState(target !== undefined);
@@ -107,7 +109,7 @@ export function FileView({ name, text, target, folder, headingBase, renderHeader
                 tabIndex={0}
                 className="h-full overflow-auto bg-surface px-5 py-4 text-base focus-visible:-outline-offset-2"
               >
-                <Markdown text={withMetadataBlock(text)} base={headingBase} folder={folder} />
+                <Markdown text={withMetadataBlock(text)} base={headingBase} folder={folder} tag={tag} />
               </div>
             )
           : <FileSource name={name} text={text} target={target} regionRef={regionRef} />}

@@ -1,17 +1,18 @@
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useParams, useRouter } from "@tanstack/react-router";
 import { useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { appAvailable } from "../api/app";
 import { openInBrowser, type Browser } from "../api/browsers";
-import { browsersQuery, type ChatPlace } from "../api/queries";
+import { browsersQuery } from "../api/queries";
 import { opensHere, tagOf } from "../lib/board";
 import { NO_CONTEXT_SELECT_MARK } from "../lib/context-select";
 import { openFileLink, revealFileLink } from "../lib/file-link";
 import { hasLinkMenu, isLinkMenuKey, LINK_MENU_MARK, MENU_RISE, openBelow, sentByOpenBelow } from "../lib/link-menu";
 import { useMainChat } from "../lib/main-chat";
 import { menuBrowsers } from "../lib/menu-browsers";
+import { openFileInPanel } from "../lib/open-file-in-panel";
 import { openInSidePanel } from "../lib/open-in-side-panel";
 import { useAfterMenuClose } from "../lib/use-after-menu-close";
 import { browserOpenFailure, copyFailure, type CopyKind } from "../lib/write-failure";
@@ -19,11 +20,14 @@ import { reopenNotice, useNoticeStore, type Notice, type ShowNotice } from "../s
 import { useUiStore } from "../store/ui";
 import { MENU_ITEM_CLASS, POPUP_CLASS, POSITIONER_CLASS } from "./control-classes";
 
-/** A link that `MarkdownLink` renders. `href` is the href it receives; `path` is absolute. */
+/**
+ * A link that `MarkdownLink` renders. `href` is the href it receives. `path` is absolute, and `tag` is that of the
+ * project that the text names.
+ */
 export type MenuTarget
   = | { kind: "web" | "editor" | "mail"; href: string }
     | { kind: "task"; href: string; id: string }
-    | { kind: "file"; path: string; line: number | undefined };
+    | { kind: "file"; path: string; line: number | undefined; tag: string | undefined };
 
 const MENU_NAMES: Record<MenuTarget["kind"], string> = {
   web: "Web link",
@@ -114,8 +118,8 @@ type ItemsProps = {
   /** The selected text that holds the link, kept at open. */
   selected: string | null;
   onCopy: (value: string, what: CopyKind) => void;
-  /** Opens the task in the side panel of the main chat. */
-  onOpenTab: (main: ChatPlace, task: string) => void;
+  /** Calls `open`, which opens a tab of the side panel, after the menu has closed and the focus is back on the link. */
+  onOpenTab: (open: () => void) => void;
   /** Shows the notice of a failed item. */
   fail: ShowNotice;
 };
@@ -129,7 +133,9 @@ function OpenTaskItems({ task, onOpenTab }: OpenTaskItemsProps): ReactNode {
       {main !== undefined && (
         <ContextMenu.Item
           onClick={() => {
-            onOpenTab(main, task);
+            onOpenTab(() => {
+              openInSidePanel(main, { kind: "task", task });
+            });
           }}
           className={MENU_ITEM_CLASS}
         >
@@ -139,6 +145,38 @@ function OpenTaskItems({ task, onOpenTab }: OpenTaskItemsProps): ReactNode {
       <ContextMenu.LinkItem closeOnClick render={<TaskPageLink task={task} />} className={MENU_ITEM_CLASS}>
         {main === undefined ? "Open task" : "Open task page"}
       </ContextMenu.LinkItem>
+    </>
+  );
+}
+
+type OpenFileItemsProps = Pick<ItemsProps, "onOpenTab" | "fail"> & { file: Extract<MenuTarget, { kind: "file" }> };
+
+function OpenFileItems({ file, onOpenTab, fail }: OpenFileItemsProps): ReactNode {
+  const main = useMainChat();
+  const { context } = useRouter().options;
+  const { path, line, tag } = file;
+  return (
+    <>
+      {main !== undefined && tag !== undefined && (
+        <ContextMenu.Item
+          onClick={() => {
+            onOpenTab(() => {
+              void openFileInPanel(context, main, { kind: "file", tag, path, line });
+            });
+          }}
+          className={MENU_ITEM_CLASS}
+        >
+          Open in side panel
+        </ContextMenu.Item>
+      )}
+      <ContextMenu.Item
+        onClick={() => {
+          void openFileLink(path, line, fail);
+        }}
+        className={MENU_ITEM_CLASS}
+      >
+        Open in editor
+      </ContextMenu.Item>
     </>
   );
 }
@@ -175,14 +213,7 @@ function KindItems({ target, onCopy, onOpenTab, fail }: Omit<ItemsProps, "select
     case "file":
       return (
         <>
-          <ContextMenu.Item
-            onClick={() => {
-              void openFileLink(target.path, target.line, fail);
-            }}
-            className={MENU_ITEM_CLASS}
-          >
-            Open
-          </ContextMenu.Item>
+          <OpenFileItems file={target} onOpenTab={onOpenTab} fail={fail} />
           <ContextMenu.Item
             onClick={() => {
               void revealFileLink(target.path, fail);
@@ -266,12 +297,6 @@ export function LinkContextMenu({ target, children, ...props }: LinkContextMenuP
     }
   }
 
-  function openTab(main: ChatPlace, task: string): void {
-    afterFocusReturn(() => {
-      openInSidePanel(main, { kind: "task", task });
-    });
-  }
-
   function restoreSelection(): void {
     const selection = getSelection();
     if (selected === null || selection === null) {
@@ -339,7 +364,7 @@ export function LinkContextMenu({ target, children, ...props }: LinkContextMenuP
               onCopy={(value, what) => {
                 void copy(value, what);
               }}
-              onOpenTab={openTab}
+              onOpenTab={afterFocusReturn}
               fail={fail}
             />
           </ContextMenu.Popup>

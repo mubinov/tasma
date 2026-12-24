@@ -67,11 +67,23 @@ type CommentFoldProps = {
   /** The level of the top headings of the text. */
   base: HeadingBase;
   folder: string | undefined;
+  /** The tag of the project, for a text whose file links open in the side panel. */
+  tag?: string | undefined;
 };
 
-export function CommentFold(
-  { id, titleId, startOpen, onOpenChange, findActive, revealRequest, header, text, base, folder }: CommentFoldProps,
-): ReactNode {
+export function CommentFold({
+  id,
+  titleId,
+  startOpen,
+  onOpenChange,
+  findActive,
+  revealRequest,
+  header,
+  text,
+  base,
+  folder,
+  tag,
+}: CommentFoldProps): ReactNode {
   const [open, setOpen] = useState(startOpen);
   const [seenRequest, setSeenRequest] = useState(revealRequest);
 
@@ -106,7 +118,7 @@ export function CommentFold(
           data-comment-text=""
           className="px-4 pt-2.5 pb-3.5 [&_*]:scroll-mt-(--comment-header-height)"
         >
-          <Markdown text={text} base={base} diagrams={open} folder={folder} />
+          <Markdown text={text} base={base} diagrams={open} folder={folder} tag={tag} />
         </Collapsible.Panel>
       )}
     </Collapsible.Root>

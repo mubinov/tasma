@@ -11,7 +11,7 @@ import { filePath, fileReadsSettled, fileRefusal, fileReply, unchangedReply } fr
 import { numbered, stubCodeLayout, stubColors } from "../file-view-fixtures";
 import { heldBack, stubScrollIntoView, stubThreadDom, successReply, taskEvent } from "../helpers";
 import { frame } from "../setup/notice-store";
-import { openTabs, panel, stubInert, tab, tabNames, TASK } from "../side-panel-fixtures";
+import { FILE_LINK_WAYS, openTabs, panel, stubInert, tab, tabNames, TASK } from "../side-panel-fixtures";
 import { spoken } from "../update-fixtures";
 
 vi.mock(import("../../src/api/app"), () => ({ appAvailable: vi.fn() }));
@@ -167,6 +167,91 @@ describe("the header", () => {
     });
     await settled();
     expect(source()!.textContent).toContain("one");
+  });
+});
+
+describe.each(FILE_LINK_WAYS)("a file link in formatted Markdown, by %s", (_name, open) => {
+  const DOC: FileTarget = { ...CART, path: "/repos/saga/docs/guide.md" };
+  const RULES = "/repos/saga/docs/rules.md";
+  const NOTES = "/tmp/notes.txt";
+  const TEXT = `# Guide
+
+[the rules](rules.md) [the merge](../src/cart.ts#L3) [the end](guide.md#L5) [the start](guide.md) [the notes](${NOTES}#L4)
+
+The end.`;
+
+  const docSource = () => inTab().queryByRole("group", { name: "guide.md, source" });
+  const docLink = (name: string) => inTab().getByRole("link", { name });
+
+  /** Opens a link in the active tab of the guide, which has a tab of cart.ts after it. */
+  async function openLink(name: string): Promise<HTMLElement> {
+    const { stub, settled } = await renderTab(fileReply(TEXT, "1"), { target: DOC });
+    Object.assign(stub.replies, {
+      [filePath(RULES)]: fileReply("# Rules", "1"),
+      [filePath(PATH)]: fileReply(numbered(5), "1"),
+      [filePath(PATH, "1")]: unchangedReply("1"),
+      [filePath(NOTES)]: fileRefusal("file-outside-project"),
+    });
+    openTabs([CART]);
+    await settled();
+    openTabs([DOC]);
+    await settled();
+    const link = docLink(name);
+    await open(link);
+    await settled();
+    return link;
+  }
+
+  const targets = () => useSidePanelStore.getState().panels.get("SAGA/SAGA-3/2")!.tabs;
+
+  it.each([["the app", true], ["the browser", false]])("opens a file from the folder of the text in %s, and its tab gets the focus", async (_place, app) => {
+    vi.mocked(appAvailable).mockReturnValue(app);
+    await openLink("the rules");
+
+    expect(targets()).toEqual([DOC, CART, { ...CART, path: RULES }]);
+    await waitFor(() => {
+      expect(focused()).toBe(tab("rules.md"));
+    });
+    expect(inTab().getByRole("heading", { name: "Rules" })).toBeTruthy();
+  });
+
+  it("with .. moves the tab that the file has", async () => {
+    await openLink("the merge");
+
+    expect(targets()).toEqual([DOC, { ...CART, line: 3 }]);
+    await waitFor(() => {
+      expect(focused()).toBe(tab("cart.ts"));
+    });
+    await frame();
+    expect(said("Line 3 of 5: line 3")).toBe(1);
+  });
+
+  it("to a line of the same file shows the source at the line, which gets the focus", async () => {
+    await openLink("the end");
+
+    expect(targets()).toEqual([{ ...DOC, line: 5 }, CART]);
+    expect(docSource()).not.toBeNull();
+    expect(focused()).toBe(docSource());
+    await frame();
+    expect(said("Line 5 of 5: The end.")).toBe(1);
+  });
+
+  it("to the same file with no line changes nothing", async () => {
+    const link = await openLink("the start");
+
+    expect(targets()).toEqual([DOC, CART]);
+    expect(docSource()).toBeNull();
+    expect(focused()).toBe(link);
+    await frame();
+    expect(spoken().at(-1)).toBe("guide.md opened in the side panel");
+  });
+
+  it("to a file outside the project opens the editor, and keeps the focus", async () => {
+    const link = await openLink("the notes");
+
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(NOTES, 4);
+    expect(targets()).toEqual([DOC, CART]);
+    expect(focused()).toBe(link);
   });
 });
 

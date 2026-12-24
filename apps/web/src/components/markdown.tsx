@@ -35,6 +35,8 @@ type MarkdownProps = TaskHeadingsOptions & {
   diagrams?: boolean;
   /** The folder that a relative file link resolves against. */
   folder?: string | undefined;
+  /** The tag of the project of the text. With it, a file link opens in the side panel of the main chat. */
+  tag?: string | undefined;
 };
 
 type HeadingTag = "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
@@ -156,17 +158,16 @@ export function MarkdownLink(
   // The target that the text of the link hides.
   let hidden: string | undefined;
   let target: MenuTarget;
-  let tag: string | undefined;
   if (link.kind === "file") {
     // rehypeFileLinks sets no path when the text has no folder for a relative link.
     const path = node?.properties.dataPath;
     const dataTag = node?.properties.dataTag;
-    tag = typeof dataTag === "string" ? dataTag : undefined;
+    const tag = typeof dataTag === "string" ? dataTag : undefined;
     // Only the app opens an editor. The side panel needs no app.
     if (typeof path !== "string" || (tag === undefined && !appAvailable())) {
       return children;
     }
-    target = { kind: "file", path, line: link.line };
+    target = { kind: "file", path, line: link.line, tag };
     // A text that shows a URL or a domain hides that a file link opens a file, unless the text names that file.
     hidden = showsUrl(label) && !namesFile(named ? text : link.path, path) ? path : undefined;
   } else if (link.kind === "task") {
@@ -199,9 +200,9 @@ export function MarkdownLink(
   if (target.kind === "task") {
     anchor = <TaskLink {...linkProps} task={target.id}>{content}</TaskLink>;
   } else if (target.kind === "file") {
-    anchor = tag === undefined
+    anchor = target.tag === undefined
       ? <FileLink {...linkProps} file={target}>{content}</FileLink>
-      : <ProjectFileLink {...linkProps} tag={tag} file={target}>{content}</ProjectFileLink>;
+      : <ProjectFileLink {...linkProps} tag={target.tag} file={target}>{content}</ProjectFileLink>;
   } else {
     anchor = <a {...linkProps} href={href} target="_blank" rel="noreferrer">{content}</a>;
   }
@@ -297,12 +298,12 @@ const components: Components = {
 const sourceComponents: Components = { ...components, pre: (props) => <CodeBlock {...props} diagrams={false} /> };
 
 /**
- * Renders the markdown of a task body or a comment body: GitHub-flavoured, raw
- * HTML shown as source, a single newline shown as a line break, task links
- * opened in the app, file links opened through the app and other links outside
- * it, no image loaded, Mermaid blocks drawn as diagrams.
+ * Renders the markdown of a task body, a comment body or a file: GitHub-flavoured,
+ * raw HTML shown as source, a single newline shown as a line break, task links
+ * opened in the app, file links opened in the side panel or the editor and other
+ * links outside the app, no image loaded, Mermaid blocks drawn as diagrams.
  */
-export function Markdown({ text, base, title, diagrams = true, folder }: MarkdownProps): ReactNode {
+export function Markdown({ text, base, title, diagrams = true, folder, tag }: MarkdownProps): ReactNode {
   return (
     <div className="wrap-anywhere [&>:first-child]:mt-0">
       <ReactMarkdown
@@ -315,7 +316,7 @@ export function Markdown({ text, base, title, diagrams = true, folder }: Markdow
           remarkSoftBreaks,
         ]}
         // The footnote label is added after the remark plugins run, so no heading rank reaches it.
-        rehypePlugins={[rehypeLinkText, [rehypeFileLinks, { folder }]]}
+        rehypePlugins={[rehypeLinkText, [rehypeFileLinks, { folder, tag }]]}
         remarkRehypeOptions={{ footnoteLabelTagName: "p" }}
         urlTransform={markdownUrl}
         components={diagrams ? components : sourceComponents}

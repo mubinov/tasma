@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appAvailable } from "../../src/api/app";
+import { openFile } from "../../src/api/files";
 import { ICON_BUTTON_CLASS } from "../../src/components/control-classes";
 import { FIND_OPEN_WIDTHS } from "../../src/components/find-open-classes";
 import { formatClock } from "../../src/lib/clock";
@@ -10,6 +11,7 @@ import { useNoticeStore } from "../../src/store/notices";
 import { useUiStore } from "../../src/store/ui";
 import { chatsPath, pageReply } from "../dashboard-fixtures";
 import { frame } from "../setup/notice-store";
+import { itemNames, linkMenu } from "../side-panel-fixtures";
 import {
   countReads,
   heldBack,
@@ -46,6 +48,11 @@ import {
 } from "../task-screen-fixtures";
 
 vi.mock(import("../../src/api/app"), () => ({ appAvailable: vi.fn(() => false) }));
+
+vi.mock(import("../../src/api/files"), async (importOriginal) => ({
+  ...await importOriginal(),
+  openFile: vi.fn(() => Promise.resolve()),
+}));
 
 /** The events, then the zero-delay timer the query cache notifies its observers through. */
 async function sendAndSettle(feed: FeedStub, events: FeedEvent[]) {
@@ -287,6 +294,20 @@ describe("a file link", () => {
     expect(screen.getByRole("link", { name: "a" }).getAttribute("href")).toBe("file:///repos/saga/docs/a.md");
     expect(within(commentCard("Note 1")).getByRole("link", { name: "b" }).getAttribute("href"))
       .toBe("file:///repos/saga/docs/b.md");
+  });
+
+  it.each(["a", "b"])("opens the editor, and its menu has no side panel: %s", async (name) => {
+    vi.mocked(appAvailable).mockReturnValue(true);
+    vi.mocked(openFile).mockClear();
+    const { transport } = daemon({
+      [TASK_PATH]: task({ body: "See [a](docs/a.md#L2).", comments: [comment(1, { body: "See [b](docs/b.md#L2)." })] }),
+    });
+    await renderWithRouter("/tasks/SAGA/SAGA-3", transport);
+    const link = screen.getByRole("link", { name });
+    fireEvent.click(link);
+
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(`/repos/saga/docs/${name}.md`, 2);
+    expect(itemNames(await linkMenu(link))).toEqual(["Open in editor", "Show in Finder", "Copy path"]);
   });
 });
 

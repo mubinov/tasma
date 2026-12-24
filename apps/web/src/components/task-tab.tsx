@@ -173,7 +173,7 @@ function TaskContent({ main, target, task, project, chats }: TaskContentProps): 
       />
       {body.trim() !== "" && (
         <div className="mt-8 max-w-2xl">
-          <Markdown text={body} base={3} title={title} folder={folder} />
+          <Markdown text={body} base={3} title={title} folder={folder} tag={tag} />
         </div>
       )}
       {comments.length > 0 && (
@@ -232,6 +232,7 @@ function TabComment({ main, target, comment, hasText, folder }: TabCommentProps)
       text={hasText ? body : null}
       base={5}
       folder={folder}
+      tag={tagOf(target.task)}
       header={(
         <div className="px-4 py-3 group-data-open/comment:border-b group-data-open/comment:border-line group-data-open/comment:pb-2">
           <div className="flex items-center gap-1">
