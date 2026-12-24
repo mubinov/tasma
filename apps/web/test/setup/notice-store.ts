@@ -1,5 +1,5 @@
 import { act } from "@testing-library/react";
-import { beforeEach, vi } from "vitest";
+import { beforeEach, onTestFinished, vi } from "vitest";
 import { useNoticeStore } from "../../src/store/notices";
 
 /** The frame an announcement waits for. */
@@ -9,6 +9,18 @@ export async function frame(): Promise<void> {
       requestAnimationFrame(resolve);
     });
   });
+}
+
+/** Every text announced from now on, in order. */
+export function recordAnnounced(): string[] {
+  const words: string[] = [];
+  // The end of an older announcement changes the list too, and it adds no words.
+  const stop = useNoticeStore.subscribe(({ announced }, previous) => {
+    words.push(...announced.filter((message) => !previous.announced.includes(message)).map((message) => message.words));
+  });
+
+  onTestFinished(stop);
+  return words;
 }
 
 // Words the test before raised land a frame after the call, so that frame runs

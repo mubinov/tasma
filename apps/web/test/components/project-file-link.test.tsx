@@ -272,11 +272,14 @@ describe("a link in the text of the agent", () => {
     expect(document.activeElement).toBe(await link("the notes"));
   });
 
-  it("opens the editor on the task page", async () => {
+  it("opens the side panel of the Chats screen from the task page", async () => {
     const { open } = await renderChat(TASK_PAGE);
     await open("the merge");
+    await waitFor(() => {
+      expect(tabNames()).toEqual(["cart.ts"]);
+    });
 
-    expect(openFile).toHaveBeenCalledExactlyOnceWith(PATH, 2);
-    expect(panels().size).toBe(0);
+    expect(panels().get("SAGA/SAGA-3/2")!.tabs).toEqual([{ kind: "file", tag: "SAGA", path: PATH, line: 2 }]);
+    expect(openFile).not.toHaveBeenCalled();
   });
 });

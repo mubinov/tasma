@@ -1,12 +1,16 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { ChatMessage } from "./chat-fold";
+import { findChatItem, topInContent, topOf, type ChatItemPlace } from "./chat-place";
 import { KIT_INPUT } from "./focus-in-view";
+import { watchInput } from "./watch-input";
 
 export type ChatScrollInput = {
   /** The scroll box of the thread, null before it mounts. */
   viewport: HTMLElement | null;
   /** The message that the chat opens at, undefined for the end. */
   openId: string | undefined;
+  /** The place that the chat opens at, which wins over `openId` when the thread holds its message. */
+  place: ChatItemPlace | undefined;
   /** The last message of the ready view. The open scroll waits for the thread to hold it. */
   lastId: string | undefined;
   /** The messages that the kit thread holds now. */
@@ -35,13 +39,6 @@ export function chatOpenMessageId(
 /** The `seq` of the newest message of the user, or 0 with none. */
 export function chatUserSeq(messages: readonly ChatMessage[]): number {
   return messages.findLast(({ role }) => role === "user")?.seq ?? 0;
-}
-
-/** `offsetTop` leaves out the transform of the enter animation of a message, which `getBoundingClientRect` holds. */
-function topOf(element: HTMLElement, viewport: HTMLElement): number {
-  return element.offsetParent === viewport
-    ? element.offsetTop
-    : element.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop;
 }
 
 function scrollToOpenPlace(
@@ -105,6 +102,37 @@ function shownTops(viewport: HTMLElement, element: Element): { first: number; la
   const first = viewport.getBoundingClientRect().top + ring;
   const footerTop = footerOf(viewport, element).getBoundingClientRect().top;
   return { first, last: Math.max(first, footerTop - 1 - ring - (bottom - top)) };
+}
+
+/**
+ * The scroll position that shows the item of a place whole, as near as possible
+ * to its height. A closed group stands for its items. With neither, the top of
+ * the message is at the top of the view. Undefined when the thread does not
+ * hold the message.
+ */
+function placeScrollTop(viewport: HTMLElement, place: ChatItemPlace): number | undefined {
+  const found = findChatItem(viewport, place);
+  if (found === undefined) {
+    return undefined;
+  }
+  const element = found.item ?? found.group;
+  if (element === undefined) {
+    return topOf(found.message, viewport);
+  }
+  const { first, last } = shownTops(viewport, element);
+  const view = viewport.getBoundingClientRect().top;
+  const top = Math.min(Math.max(view + place.top, first), last) - view;
+  return topInContent(element, found.message, viewport) - top;
+}
+
+/** False when the thread does not hold the message of the place. */
+function scrollToPlace(viewport: HTMLElement, place: ChatItemPlace): boolean {
+  const top = placeScrollTop(viewport, place);
+  if (top === undefined) {
+    return false;
+  }
+  viewport.scrollTo({ top, behavior: "instant" });
+  return true;
 }
 
 /**
@@ -255,12 +283,47 @@ function checkFocus(viewport: HTMLElement | null, setPaused: (paused: boolean) =
 }
 
 /**
+ * Scrolls to the place again at each change of the width of the thread, until
+ * the first input of the user or another scroll of the thread. A new width can
+ * change the scroll position before the resize observer runs, so a scroll event
+ * at a new width does not end it.
+ */
+function keepPlace(viewport: HTMLElement, place: ChatItemPlace): () => void {
+  let width = viewport.clientWidth;
+  let ownScrollTop = viewport.scrollTop;
+  const resizes = new ResizeObserver(() => {
+    if (viewport.clientWidth !== width) {
+      width = viewport.clientWidth;
+      scrollToPlace(viewport, place);
+      ownScrollTop = viewport.scrollTop;
+    }
+  });
+  const onScroll = (): void => {
+    if (viewport.clientWidth === width && Math.abs(viewport.scrollTop - ownScrollTop) >= 1) {
+      end();
+    }
+  };
+  // A screen reader can press a control with a click alone.
+  const stopWatch = watchInput(window, ["click", "pointerdown", "wheel"], end);
+
+  function end(): void {
+    resizes.disconnect();
+    stopWatch();
+    viewport.removeEventListener("scroll", onScroll);
+  }
+
+  resizes.observe(viewport);
+  viewport.addEventListener("scroll", onScroll);
+  return end;
+}
+
+/**
  * Puts the thread at its open place one time, and tells the host when the kit
- * may follow new content. A chat that opens at a message may follow after its
- * open scroll, and a chat that opens at its end from the mount. Neither may
- * while keyboard focus is in a message: the focused element then keeps its
- * place in the view until the reader scrolls. The kit then follows only from
- * the end.
+ * may follow new content. A chat that opens at a message or at the place of an
+ * item may follow after its open scroll, and a chat that opens at its end from
+ * the mount. None may while keyboard focus is in a message: the focused element
+ * then keeps its place in the view until the reader scrolls. The kit then
+ * follows only from the end.
  * A message of the user scrolls to the end. An own turn does not, because it
  * starts with no action of the user, who can be reading older messages. The kit
  * ends its pause for an opened disclosure at each run start, so an own turn that
@@ -268,12 +331,12 @@ function checkFocus(viewport: HTMLElement | null, setPaused: (paused: boolean) =
  * reads the place of the reader when the follow starts again.
  */
 export function useChatScroll(
-  { viewport, openId, lastId, messages, userSeq, ownTurn, atEnd, scrollToBottom, onFollow }: ChatScrollInput,
+  { viewport, openId, place, lastId, messages, userSeq, ownTurn, atEnd, scrollToBottom, onFollow }: ChatScrollInput,
 ): void {
   const [opened, setOpened] = useState(false);
   const [paused, setPaused] = useState(false);
   const [refollow, setRefollow] = useState(false);
-  const follow = (openId === undefined || opened) && !paused;
+  const follow = ((openId === undefined && place === undefined) || opened) && !paused;
   const report = useEffectEvent(onFollow);
   const holdsLast = messages.some(({ id }) => id === lastId);
   const lastUserSeqRef = useRef(userSeq);
@@ -307,10 +370,17 @@ export function useChatScroll(
     if (opened || viewport === null || !holdsLast) {
       return;
     }
-    scrollToOpenPlace(viewport, openId, scrollToBottom);
+    if (place === undefined || !scrollToPlace(viewport, place)) {
+      scrollToOpenPlace(viewport, openId, scrollToBottom);
+    }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the follow starts from the place after this scroll
     setOpened(true);
-  }, [opened, viewport, openId, holdsLast, scrollToBottom]);
+  }, [opened, viewport, openId, place, holdsLast, scrollToBottom]);
+
+  useLayoutEffect(
+    () => (opened && viewport !== null && place !== undefined ? keepPlace(viewport, place) : undefined),
+    [opened, viewport, place],
+  );
 
   // WebKit sends no `focusout` when the focused element leaves the page.
   useLayoutEffect(() => {

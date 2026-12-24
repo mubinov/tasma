@@ -22,13 +22,14 @@ function withoutParentSegments(path: string): string {
 }
 
 /**
- * Opens the file in the side panel of the main chat. A file that no read of the
- * project can give opens in the editor. It never rejects.
+ * Reads the file, then gives the target of its tab in a side panel to `open`.
+ * A file that no read of the project can give opens in the editor. It never
+ * rejects.
  */
-export async function openFileInPanel(
+export async function openCheckedFile(
   { client, queryClient }: Clients,
-  main: ChatPlace,
   target: FileTarget,
+  open: (target: FileTarget) => void,
 ): Promise<void> {
   const path = withoutParentSegments(target.path);
   const { failure } = await queryClient.query(projectFileQuery(client, target.tag, path));
@@ -36,6 +37,13 @@ export async function openFileInPanel(
   if (failure === "file-outside-project" || failure === "project-has-no-folder") {
     await openFileLink(target.path, target.line, reopenNotice);
   } else {
-    openInSidePanel(main, { ...target, path });
+    open({ ...target, path });
   }
+}
+
+/** Opens the file in the side panel of the main chat, after the check of `openCheckedFile`. */
+export function openFileInPanel(clients: Clients, main: ChatPlace, target: FileTarget): Promise<void> {
+  return openCheckedFile(clients, target, (checked) => {
+    openInSidePanel(main, checked);
+  });
 }

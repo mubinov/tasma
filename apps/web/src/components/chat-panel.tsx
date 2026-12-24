@@ -23,6 +23,7 @@ import { chatQuery, type ChatPlace } from "../api/queries";
 import { useAdapterComposer, useAttachmentAdapter, type ChatAttachmentAdapter } from "../lib/attachment-adapter";
 import { chatOpenRequests, chatRequestOf, type RequestPanelInput } from "../lib/chat-approval";
 import type { ChatMessage, ChatUsage } from "../lib/chat-fold";
+import type { ChatItemPlace } from "../lib/chat-place";
 import {
   chatAgentName,
   chatLimit,
@@ -33,6 +34,8 @@ import {
   isChatMissing,
   messageFiles,
   messageText,
+  withWholeText,
+  type ThreadSource,
 } from "../lib/chat-messages";
 import { COMPOSER_FILES } from "../lib/composer-files";
 import { ClockCountdownIcon, WarningIcon, XIcon } from "../lib/icons";
@@ -85,6 +88,7 @@ type RoundProps = ChatPlace & {
   headingRef: RefObject<HTMLHeadingElement | null>;
   onLog: (log: LogState) => void;
   onReset: () => void;
+  openPlace: ChatItemPlace | undefined;
   /** The name of the chat, for its announcements. */
   name: string | undefined;
 };
@@ -95,7 +99,7 @@ type TranscriptProps = RoundProps & { client: Client; record: Chat | ProjectChat
 type SeenInput = Omit<SeenWatch, "viewport">;
 
 /** The open place of one round of the transcript. */
-type ChatOpening = Pick<ChatScrollInput, "openId" | "lastId">;
+type ChatOpening = Pick<ChatScrollInput, "openId" | "place" | "lastId">;
 
 /** What the transcript knows of `ChatScrollInput`. The scroll component reads the rest from the kit. */
 type ScrollInput = ChatOpening & Pick<ChatScrollInput, "userSeq" | "ownTurn" | "onFollow">;
@@ -347,6 +351,8 @@ type ChatBodyProps = ChatPlace & {
   name?: string | undefined;
   /** The status line also has `name`. */
   nameInStatus?: boolean;
+  /** The place that the chat opens at. It counts until the transcript shows for the first time. */
+  openPlace?: ChatItemPlace | undefined;
 };
 
 /**
@@ -358,13 +364,14 @@ export function ChatBody(props: ChatBodyProps): ReactNode {
 }
 
 function ChatBodyOfChat(
-  { tag, task, chat, headingRef, onLog, lineClassName = "", name, nameInStatus = false }: ChatBodyProps,
+  { tag, task, chat, headingRef, onLog, lineClassName = "", name, nameInStatus = false, openPlace }: ChatBodyProps,
 ): ReactNode {
   const { client, queryClient } = useRouter().options.context;
   const read = useQuery(chatQuery(client, tag, task, chat), queryClient);
   // The log state of the current round of the transcript, null until its log runs.
   const [log, setLog] = useState<LogState | null>(null);
   const [round, setRound] = useState(0);
+  const [showed, setShowed] = useState(false);
   const missing = isChatMissing(read.error);
   // After the log starts, a failed read of the record shows only when it says that the chat does not exist.
   const failed = read.error !== null && (log === null || missing);
@@ -375,6 +382,7 @@ function ChatBodyOfChat(
   }
 
   function restart(): void {
+    setShowed(showed || log?.threadShown === true);
     changeLog(null);
     setRound(round + 1);
   }
@@ -401,6 +409,7 @@ function ChatBodyOfChat(
         headingRef={headingRef}
         onLog={changeLog}
         onReset={restart}
+        openPlace={showed ? undefined : openPlace}
         name={name}
       />
     </>
@@ -454,7 +463,7 @@ function ChatRound(props: RoundProps): ReactNode {
 }
 
 function ChatTranscript(
-  { client, tag, task, chat, record, headingRef, onLog, onReset, name }: TranscriptProps,
+  { client, tag, task, chat, record, headingRef, onLog, onReset, openPlace, name }: TranscriptProps,
 ): ReactNode {
   const { view, ready: caughtUp, failures, resets } = useChatLog(client, tag, task, chat, record.seq);
   const ready = caughtUp && resets === 0;
@@ -474,10 +483,13 @@ function ChatTranscript(
   if (ready && opening === null) {
     setOpening({
       openId: chatOpenMessageId(view.messages, record.seen, busy),
+      place: openPlace,
       lastId: view.messages.at(-1)?.id,
     });
   }
 
+  // The open scroll to a place needs the whole text on the page, which holds the item and the content under it.
+  const threadMessages = opening?.place === undefined || gateOpen ? view.messages : withWholeText(view.messages);
   const mentions = useMentionInput(tag, folder);
   const place = { tag, task, chat };
   const writes = useChatWrites(place);
@@ -516,8 +528,8 @@ function ChatTranscript(
   const runtime = useExternalStoreRuntime({
     // One view for the whole log: a message that the kit first sees as running shows its text only
     // after the open scroll.
-    messages: ready ? view.messages : NO_MESSAGES,
-    convertMessage: (message: ChatMessage) => chatThreadMessage(message, folder, agent, place),
+    messages: ready ? threadMessages : NO_MESSAGES,
+    convertMessage: (message: ThreadSource) => chatThreadMessage(message, folder, agent, place),
     // The whole turn, also while it waits at a request: the kit shows Stop when the message input is empty.
     // Stop also ends the subagents, so it shows while they work. A job wait shows no Stop.
     isRunning: ready && (running || subagents.length > 0),

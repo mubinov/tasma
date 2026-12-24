@@ -34,7 +34,7 @@ import {
   taskEvent,
   type FeedStub,
 } from "../helpers";
-import { frame } from "../setup/notice-store";
+import { frame, recordAnnounced } from "../setup/notice-store";
 import { backLink, topBar } from "../task-screen-fixtures";
 
 /** The project list as the daemon sends it: sorted by tag. */
@@ -97,17 +97,6 @@ async function focusOn(element: HTMLElement) {
 
 function projectTrigger(): HTMLElement {
   return within(screen.getByRole("dialog", { name: "New task" })).getByRole("button", { name: /^Project / });
-}
-
-/** Every text announced from now on, in order. */
-function recordAnnounced(): string[] {
-  const words: string[] = [];
-  const stop = useNoticeStore.subscribe(({ announced }, previous) => {
-    words.push(...announced.filter((message) => !previous.announced.includes(message)).map((message) => message.words));
-  });
-
-  onTestFinished(stop);
-  return words;
 }
 
 /** The events, the retry of an unreadable answer, and the notification of the cache. */

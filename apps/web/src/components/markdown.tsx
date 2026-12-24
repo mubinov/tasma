@@ -1,13 +1,13 @@
-import { useRouter } from "@tanstack/react-router";
+import { useAuiState } from "@assistant-ui/react";
 import { useId, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { normalizeUri } from "micromark-util-sanitize-uri";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { appAvailable } from "../api/app";
+import { chatItemMark } from "../lib/chat-place";
 import { fileUrl, openFileLink } from "../lib/file-link";
 import { WarningIcon } from "../lib/icons";
 import { linkKind } from "../lib/link-kind";
-import { useMainChat } from "../lib/main-chat";
 import {
   hiddenHost,
   markdownUrl,
@@ -23,7 +23,7 @@ import {
   showsUrl,
   type TaskHeadingsOptions,
 } from "../lib/markdown";
-import { openFileInPanel } from "../lib/open-file-in-panel";
+import { useTargetOpener } from "../lib/use-target-opener";
 import { reopenNotice } from "../store/notices";
 import { LinkContextMenu, TaskLink, type MenuTarget } from "./link-menu";
 import { MermaidDiagram } from "./mermaid-diagram";
@@ -35,7 +35,7 @@ type MarkdownProps = TaskHeadingsOptions & {
   diagrams?: boolean;
   /** The folder that a relative file link resolves against. */
   folder?: string | undefined;
-  /** The tag of the project of the text. With it, a file link opens in the side panel of the main chat. */
+  /** The tag of the project of the text. With it, a file link opens in the side panel, where one can open. */
   tag?: string | undefined;
 };
 
@@ -74,8 +74,8 @@ type LinkedFile = { path: string; line: number | undefined };
 
 type FileLinkProps = ComponentProps<"a"> & {
   file: LinkedFile;
-  /** Opens the file. By default, in the editor. */
-  open?: () => void;
+  /** Opens the file, from its link. By default, in the editor. */
+  open?: ((link: HTMLElement) => void) | undefined;
 };
 
 /**
@@ -96,35 +96,34 @@ function FileLink({ file, open, onClick, ...props }: FileLinkProps): ReactNode {
         if (open === undefined) {
           void openFileLink(file.path, file.line, reopenNotice);
         } else {
-          open();
+          open(event.currentTarget);
         }
       }}
     />
   );
 }
 
-/** A file link of a text that names its project. With a main chat, it opens the file in the side panel. */
+/** A file link of a text that names its project. It opens the file in the side panel, where one can open. */
 function ProjectFileLink({ tag, file, ...props }: Omit<FileLinkProps, "open"> & { tag: string }): ReactNode {
-  const main = useMainChat();
-  const { context } = useRouter().options;
+  const opener = useTargetOpener();
+  // A closed thought does not hold its links, so an equal link in the text of the message has another key.
+  const inThought = useAuiState((state) => state.optional.part?.type === "reasoning");
   const { path, line } = file;
-  if (main === undefined) {
-    return <FileLink {...props} file={file} />;
-  }
   return (
     <FileLink
       {...props}
+      {...chatItemMark(inThought ? "thought" : "file", path, line)}
       file={file}
-      open={() => {
-        void openFileInPanel(context, main, { kind: "file", tag, path, line });
-      }}
+      open={opener && ((link) => {
+        opener.openFile({ kind: "file", tag, path, line }, link);
+      })}
     />
   );
 }
 
-/** Shows `children` with a main chat, and `text` with none. */
-function WithMainChat({ text, children }: ChildrenProps & { text: ReactNode }): ReactNode {
-  return useMainChat() === undefined ? text : children;
+/** Shows `children` where a side panel can open, and `text` elsewhere. */
+function WithTargetOpener({ text, children }: ChildrenProps & { text: ReactNode }): ReactNode {
+  return useTargetOpener() === undefined ? text : children;
 }
 
 /** What the tooltip and the description show: the href, or for a file link its absolute path. */
@@ -228,7 +227,7 @@ export function MarkdownLink(
   );
   return file === undefined || appAvailable()
     ? shownLink
-    : <WithMainChat text={children}>{shownLink}</WithMainChat>;
+    : <WithTargetOpener text={children}>{shownLink}</WithTargetOpener>;
 }
 
 function CodeBlock({ node, children, diagrams }: ChildrenProps & ExtraProps & { diagrams: boolean }): ReactNode {

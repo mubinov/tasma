@@ -511,7 +511,7 @@ describe("the Project field", () => {
     await frame();
     const focusAtWords: (Element | null)[] = [];
     const stop = useNoticeStore.subscribe((state, before) => {
-      if (state.announced !== before.announced) {
+      if (state.announced.length > before.announced.length) {
         focusAtWords.push(document.activeElement);
       }
     });

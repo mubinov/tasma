@@ -219,8 +219,22 @@ function userMessageBody(text: string, files: readonly MessageFile[]): Pick<Thre
   };
 }
 
+/** A message for the thread. With `wholeText`, the kit shows the text of a running message at once. */
+export type ThreadSource = ChatMessage & { wholeText?: true };
+
+/** The kit reveals the last text of a running message from its first character, unless the text part is complete. */
+export function withWholeText(messages: readonly ChatMessage[]): readonly ThreadSource[] {
+  return messages.map((message) => (
+    message.role === "assistant" && message.running ? { ...message, wholeText: true } : message
+  ));
+}
+
+function completeText(part: ThreadPart): ThreadPart {
+  return part.type === "text" ? { ...part, status: { type: "complete" } } : part;
+}
+
 export function chatThreadMessage(
-  message: ChatMessage,
+  message: ThreadSource,
   folder: string,
   agent: ChatAgent,
   place: ChatPlace,
@@ -234,11 +248,13 @@ export function chatThreadMessage(
     return { role: "user", id: message.id, createdAt, ...userMessageBody(message.text, files) };
   }
 
+  const parts = message.parts.map((part) => threadPart(part, folder, agent, place));
+
   return {
     role: "assistant",
     id: message.id,
     createdAt,
-    content: [...message.parts.map((part) => threadPart(part, folder, agent, place)), ...changesParts(message, place)],
+    content: [...(message.wholeText === true ? parts.map(completeText) : parts), ...changesParts(message, place)],
     status: messageStatus(message),
     metadata: {
       custom: {

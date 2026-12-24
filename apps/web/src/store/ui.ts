@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { create } from "zustand";
 import { ALL_PROJECTS, boardValue, readBoard, splitList } from "../lib/board";
 import { DEFAULT_LINK_SETTINGS, type LinkSettings, readLinkSettings } from "../lib/link-settings";
+import type { ChatMove } from "../lib/move-to-chats";
 import { THEME_PREFERENCES, type ThemePreference } from "../lib/theme-preference";
 import { preferenceStorage } from "./storage";
 
@@ -125,6 +126,9 @@ type UiState = {
    */
   lastDashboard: LastDashboard | null;
   setLastDashboard: (address: LastDashboard) => void;
+  /** The last move from a task page to the Chats screen, until that screen takes it. Never persisted. */
+  chatMove: ChatMove | null;
+  setChatMove: (move: ChatMove | null) => void;
   /** The final columns "Show all" has opened, by `revealedColumnKey`. Never persisted: a reload folds them again. */
   revealedColumns: ReadonlySet<string>;
   revealColumn: (board: string, columnKey: string) => void;
@@ -270,6 +274,10 @@ export const useUiStore = create<UiState>((set, get) => ({
   lastDashboard: null,
   setLastDashboard: (address) => {
     set({ lastDashboard: address });
+  },
+  chatMove: null,
+  setChatMove: (move) => {
+    set({ chatMove: move });
   },
   revealedColumns: new Set<string>(),
   revealColumn: (board, columnKey) => {

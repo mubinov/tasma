@@ -17,6 +17,22 @@ export function mainChatOf(search: LastDashboard): ChatPlace | undefined {
   return open && { tag: open.task === undefined ? open.tag : tagOf(open.task), task: open.task, chat: open.chat };
 }
 
+export type TaskPageChat = ChatPlace & { task: string };
+
+/** The open chat of the task page. */
+export function useTaskPageChat(): TaskPageChat | undefined {
+  return useRouterState({
+    select: ({ matches }) => {
+      const page = matches.find((match) => match.routeId === "/tasks/$project/$task");
+
+      return page?.search.chat === undefined
+        ? undefined
+        : { tag: page.params.project, task: page.params.task, chat: Number(page.search.chat) };
+    },
+    structuralSharing: true,
+  });
+}
+
 /** The open chat of the Chats screen, which owns the side panel. */
 export function useMainChat(): ChatPlace | undefined {
   return useRouterState({

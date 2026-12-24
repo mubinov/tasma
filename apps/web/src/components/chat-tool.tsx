@@ -21,6 +21,7 @@ import type { ChatPlace } from "../api/queries";
 import type { ChatRequest } from "../lib/chat-approval";
 import { changeCountWords, fileCountWords } from "../lib/chat-changes";
 import type { ChatPlanEntry, ChatQuestion, ChatTool, ChatToolContent } from "../lib/chat-fold";
+import { chatItemMark, toolGroupMark } from "../lib/chat-place";
 import {
   chatDiff,
   chatNoticeText,
@@ -38,10 +39,9 @@ import {
 } from "../lib/chat-messages";
 import { WarningIcon } from "../lib/icons";
 import { focusInView } from "../lib/focus-in-view";
-import { useMainChat } from "../lib/main-chat";
-import { openInSidePanel } from "../lib/open-in-side-panel";
 import { fileName } from "../lib/path-in";
 import { useFocusLost } from "../lib/use-focus-lost";
+import { useTargetOpener } from "../lib/use-target-opener";
 import { ChangeCounts } from "./change-counts";
 
 const PLAN_STATUSES: Record<ChatPlanEntry["status"], TodoStatus> = {
@@ -140,16 +140,17 @@ function shownResult(result: unknown): unknown {
   return result === "" ? undefined : result;
 }
 
-/** Opens the file of a diff in the changes of the chat, in the side panel of the main chat. */
+/** Opens the file of a diff in the changes of the chat, in the side panel. */
 function ShowInChanges({ chat, path }: { chat: ChatPlace; path: string }): ReactNode {
-  const main = useMainChat();
+  const opener = useTargetOpener();
 
-  return main !== undefined && (
+  return opener !== undefined && (
     <button
       type="button"
+      {...chatItemMark("diff", path)}
       aria-label={`Show in Changes: ${fileName(path)}`}
-      onClick={() => {
-        openInSidePanel(main, { kind: "changes", chat, path });
+      onClick={(event) => {
+        opener.open({ kind: "changes", chat, path }, event.currentTarget);
       }}
       className="min-h-6 self-start text-sm text-subtle underline underline-offset-3 hover:text-text"
     >
@@ -214,6 +215,9 @@ export function ChatToolGroup({ group, children }: PropsWithChildren<{ group: Th
       const part = state.message.parts[index];
       return part?.type === "tool-call" && chatToolWaits(toolOf(part.artifact));
     }));
+  // A group of tools has only tools, so its first part is one.
+  const firstTool = useAuiState(({ message }) =>
+    (message.parts[group.indices[0]!] as { toolCallId: string }).toolCallId);
   const [open, setOpen] = useState(waiting);
   const [wasWaiting, setWasWaiting] = useState(waiting);
 
@@ -225,7 +229,7 @@ export function ChatToolGroup({ group, children }: PropsWithChildren<{ group: Th
   }
 
   return (
-    <ToolGroupRoot variant="ghost" open={open} onOpenChange={setOpen}>
+    <ToolGroupRoot {...toolGroupMark(firstTool)} variant="ghost" open={open} onOpenChange={setOpen}>
       <ToolGroupTrigger count={group.indices.length} active={group.status.type === "running"} />
       <ToolGroupContent>{children}</ToolGroupContent>
     </ToolGroupRoot>
@@ -269,15 +273,16 @@ function QuestionView({ data }: DataProps): ReactNode {
 /** The edits of a reply that ended. */
 function ChangesView({ data }: DataProps): ReactNode {
   const { chat, path, files, additions, deletions } = data as ChatChangesData;
-  const main = useMainChat();
+  const opener = useTargetOpener();
   const words = `Edited ${fileCountWords(files)}`;
 
-  return main !== undefined && (
+  return opener !== undefined && (
     <button
       type="button"
+      {...chatItemMark("changes")}
       aria-label={`${words}, ${changeCountWords({ additions, deletions })}`}
-      onClick={() => {
-        openInSidePanel(main, { kind: "changes", chat, path });
+      onClick={(event) => {
+        opener.open({ kind: "changes", chat, path }, event.currentTarget);
       }}
       className="my-2 flex min-h-8 w-full items-center gap-3 rounded-card border border-line bg-surface px-3 py-1.5 text-left text-sm text-text hover:border-graphic"
     >

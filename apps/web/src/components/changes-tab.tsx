@@ -22,6 +22,7 @@ import { tabPanelOf } from "../lib/focus-in-view";
 import { fileName } from "../lib/path-in";
 import { targetKey } from "../lib/side-panel-targets";
 import { useRemovedFocus } from "../lib/use-removed-focus";
+import { watchInput } from "../lib/watch-input";
 import { useNoticeStore } from "../store/notices";
 import { panelView, useSidePanelStore, type ChangesFilter, type TabView } from "../store/side-panel";
 import { ChangeCounts } from "./change-counts";
@@ -39,8 +40,6 @@ const NO_EDITS: Record<ChangesFilter, string> = {
 };
 
 const NO_MESSAGES: readonly ChatMessage[] = [];
-
-const MODIFIER_KEYS: ReadonlySet<string> = new Set(["Alt", "CapsLock", "Control", "Fn", "Meta", "Shift"]);
 
 type LogState = { folder: string; messages: readonly ChatMessage[]; ready: boolean; failures: number };
 
@@ -153,24 +152,9 @@ export function ChangesTab({ main, target }: PanelContentProps<ChangesTarget>): 
       return;
     }
     // The tab panel also takes the focus, so the keys can go to it.
-    const tabPanel = tabPanelOf(rootRef.current!);
-    const onInput = (): void => {
+    return watchInput(tabPanelOf(rootRef.current!), ["wheel", "pointerdown"], () => {
       endWait();
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (!event.repeat && !MODIFIER_KEYS.has(event.key)) {
-        endWait();
-      }
-    };
-    tabPanel.addEventListener("wheel", onInput, { capture: true, passive: true });
-    tabPanel.addEventListener("pointerdown", onInput, true);
-    tabPanel.addEventListener("keydown", onKeyDown, true);
-
-    return () => {
-      tabPanel.removeEventListener("wheel", onInput, true);
-      tabPanel.removeEventListener("pointerdown", onInput, true);
-      tabPanel.removeEventListener("keydown", onKeyDown, true);
-    };
+    });
   }, [waits]);
 
   return (

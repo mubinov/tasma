@@ -1,6 +1,7 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../../src/lib/chat-fold";
+import { chatItemMark, toolGroupMark, type ChatItemPlace } from "../../src/lib/chat-place";
 import { chatOpenMessageId, chatUserSeq, useChatScroll } from "../../src/lib/use-chat-scroll";
 import { atSeq } from "../chat-fixtures";
 import { stubFocusVisible, stubResizeObservers } from "../helpers";
@@ -106,6 +107,7 @@ describe("useChatScroll", () => {
   function mount(input: Partial<Input> = {}) {
     const initialProps: Input = {
       viewport,
+      place: undefined,
       openId: undefined,
       lastId: "a2",
       messages: [{ id: "u1" }, { id: "a2" }],
@@ -261,6 +263,272 @@ describe("useChatScroll", () => {
 
       expect(scrollTo).not.toHaveBeenCalled();
       expect(scrollToBottom.mock.calls).toEqual([[{ behavior: "instant" }]]);
+    });
+  });
+
+  describe("open scroll to a place", () => {
+    /** The viewport shows from 100 px to 700 px of the window, and the footer starts at 600 px. */
+    const VIEW = { top: 100, bottom: 700 };
+    const FOOTER_TOP = 600;
+    const CART = chatItemMark("file", "/repos/saga/src/cart.ts", 2);
+    const DIFF = chatItemMark("diff", "/repos/saga/src/cart.ts");
+    const PLACE: ChatItemPlace = { message: "a2", key: Object.values(CART)[0]!, order: 0, group: undefined, top: 250 };
+    const IN_GROUP: ChatItemPlace = { ...PLACE, key: Object.values(DIFF)[0]!, group: "t1" };
+
+    let width: number;
+
+    /** An element with the attributes, `height` px high, whose top is at `top()` in the content of the viewport. */
+    function addPart(
+      parent: HTMLElement,
+      attributes: Record<string, string>,
+      top: () => number,
+      height = 20,
+    ): HTMLElement {
+      const part = document.createElement("div");
+      for (const [name, value] of Object.entries(attributes)) {
+        part.setAttribute(name, value);
+      }
+      part.style.outlineWidth = "0px";
+      part.style.outlineOffset = "0px";
+      part.getBoundingClientRect = () => {
+        const y = VIEW.top + top() - box.scrollTop;
+        return { top: y, bottom: y + height } as DOMRect;
+      };
+      parent.append(part);
+      return part;
+    }
+
+    /** The message of the place, at `OPEN_TOP`. */
+    function addPlaceMessage(id = "a2"): HTMLElement {
+      const { message } = addMessage(id);
+      message.getBoundingClientRect = () => ({ top: VIEW.top + OPEN_TOP - box.scrollTop }) as DOMRect;
+      return message;
+    }
+
+    function openedAt(): unknown[] {
+      return scrollTo.mock.calls.map(([{ top }]) => top);
+    }
+
+    beforeEach(() => {
+      width = 800;
+      Object.defineProperty(viewport, "clientWidth", { get: () => width });
+      viewport.getBoundingClientRect = () => VIEW as DOMRect;
+      footer.getBoundingClientRect = () => ({ top: FOOTER_TOP }) as DOMRect;
+    });
+
+    it("puts the item at the height of the place, one time", () => {
+      addPart(addPlaceMessage(), CART, () => 1000);
+      const { rerender } = mount({ place: PLACE });
+
+      rerender({ place: PLACE, messages: [{ id: "u1" }, { id: "a2" }, { id: "u3" }] });
+
+      expect(scrollTo.mock.calls).toEqual([[{ top: 750, behavior: "instant" }]]);
+    });
+
+    it("waits for the last message", () => {
+      addPart(addPlaceMessage(), CART, () => 1000);
+      const { rerender } = mount({ place: PLACE, lastId: "a4" });
+      expect(scrollTo).not.toHaveBeenCalled();
+
+      rerender({ place: PLACE, lastId: "a4", messages: [{ id: "a2" }, { id: "a4" }] });
+
+      expect(openedAt()).toEqual([750]);
+    });
+
+    it("finds the second of two equal links", () => {
+      const message = addPlaceMessage();
+      addPart(message, CART, () => 800);
+      addPart(message, CART, () => 1200);
+
+      mount({ place: { ...PLACE, order: 1 } });
+
+      expect(openedAt()).toEqual([950]);
+    });
+
+    it("finds an item in an open group", () => {
+      const group = addPart(addPlaceMessage(), toolGroupMark("t1"), () => 800, 400);
+      addPart(group, DIFF, () => 1000);
+
+      mount({ place: IN_GROUP });
+
+      expect(openedAt()).toEqual([750]);
+    });
+
+    it("puts a closed group at the height of its item", () => {
+      addPart(addPlaceMessage(), toolGroupMark("t1"), () => 900);
+
+      mount({ place: IN_GROUP });
+
+      expect(openedAt()).toEqual([650]);
+    });
+
+    it("puts the top of the message at the top of the view when the message has only its text", () => {
+      addPlaceMessage();
+
+      mount({ place: PLACE });
+
+      expect(openedAt()).toEqual([OPEN_TOP]);
+    });
+
+    it("opens as with no place when the thread does not hold the message", () => {
+      addPlaceMessage("u1");
+
+      mount({ place: PLACE, openId: "u1" });
+      expect(openedAt()).toEqual([OPEN_TOP]);
+    });
+
+    it("opens at the end when the thread holds neither the message nor an open message", () => {
+      mount({ place: PLACE });
+
+      expect(openedAt()).toEqual([2000]);
+    });
+
+    it.each([
+      ["above the view", -40, 1000],
+      ["under the footer", 550, 1000 - (FOOTER_TOP - 1 - 20 - VIEW.top)],
+    ])("moves a height %s to the nearest one that shows the item whole", (_case, top, scrolled) => {
+      addPart(addPlaceMessage(), CART, () => 1000);
+
+      mount({ place: { ...PLACE, top } });
+
+      expect(openedAt()).toEqual([scrolled]);
+    });
+
+    it("wins over a message that is not seen", () => {
+      addPart(addPlaceMessage(), CART, () => 1000);
+      addPlaceMessage("u1");
+
+      mount({ place: PLACE, openId: "u1" });
+
+      expect(openedAt()).toEqual([750]);
+    });
+
+    it("wins over the end of a chat with a working agent, and follows only after the scroll", () => {
+      addPart(addPlaceMessage(), CART, () => 1000);
+      const { rerender } = mount({ place: PLACE, ownTurn: true, lastId: "a4" });
+      expect(onFollow.mock.calls).toEqual([[false]]);
+
+      rerender({ place: PLACE, ownTurn: true, lastId: "a4", messages: [{ id: "a2" }, { id: "a4" }] });
+
+      expect(openedAt()).toEqual([750]);
+      expect(onFollow.mock.calls).toEqual([[false], [true]]);
+    });
+
+    describe("after the scroll", () => {
+      let itemTop: number;
+
+      function mountAtPlace() {
+        itemTop = 1000;
+        addPart(addPlaceMessage(), CART, () => itemTop);
+        const hook = mount({ place: PLACE });
+        scrollTo.mockClear();
+        return hook;
+      }
+
+      function changeWidth(next: number, top: number): void {
+        width = next;
+        itemTop = top;
+        resize.report(viewport);
+      }
+
+      it("puts the item at its height again at each change of the width", () => {
+        mountAtPlace();
+
+        changeWidth(700, 1100);
+        changeWidth(600, 1240);
+
+        expect(openedAt()).toEqual([850, 990]);
+      });
+
+      it("does not move for a report with the same width", () => {
+        mountAtPlace();
+
+        changeWidth(800, 1100);
+
+        expect(scrollTo).not.toHaveBeenCalled();
+      });
+
+      it("does not move when the message is gone", () => {
+        mountAtPlace();
+        viewport.querySelector("[data-message-id]")!.remove();
+
+        changeWidth(700, 1100);
+
+        expect(scrollTo).not.toHaveBeenCalled();
+      });
+
+      it.each<[string, () => void]>([
+        ["a wheel", () => fireEvent.wheel(document.body)],
+        ["a key press", () => fireEvent.keyDown(document.body, { key: "Tab" })],
+        ["a pointer press", () => fireEvent.pointerDown(document.body)],
+        // A screen reader can press a control with no pointer event.
+        ["a click", () => fireEvent.click(document.body)],
+      ])("does not move after %s of the user", (_name, input) => {
+        mountAtPlace();
+
+        input();
+        changeWidth(700, 1100);
+
+        expect(scrollTo).not.toHaveBeenCalled();
+      });
+
+      it("does not move after another scroll of the chat", () => {
+        mountAtPlace();
+
+        box.scrollTop = 900;
+        fire("scroll");
+        changeWidth(700, 1100);
+
+        expect(scrollTo).not.toHaveBeenCalled();
+      });
+
+      it("still moves after the scroll events of its own scrolls", () => {
+        mountAtPlace();
+
+        fire("scroll");
+        changeWidth(700, 1100);
+        fire("scroll");
+        changeWidth(600, 1240);
+
+        expect(openedAt()).toEqual([850, 990]);
+      });
+
+      it("still moves when the new width itself changed the scroll position", () => {
+        mountAtPlace();
+
+        width = 700;
+        box.scrollTop = 600;
+        fire("scroll");
+        changeWidth(700, 1100);
+
+        expect(openedAt()).toEqual([850]);
+      });
+
+      it("still moves after a modifier key alone and the repeat of a held key", () => {
+        mountAtPlace();
+
+        fireEvent.keyDown(document.body, { key: "Control" });
+        fireEvent.keyDown(document.body, { key: "Enter", repeat: true });
+        changeWidth(700, 1100);
+
+        expect(openedAt()).toEqual([850]);
+      });
+
+      it("ends with the chat", () => {
+        const { unmount } = mountAtPlace();
+
+        unmount();
+
+        expect(resize.observed(viewport)).toBe(false);
+      });
+    });
+
+    it("does not watch the width of a chat with no place", () => {
+      mount();
+      width = 700;
+      resize.report(viewport);
+
+      expect(openedAt()).toEqual([2000]);
     });
   });
 

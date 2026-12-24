@@ -46,6 +46,7 @@ import {
   PROJECT_PICKER,
   projectPickerLabel,
   stepAgentName,
+  withWholeText,
 } from "../../src/lib/chat-messages";
 import {
   atSeq,
@@ -215,6 +216,24 @@ describe("chatThreadMessage", () => {
       status: { type: "complete", reason: "stop" },
       metadata: { custom: { folder: FOLDER, tag: PLACE.tag } },
     });
+  });
+
+  it("marks only the text of a running message complete with its whole text, and keeps the message running", () => {
+    const parts: ChatPart[] = [{ type: "text", text: "I read it." }, { type: "reasoning", text: "Looking at the file." }];
+    const ended = agentMessage(parts);
+    const user: ChatMessage = { role: "user", id: "u1", seq: 1, at: AT, text: "Run the tests." };
+    const [first, second, running] = withWholeText([user, ended, agentMessage(parts, { running: true, open: true })]);
+
+    expect(first).toBe(user);
+    expect(second).toBe(ended);
+    expect(chatThreadMessage(running!, FOLDER, AGENT, PLACE)).toMatchObject({
+      content: [
+        { type: "text", text: "I read it.", status: { type: "complete" } },
+        { type: "reasoning", text: "Looking at the file." },
+      ],
+      status: { type: "running" },
+    });
+    expect((chatThreadMessage(running!, FOLDER, AGENT, PLACE).content as readonly unknown[])[1]).not.toHaveProperty("status");
   });
 
   it("gives a notice part the notice and the agent of the chat", () => {

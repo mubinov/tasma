@@ -1,7 +1,7 @@
 import { useSuspenseInfiniteQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { getRouteApi } from "@tanstack/react-router";
+import { getRouteApi, useRouterState } from "@tanstack/react-router";
 import type { AnyChatListItem } from "@tasma/protocol";
-import { useDeferredValue, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { chatListQuery, chatPlaceText, projectsQuery, type ChatPlace } from "../api/queries";
 import {
   chatKey,
@@ -17,6 +17,8 @@ import { useChatsLayout } from "../lib/chats-layout";
 import { useDocumentTitle } from "../lib/document-title";
 import { activeTab, COVERED_CHAT_MARK, focusInView, focusTab } from "../lib/focus-in-view";
 import { mainChatOf, openChatOf } from "../lib/main-chat";
+import type { ChatMove } from "../lib/move-to-chats";
+import { openInSidePanel } from "../lib/open-in-side-panel";
 import { sayStartedWords } from "../lib/started-chat";
 import { FILTER_FAILURE_TEXT, filterKey, useChatFilter } from "../lib/use-chat-filter";
 import { useCoveredChatFocus } from "../lib/use-covered-chat-focus";
@@ -93,13 +95,38 @@ export function DashboardScreen(): ReactNode {
   // The chat that "Chats" closed, for the one mount of the list that follows.
   const [returnKey, setReturnKey] = useState<string>();
   const [shownKey, setShownKey] = useState(openKey);
+  const moveId = useRouterState({ select: ({ location }) => location.state.chatMove });
+  /** The move from the task page that opened the chat. */
+  const [move, setMove] = useState<ChatMove | null>(null);
+  const moveWaits = useUiStore(({ chatMove }) => chatMove !== null && chatMove.id === moveId);
 
   if (openKey !== shownKey) {
     setShownKey(openKey);
+    setMove(null);
     if (openKey !== undefined) {
       setReturnKey(undefined);
     }
   }
+
+  // The layout effects open the tab and move the focus to it before the first paint, and after the shell moved the
+  // focus to `<main>`. A move opens its tab one time: another visit of the same history entry finds no move in the
+  // store.
+  useLayoutEffect(() => {
+    const { chatMove, setChatMove } = useUiStore.getState();
+
+    if (chatMove !== null && chatMove.id === moveId) {
+      setChatMove(null);
+      openInSidePanel(chatMove.chat, chatMove.target);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the chat opens at the place of the move
+      setMove(chatMove);
+    }
+  }, [moveId]);
+
+  useLayoutEffect(() => {
+    if (move !== null) {
+      focusTab(activeTab(panelRef.current!));
+    }
+  }, [move]);
 
   // A start that cleared a filter part says its words here, before the count: a focus in the rows moves to the list.
   function sayWordsBeforeCount(): void {
@@ -265,6 +292,7 @@ export function DashboardScreen(): ReactNode {
                       });
                     },
                   }}
+              openPlace={move?.place}
               onBack={() => {
                 setReturnKey(openKey ?? NEW_CHAT_KEY);
               }}
@@ -274,7 +302,8 @@ export function DashboardScreen(): ReactNode {
               }}
             />
           </div>
-          {main !== undefined && panel?.open === true && (
+          {/* Not before the move opens its tab: the tab that was active before announces its state when it mounts. */}
+          {main !== undefined && panel?.open === true && !moveWaits && (
             <SidePanel
               key={chatPlaceText(main)}
               main={main}
