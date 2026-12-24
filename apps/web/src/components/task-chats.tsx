@@ -8,6 +8,7 @@ import { chatStateText } from "../lib/chat-messages";
 import { fullChatTime, shortChatTime } from "../lib/chat-time";
 import { opensHere } from "../lib/board";
 import { chatCovered, focusChatHeading } from "../lib/focus-in-view";
+import { openInSidePanel } from "../lib/open-in-side-panel";
 import { useMinute } from "../lib/use-minute";
 import { useSidePanelStore } from "../store/side-panel";
 import { StateMark } from "./chat-panel";
@@ -75,6 +76,9 @@ function ChatRow({ tag, task, chat, mark, place, now }: ChatRowProps): ReactNode
         // The address would not change, so the chat would not take focus by itself.
         event.preventDefault();
         showOpenChat(place);
+      } else if (place.kind === "panel" && opensHere(event)) {
+        event.preventDefault();
+        openInSidePanel(place.main, { kind: "chat", chat: { tag, task, chat: chat.chat } });
       }
     },
     "className": `relative flex min-w-0 items-center gap-3 px-3 py-2 text-text hover:bg-surface-2 focus-visible:-outline-offset-2 ${open ? SELECTED_ROW_CLASS : ""}`,
@@ -108,8 +112,6 @@ function ChatRow({ tag, task, chat, mark, place, now }: ChatRowProps): ReactNode
       from="/"
       to="/"
       search={(previous) => ({ ...previous, task, tag: undefined, chat: number })}
-      replace
-      resetScroll={false}
     >
       {content}
     </Link>

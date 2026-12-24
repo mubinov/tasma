@@ -25,16 +25,21 @@ export function targetKey(target: PanelTarget): string {
   }
 }
 
-/** The text of a tab. */
-export function targetTitle(target: PanelTarget): string {
+export function chatName({ tag, task, chat }: ChatPlace): string {
+  return `${task ?? tag} chat ${String(chat)}`;
+}
+
+/** The text of a tab in the panel of `main`. */
+export function targetTitle(target: PanelTarget, main: ChatPlace): string {
   switch (target.kind) {
     case "file":
       return fileName(target.path);
     case "changes":
-      return "Changes";
+      // The name comes first: a tab cuts the end of a long title.
+      return chatPlaceText(target.chat) === chatPlaceText(main) ? "Changes" : `${chatName(target.chat)} changes`;
     case "task":
       return target.task;
     case "chat":
-      return `${target.chat.task ?? target.chat.tag} chat ${String(target.chat.chat)}`;
+      return chatName(target.chat);
   }
 }

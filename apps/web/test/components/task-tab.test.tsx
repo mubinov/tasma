@@ -419,36 +419,78 @@ describe("the chats", () => {
     "/projects/SAGA/tasks/SAGA-4/chats/1": successReply(chat(1, "research")),
   };
 
-  it("open as the main chat and keep the filter, and the heading gets the focus", async () => {
-    const { router, user } = await renderTab(replies, { path: `${OPEN_PATH}&project=SAGA&q=parser` });
-    await user.click(row(/^research/));
+  const PROJECT_MAIN: ChatPlace = { tag: "SAGA", task: undefined, chat: 5 };
+  const RESEARCH = "SAGA-4 chat 1";
 
-    await waitFor(() => {
-      expect(router.state.location.search).toEqual({ project: "SAGA", q: "parser", task: "SAGA-4", chat: "1" });
-    });
-    expect(noPanel()).toBe(true);
-    await expectFocus(chatHeading);
+  type Open = (user: ReturnType<typeof userEvent.setup>) => Promise<void>;
+
+  it.each<[string, Open]>([
+    ["a click", async (user) => {
+      await user.click(row(/^research/));
+    }],
+    ["Return", async (user) => {
+      row(/^research/).focus();
+      await user.keyboard("{Enter}");
+    }],
+  ])("open by %s in a tab, which gets the focus, and the main chat and the task tab stay", async (_name, open) => {
+    const { router, user } = await renderTab(replies, { path: `${OPEN_PATH}&project=SAGA&q=parser` });
+    const { href } = router.state.location;
+    const entries = router.history.length;
+    const main = chatHeading().closest("section");
+    await open(user);
+
+    expect(tabNames()).toEqual(["SAGA-4", RESEARCH]);
+    await expectFocus(() => tab(RESEARCH));
+    expect(tab(RESEARCH).getAttribute("aria-selected")).toBe("true");
+    expect(router.state.location.href).toBe(href);
+    expect(router.history.length).toBe(entries);
+    expect(document.querySelector("[data-chat-heading]")!.closest("section")).toBe(main);
+    await frame();
+    expect(spoken()).toContain(`${RESEARCH} opened in the side panel`);
   });
 
-  it("replace the history entry and the address of a chat of a project", async () => {
+  it("open in the panel of a chat of a project", async () => {
     const { router, user } = await renderTab(replies, { path: "/?tag=SAGA&chat=5" });
-    openTabs([TASK], { tag: "SAGA", task: undefined, chat: 5 });
-    const entries = router.history.length;
+    openTabs([TASK], PROJECT_MAIN);
+    const { href } = router.state.location;
     await user.click(await waitFor(() => row(/^research/)));
 
-    await waitFor(() => {
-      expect(router.state.location.search).toEqual({ task: "SAGA-4", chat: "1" });
-    });
-    expect(router.history.length).toBe(entries);
+    expect(tabNames()).toEqual(["SAGA-4", RESEARCH]);
+    await expectFocus(() => tab(RESEARCH));
+    expect(router.state.location.href).toBe(href);
   });
 
-  it("move the focus to the active tab of the panel that covers the new main chat", async () => {
+  it.each([
+    ["a task", `${OPEN_PATH}&project=SAGA&q=parser`, MAIN, { project: "SAGA", q: "parser", task: "SAGA-4", chat: "1" }],
+    ["a project", "/?tag=SAGA&chat=5", PROJECT_MAIN, { task: "SAGA-4", chat: "1" }],
+  ])("have the address of their chat beside a chat of %s", async (_name, path, main, search) => {
+    await renderTab(replies, { path });
+    openTabs([TASK], main);
+    const link = await waitFor(() => row(/^research/));
+
+    expect(Object.fromEntries(new URL(link.getAttribute("href")!, "http://stub").searchParams)).toEqual(search);
+  });
+
+  it("open in a panel that covers the main chat, which stays covered", async () => {
     stubWindowWidth(800);
-    const { user } = await renderTab(replies);
-    openTabs([CART], { ...MAIN, task: "SAGA-4", chat: 1 });
+    const { router, user } = await renderTab(replies);
+    const { href } = router.state.location;
     await user.click(row(/^research/));
 
-    await expectFocus(() => tab("cart.ts"));
+    expect(tabNames()).toEqual(["SAGA-4", RESEARCH]);
+    await expectFocus(() => tab(RESEARCH));
+    expect(covered()).toBe(true);
+    expect(router.state.location.href).toBe(href);
+  });
+
+  it("activate the tab that a chat has already", async () => {
+    const { user } = await renderTab(replies);
+    openTabs([{ kind: "chat", chat: { tag: "SAGA", task: "SAGA-4", chat: 1 } }, TASK]);
+    await user.click(row(/^research/));
+
+    expect(tabNames()).toEqual(["SAGA-4", RESEARCH]);
+    expect(tab(RESEARCH).getAttribute("aria-selected")).toBe("true");
+    await expectFocus(() => tab(RESEARCH));
   });
 
   const own = { "/projects/SAGA/tasks/SAGA-3/chats": successReply([chatRecord({ chat: 1, step: "research" }), chatRecord()]) };

@@ -355,7 +355,7 @@ describe("the focus", () => {
   it("goes from the panel to the active tab of the covering panel of a new main chat", async () => {
     const { router } = await renderAt(800);
     openTabs([CART]);
-    openTabs([CHANGES], OTHER);
+    openTabs([{ kind: "changes", chat: OTHER }], OTHER);
     tab("cart.ts").focus();
     await goTo(router, { task: "SAGA-3", chat: "1" });
 

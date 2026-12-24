@@ -109,6 +109,16 @@ describe("the panel of a main chat", () => {
     expect(tabNames()).toEqual(["cart.ts", "Changes"]);
   });
 
+  it("names the chat of the changes of a second chat, and says the name", async () => {
+    await renderChat();
+    openTabs([CHANGES, { kind: "changes", chat: OTHER }]);
+
+    expect(tabNames()).toEqual(["Changes", "SAGA-3 chat 1 changes"]);
+    expect(within(panel()).getByRole("tabpanel", { name: "SAGA-3 chat 1 changes" })).toBeTruthy();
+    await frame();
+    expect(spoken()).toContain("SAGA-3 chat 1 changes opened in the side panel");
+  });
+
   it("does not show in the New chat view or with no open chat", async () => {
     const router = await renderChat();
     openTabs([CART]);
@@ -359,7 +369,7 @@ describe("the focus", () => {
   it("goes to the heading when Show leaves with it for the panel of another chat", async () => {
     const router = await renderChat();
     openTabs([CART]);
-    openTabs([CHANGES], OTHER);
+    openTabs([{ kind: "changes", chat: OTHER }], OTHER);
     fireEvent.click(hideButton());
     expect(focused()).toBe(showButton());
     await goTo(router, { task: "SAGA-3", chat: "1" });

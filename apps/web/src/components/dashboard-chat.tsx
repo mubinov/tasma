@@ -38,7 +38,7 @@ import {
 } from "../lib/icons";
 import { statusMoveWrites } from "../lib/order";
 import { pastRunTime } from "../lib/schedule-text";
-import { targetTitle } from "../lib/side-panel-targets";
+import { chatName } from "../lib/side-panel-targets";
 import { actionStep, STEP_ACTION_MARK, stepAction, stepMove, type StepMove } from "../lib/step-action";
 import { applyPendingFrontmatter } from "../lib/task-properties";
 import { useChatItem } from "../lib/use-chat-item";
@@ -341,7 +341,7 @@ function ChatSide(
             : { key: openKey, busy: next.busy, threadShown: next.threadShown, usage: next.usage });
         }}
         lineClassName={CHAT_COLUMN_CLASS}
-        name={secondShown ? targetTitle({ kind: "chat", chat: place }) : undefined}
+        name={secondShown ? chatName(place) : undefined}
         openPlace={openPlace}
       />
       {restartAsk !== null && (

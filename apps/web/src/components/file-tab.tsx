@@ -71,7 +71,7 @@ function hasLine(target: FileTarget): target is FileTarget & { line: number } {
 export function FileTab({ main, target }: PanelContentProps<FileTarget>): ReactNode {
   const { client } = useRouter().options.context;
   const { tag, path, line } = target;
-  const name = targetTitle(target);
+  const name = targetTitle(target, main);
   const read = useQuery({ ...projectFileQuery(client, tag, path), refetchInterval: READ_INTERVAL_MS }).data;
   const folder = useQuery(projectsQuery(client)).data?.data.find((project) => project.tag === tag)?.path;
   const rootRef = useRef<HTMLDivElement>(null);

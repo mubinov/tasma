@@ -92,6 +92,7 @@ export function SidePanel({ main, panel, covers, panelRef, onLeave, onFocusLost 
                 <PanelTab
                   key={key}
                   id={tabId(panelId, target)}
+                  main={main}
                   target={target}
                   onClose={() => {
                     close(key);
@@ -138,10 +139,12 @@ function tabId(panelId: string, target: PanelTarget): string {
 
 const CLOSE_HINT = "Press Delete to close";
 
+type PanelTabProps = { id: string; main: ChatPlace; target: PanelTarget; onClose: () => void };
+
 /** A tab list can hold only tabs, so the close button is not in the accessibility tree. Delete is its key. */
-function PanelTab({ id, target, onClose }: { id: string; target: PanelTarget; onClose: () => void }): ReactNode {
+function PanelTab({ id, main, target, onClose }: PanelTabProps): ReactNode {
   const hintId = useId();
-  const title = targetTitle(target);
+  const title = targetTitle(target, main);
   const path = target.kind === "file" ? target.path : null;
 
   return (

@@ -17,7 +17,7 @@ export const TASK: PanelTarget = { kind: "task", task: "SAGA-4" };
 function Content({ main, target }: PanelContentProps): ReactNode {
   return (
     <>
-      <p>{`Content of ${targetTitle(target)}`}</p>
+      <p>{`Content of ${targetTitle(target, main)}`}</p>
       <input aria-label="Note" />
       <button
         type="button"
@@ -32,12 +32,12 @@ function Content({ main, target }: PanelContentProps): ReactNode {
 }
 
 /** Content that takes the focus when it mounts. */
-function FocusedContent({ target }: PanelContentProps): ReactNode {
+function FocusedContent({ main, target }: PanelContentProps): ReactNode {
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
     ref.current!.focus();
   }, []);
-  return <input ref={ref} aria-label={`Field of ${targetTitle(target)}`} />;
+  return <input ref={ref} aria-label={`Field of ${targetTitle(target, main)}`} />;
 }
 
 export const TEST_KINDS = { file: Content, changes: Content, task: FocusedContent };

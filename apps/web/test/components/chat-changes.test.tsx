@@ -104,9 +104,9 @@ it("opens the changes of the second chat from its own row, in the panel of the m
   await user.click(within(panel()).getByRole("button", { name: /^Edited/ }));
 
   expect(targets()!.at(-1)).toEqual({ kind: "changes", chat: SECOND, path: CART });
-  expect(tabNames()).toEqual(["SAGA-3 chat 1", "Changes"]);
+  expect(tabNames()).toEqual(["SAGA-3 chat 1", "SAGA-3 chat 1 changes"]);
   await waitFor(() => {
-    expect(document.activeElement).toBe(tab("Changes"));
+    expect(document.activeElement).toBe(tab("SAGA-3 chat 1 changes"));
   });
 });
 

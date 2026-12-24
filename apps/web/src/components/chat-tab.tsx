@@ -3,7 +3,7 @@ import { useRef, type ReactNode } from "react";
 import type { ChatPlace } from "../api/queries";
 import { chatLine } from "../lib/chat-messages";
 import { CHAT_TAB_HEADING_MARK, focusInView } from "../lib/focus-in-view";
-import { targetTitle, type PanelTarget } from "../lib/side-panel-targets";
+import { chatName, type PanelTarget } from "../lib/side-panel-targets";
 import { useChatItem } from "../lib/use-chat-item";
 import { useFocusLost } from "../lib/use-focus-lost";
 import { usePendingFocus } from "../lib/use-pending-focus";
@@ -46,7 +46,7 @@ export function ChatTab({ target }: PanelContentProps<ChatTarget>): ReactNode {
           />
         )}
       </div>
-      <ChatBody tag={tag} task={task} chat={chat} headingRef={headingRef} name={targetTitle(target)} nameInStatus />
+      <ChatBody tag={tag} task={task} chat={chat} headingRef={headingRef} name={chatName(target.chat)} nameInStatus />
     </div>
   );
 }
