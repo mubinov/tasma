@@ -7,7 +7,7 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { appAvailable } from "../../src/api/app";
@@ -17,7 +17,9 @@ import { FileActionError, openFile, revealFile } from "../../src/api/files";
 import { LinkMenuKeys } from "../../src/components/link-menu";
 import { Markdown } from "../../src/components/markdown";
 import { DEFAULT_LINK_SETTINGS } from "../../src/lib/link-settings";
+import type { PanelTarget } from "../../src/lib/side-panel-targets";
 import { useNoticeStore } from "../../src/store/notices";
+import { useSidePanelStore } from "../../src/store/side-panel";
 import { useUiStore } from "../../src/store/ui";
 import { stubAnimations } from "../helpers";
 import { frame } from "../setup/notice-store";
@@ -283,6 +285,92 @@ describe("the items of a task link", () => {
     await renderLinks("[the task](tasma://task/AB-1)");
 
     expect(itemNames(await openMenu())).toEqual(["Open task", "Copy link"]);
+  });
+});
+
+describe("a task link", () => {
+  const TEXT = "[the task](tasma://task/AB-2)";
+  const CHAT = "/?task=AB-1&chat=2";
+
+  function tabs(): PanelTarget[] {
+    return [...useSidePanelStore.getState().panels.values()].flatMap((panel) => panel.tabs);
+  }
+
+  beforeEach(() => {
+    useSidePanelStore.setState({ panels: new Map(), views: new Map(), width: null });
+  });
+
+  it("opens the task in the side panel of a main chat, and stays a link to the task page", async () => {
+    const user = userEvent.setup();
+    const router = await renderLinks(TEXT, { path: CHAT });
+    const { href } = router.state.location;
+    const link = screen.getByRole("link");
+    expect(link.getAttribute("href")).toBe("/tasks/AB/AB-2");
+    await user.click(link);
+
+    expect([...useSidePanelStore.getState().panels.keys()]).toEqual(["AB/AB-1/2"]);
+    expect(tabs()).toEqual([{ kind: "task", task: "AB-2" }]);
+    expect(router.state.location.href).toBe(href);
+  });
+
+  it("opens no tab for a click with a modifier key", async () => {
+    await renderLinks(TEXT, { path: CHAT });
+    const link = screen.getByRole("link");
+
+    for (const key of ["metaKey", "shiftKey", "altKey"]) {
+      const event = createEvent.click(link, { [key]: true });
+      fireEvent(link, event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    // macOS sends a Control-click as a click after the menu opens.
+    fireEvent.click(link, { ctrlKey: true });
+    expect(tabs()).toEqual([]);
+  });
+
+  it.each(["/", "/?new=1", "/tasks/AB/AB-1?chat=2"])("goes to the task page from %s", async (path) => {
+    const user = userEvent.setup();
+    const router = await renderLinks(TEXT, { path });
+    await user.click(screen.getByRole("link"));
+
+    await waitFor(() => {
+      expect(router.state.location.href).toBe("/tasks/AB/AB-2");
+    });
+    expect(tabs()).toEqual([]);
+  });
+
+  it("has Open task page in its menu with a main chat", async () => {
+    const user = userEvent.setup();
+    const router = await renderLinks(TEXT, { path: CHAT });
+    const menu = await openMenu();
+    expect(itemNames(menu)).toEqual(["Open task", "Open task page", "Copy link"]);
+    await user.click(within(menu).getByRole("menuitem", { name: "Open task page" }));
+
+    await waitFor(() => {
+      expect(router.state.location.href).toBe("/tasks/AB/AB-2");
+    });
+    expect(tabs()).toEqual([]);
+  });
+
+  it("opens the tab from its menu when the menu has closed and the focus is back on the link", async () => {
+    stubAnimations();
+    const user = userEvent.setup();
+    await renderLinks(TEXT, { path: CHAT });
+    const link = screen.getByRole("link");
+    link.focus();
+    const menu = await openMenu(link);
+    await waitFor(() => {
+      expect(menu.contains(document.activeElement)).toBe(true);
+    });
+    const seen: { focus: Element | null; menu: Element | null }[] = [];
+    onTestFinished(useSidePanelStore.subscribe(() => {
+      seen.push({ focus: document.activeElement, menu: screen.queryByRole("menu") });
+    }));
+    await user.click(within(menu).getByRole("menuitem", { name: "Open task" }));
+
+    await waitFor(() => {
+      expect(tabs()).toEqual([{ kind: "task", task: "AB-2" }]);
+    });
+    expect(seen).toEqual([{ focus: link, menu: null }]);
   });
 });
 

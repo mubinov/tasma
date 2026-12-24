@@ -5,11 +5,13 @@ import { Link, useParams } from "@tanstack/react-router";
 import { useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { appAvailable } from "../api/app";
 import { openInBrowser, type Browser } from "../api/browsers";
-import { browsersQuery } from "../api/queries";
-import { tagOf } from "../lib/board";
+import { browsersQuery, type ChatPlace } from "../api/queries";
+import { opensHere, tagOf } from "../lib/board";
 import { NO_CONTEXT_SELECT_MARK } from "../lib/context-select";
 import { openFileLink, revealFileLink } from "../lib/file-link";
+import { useMainChat } from "../lib/main-chat";
 import { menuBrowsers } from "../lib/menu-browsers";
+import { openInSidePanel } from "../lib/open-in-side-panel";
 import { useAfterMenuClose } from "../lib/use-after-menu-close";
 import { browserOpenFailure, copyFailure, type CopyKind } from "../lib/write-failure";
 import { reopenNotice, useNoticeStore, type Notice, type ShowNotice } from "../store/notices";
@@ -62,8 +64,10 @@ function sameRange(a: Range, b: Range): boolean {
   return a.compareBoundaryPoints(Range.START_TO_START, b) === 0 && a.compareBoundaryPoints(Range.END_TO_END, b) === 0;
 }
 
-/** A link to the task on show keeps the search, so its open chat stays open. */
-export function TaskLink({ task, ...props }: ComponentProps<"a"> & { task: string }): ReactNode {
+type TaskLinkProps = ComponentProps<"a"> & { task: string };
+
+/** A link to the page of a task. For the task on show it keeps the search, so its open chat stays open. */
+export function TaskPageLink({ task, ...props }: TaskLinkProps): ReactNode {
   const shown = useParams({ strict: false }).task === task;
   return (
     <Link
@@ -71,6 +75,24 @@ export function TaskLink({ task, ...props }: ComponentProps<"a"> & { task: strin
       to="/tasks/$project/$task"
       params={{ project: tagOf(task), task }}
       search={shown ? true : {}}
+    />
+  );
+}
+
+/** A link to the page of a task. With a main chat, a plain click opens the task in the side panel. */
+export function TaskLink({ task, onClick, ...props }: TaskLinkProps): ReactNode {
+  const main = useMainChat();
+  return (
+    <TaskPageLink
+      {...props}
+      task={task}
+      onClick={(event) => {
+        onClick?.(event);
+        if (main !== undefined && !event.defaultPrevented && opensHere(event)) {
+          event.preventDefault();
+          openInSidePanel(main, { kind: "task", task });
+        }
+      }}
     />
   );
 }
@@ -115,11 +137,36 @@ type ItemsProps = {
   /** The selected text that holds the link, kept at open. */
   selected: string | null;
   onCopy: (value: string, what: CopyKind) => void;
+  /** Opens the task in the side panel of the main chat. */
+  onOpenTab: (main: ChatPlace, task: string) => void;
   /** Shows the notice of a failed item. */
   fail: ShowNotice;
 };
 
-function KindItems({ target, onCopy, fail }: Omit<ItemsProps, "selected">): ReactNode {
+type OpenTaskItemsProps = Pick<ItemsProps, "onOpenTab"> & { task: string };
+
+function OpenTaskItems({ task, onOpenTab }: OpenTaskItemsProps): ReactNode {
+  const main = useMainChat();
+  return (
+    <>
+      {main !== undefined && (
+        <ContextMenu.Item
+          onClick={() => {
+            onOpenTab(main, task);
+          }}
+          className={MENU_ITEM_CLASS}
+        >
+          Open task
+        </ContextMenu.Item>
+      )}
+      <ContextMenu.LinkItem closeOnClick render={<TaskPageLink task={task} />} className={MENU_ITEM_CLASS}>
+        {main === undefined ? "Open task" : "Open task page"}
+      </ContextMenu.LinkItem>
+    </>
+  );
+}
+
+function KindItems({ target, onCopy, onOpenTab, fail }: Omit<ItemsProps, "selected">): ReactNode {
   function copyItem(label: string, value: string, what: CopyKind): ReactNode {
     return (
       <ContextMenu.Item
@@ -144,9 +191,7 @@ function KindItems({ target, onCopy, fail }: Omit<ItemsProps, "selected">): Reac
     case "task":
       return (
         <>
-          <ContextMenu.LinkItem closeOnClick render={<TaskLink task={target.id} />} className={MENU_ITEM_CLASS}>
-            Open task
-          </ContextMenu.LinkItem>
+          <OpenTaskItems task={target.id} onOpenTab={onOpenTab} />
           {copyItem("Copy link", target.href, "link")}
         </>
       );
@@ -191,7 +236,7 @@ function KindItems({ target, onCopy, fail }: Omit<ItemsProps, "selected">): Reac
   }
 }
 
-function LinkMenuItems({ target, selected, onCopy, fail }: ItemsProps): ReactNode {
+function LinkMenuItems({ target, selected, onCopy, onOpenTab, fail }: ItemsProps): ReactNode {
   return (
     <>
       {selected !== null && (
@@ -207,7 +252,7 @@ function LinkMenuItems({ target, selected, onCopy, fail }: ItemsProps): ReactNod
           <ContextMenu.Separator className={SEPARATOR_CLASS} />
         </>
       )}
-      <KindItems target={target} onCopy={onCopy} fail={fail} />
+      <KindItems target={target} onCopy={onCopy} onOpenTab={onOpenTab} fail={fail} />
     </>
   );
 }
@@ -242,6 +287,16 @@ export function LinkContextMenu({ target, children, ...props }: LinkContextMenuP
     } catch {
       fail(copyFailure(what, value));
     }
+  }
+
+  function openTab(main: ChatPlace, task: string): void {
+    afterMenuClose(() => {
+      // Base UI returns focus after this callback. A link in the panel can leave with the open, and the panel sees the
+      // lost focus only when the link has it.
+      requestAnimationFrame(() => {
+        openInSidePanel(main, { kind: "task", task });
+      });
+    });
   }
 
   function restoreSelection(): void {
@@ -311,6 +366,7 @@ export function LinkContextMenu({ target, children, ...props }: LinkContextMenuP
               onCopy={(value, what) => {
                 void copy(value, what);
               }}
+              onOpenTab={openTab}
               fail={fail}
             />
           </ContextMenu.Popup>

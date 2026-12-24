@@ -1,6 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import { useMutation, useQuery, useSuspenseInfiniteQuery } from "@tanstack/react-query";
-import { getRouteApi, Link } from "@tanstack/react-router";
+import { getRouteApi } from "@tanstack/react-router";
 import type { AnyChatListItem, ProjectChatSchedule, ProjectSummary, TaskEntry } from "@tasma/protocol";
 import { useId, useReducer, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
@@ -51,6 +51,7 @@ import { ChatBody, HeaderStateMark } from "./chat-panel";
 import { ChatsLink } from "./chats-link";
 import { ContextIndicator } from "./context-indicator";
 import { BUTTON_CLASS, CHAT_COLUMN_CLASS, ICON_BUTTON_CLASS, MENU_ITEM_CLASS, POPUP_CLASS, POSITIONER_CLASS } from "./control-classes";
+import { TaskLink } from "./link-menu";
 import { NewChat } from "./new-chat";
 import { RestartDialog } from "./restart-dialog";
 import { StepMoveDialog, type StepMoveRead } from "./step-move-dialog";
@@ -301,7 +302,7 @@ function ChatSide({ open, listed, listBeside, headingRef, showPanel, onBack, onR
             )}
           </div>
           {item !== undefined && task !== undefined && (
-            <OpenTaskLink tag={tag} task={task} onFocusLost={focusHeading} />
+            <OpenTaskLink task={task} onFocusLost={focusHeading} />
           )}
           {task === undefined
             ? item !== undefined && (
@@ -611,14 +612,14 @@ function ShowPanelButton({ buttonRef, onShow, onFocusLost }: ShowPanel): ReactNo
   );
 }
 
-function OpenTaskLink({ tag, task, onFocusLost }: { tag: string; task: string; onFocusLost: () => void }): ReactNode {
+function OpenTaskLink({ task, onFocusLost }: { task: string; onFocusLost: () => void }): ReactNode {
   const ref = useRef<HTMLAnchorElement>(null);
 
   useFocusLost(ref, onFocusLost);
 
   return (
-    <Link ref={ref} to="/tasks/$project/$task" params={{ project: tag, task }} className={`${BUTTON_CLASS} shrink-0`}>
+    <TaskLink ref={ref} task={task} className={`${BUTTON_CLASS} shrink-0`}>
       Open task
-    </Link>
+    </TaskLink>
   );
 }

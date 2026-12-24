@@ -1,5 +1,5 @@
 import type { Chat, ChatState } from "@tasma/protocol";
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SELECTED_ROW_CLASS } from "../../src/components/control-classes";
@@ -206,6 +206,26 @@ describe("a row", () => {
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "Claude · build" }));
     expect(router.state.location.search).toEqual({ chat: "2" });
     expect(router.history.length).toBe(entries);
+  });
+});
+
+describe("a row, with a modifier key", () => {
+  it.each([
+    ["Control", { ctrlKey: true }, true],
+    ["Command", { metaKey: true }, false],
+  ])("does not open its chat or move the focus with %s", async (_key, keys, prevented) => {
+    const router = await openPage(stubTaskChats([chat(1), chat(2)]), `${PAGE}?chat=2`);
+    const before = document.activeElement;
+
+    for (const link of rows()) {
+      const event = createEvent.click(link, keys);
+      await act(async () => {
+        fireEvent(link, event);
+      });
+      expect(event.defaultPrevented).toBe(prevented);
+    }
+    expect(router.state.location.search).toEqual({ chat: "2" });
+    expect(document.activeElement).toBe(before);
   });
 });
 

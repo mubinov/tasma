@@ -12,6 +12,7 @@ import {
 
 import type { FinalFocus } from "../lib/final-focus";
 import { CaretDownIcon, CheckIcon, DotsThreeVerticalIcon } from "../lib/icons";
+import type { HeadingBase } from "../lib/markdown";
 import { formatStamp } from "../lib/task-page";
 import { commentWords, subjectWords } from "../lib/unsaved-words";
 import type { CommentClose } from "../lib/use-comment-editing";
@@ -56,16 +57,20 @@ type CommentFoldProps = {
   id: number;
   titleId: string;
   startOpen: boolean;
+  /** The user opened or closed the comment. */
+  onOpenChange?: (open: boolean) => void;
   findActive: boolean;
   revealRequest: number | undefined;
   header: ReactNode;
   /** The comment text, `null` for a comment that has none. */
   text: string | null;
+  /** The level of the top headings of the text. */
+  base: HeadingBase;
   folder: string | undefined;
 };
 
-function CommentFold(
-  { id, titleId, startOpen, findActive, revealRequest, header, text, folder }: CommentFoldProps,
+export function CommentFold(
+  { id, titleId, startOpen, onOpenChange, findActive, revealRequest, header, text, base, folder }: CommentFoldProps,
 ): ReactNode {
   const [open, setOpen] = useState(startOpen);
   const [seenRequest, setSeenRequest] = useState(revealRequest);
@@ -83,7 +88,10 @@ function CommentFold(
       data-comment-id={id}
       aria-labelledby={titleId}
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        setOpen(next);
+        onOpenChange?.(next);
+      }}
       className="group/comment mt-3 rounded-card border border-line bg-surface"
     >
       {/* The top of the comment for the contents outline: the sticky header does not move with it. */}
@@ -98,7 +106,7 @@ function CommentFold(
           data-comment-text=""
           className="px-4 pt-2.5 pb-3.5 [&_*]:scroll-mt-(--comment-header-height)"
         >
-          <Markdown text={text} base={4} diagrams={open} folder={folder} />
+          <Markdown text={text} base={base} diagrams={open} folder={folder} />
         </Collapsible.Panel>
       )}
     </Collapsible.Root>
@@ -238,6 +246,7 @@ export function CommentCard({
         findActive={findActive}
         revealRequest={revealRequest}
         text={hasBody ? body : null}
+        base={4}
         folder={folder}
         // A sticky header needs every box around it without overflow clipping, the card included.
         header={(
@@ -304,17 +313,7 @@ export function CommentCard({
                 </Menu.Portal>
               </Menu.Root>
               {hasBody && (
-                <Collapsible.Trigger
-                  aria-label={`${headWords} text`}
-                  aria-describedby={titleId}
-                  className="flex size-6 shrink-0 items-center justify-center rounded-control text-dim hover:text-text"
-                >
-                  <CaretDownIcon
-                    size={14}
-                    aria-hidden="true"
-                    className="transition-transform duration-(--duration-fast) group-data-closed/comment:-rotate-90"
-                  />
-                </Collapsible.Trigger>
+                <CommentFoldButton words={headWords} titleId={titleId} />
               )}
             </div>
             <CommentMeta id={id} author={author} created={created} />
@@ -347,7 +346,7 @@ export function CommentCard({
 type CommentMetaProps = { id: number; author?: string; created: string };
 
 /** The id, the author and the date, which keep their place while the card is edited. */
-function CommentMeta({ id, author, created }: CommentMetaProps): ReactNode {
+export function CommentMeta({ id, author, created }: CommentMetaProps): ReactNode {
   return (
     <p className="mt-0.5 flex items-center gap-1.5 text-xs-plus text-dim">
       <span className="font-mono text-xs">{`#${String(id)}`}</span>
@@ -360,5 +359,22 @@ function CommentMeta({ id, author, created }: CommentMetaProps): ReactNode {
       <span aria-hidden="true">·</span>
       <time dateTime={created}>{formatStamp(created)}</time>
     </p>
+  );
+}
+
+/** `words` name the comment, whose title has the id `titleId`. */
+export function CommentFoldButton({ words, titleId }: { words: string; titleId: string }): ReactNode {
+  return (
+    <Collapsible.Trigger
+      aria-label={`${words} text`}
+      aria-describedby={titleId}
+      className="flex size-6 shrink-0 items-center justify-center rounded-control text-dim hover:text-text"
+    >
+      <CaretDownIcon
+        size={14}
+        aria-hidden="true"
+        className="transition-transform duration-(--duration-fast) group-data-closed/comment:-rotate-90"
+      />
+    </Collapsible.Trigger>
   );
 }

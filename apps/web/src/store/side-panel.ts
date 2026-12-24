@@ -13,9 +13,18 @@ export type SidePanelState = {
   open: boolean;
 };
 
+/** What a tab keeps while its content is not on the page. */
+export type TabView = {
+  scrollTop?: number;
+  /** The open state of each comment that the user opened or closed, by comment id. */
+  comments?: ReadonlyMap<number, boolean>;
+};
+
 type SidePanelStore = {
   /** The panel of each main chat that has tabs, by `chatPlaceText`. Never persisted. */
   panels: ReadonlyMap<string, SidePanelState>;
+  /** By `viewKey`. Never persisted, and read only with `panelView`: a component must not render for a scroll. */
+  views: ReadonlyMap<string, TabView>;
   /** In CSS px, for all chats. `null` is the start width. */
   width: number | null;
   /** Opens the panel on the tab of the target, a new one at the end when the target has none. */
@@ -24,6 +33,8 @@ type SidePanelStore = {
   closeTab: (main: ChatPlace, key: string) => void;
   hidePanel: (main: ChatPlace) => void;
   showPanel: (main: ChatPlace) => void;
+  /** Does nothing for a tab that the panel does not have: the content of a tab leaves after the close. */
+  saveView: (main: ChatPlace, key: string, change: TabView) => void;
   setWidth: (width: number | null) => void;
 };
 
@@ -31,6 +42,10 @@ type SidePanelStore = {
 function namesPlace(target: PanelTarget): boolean {
   return (target.kind === "file" && target.line !== undefined)
     || (target.kind === "changes" && target.path !== undefined);
+}
+
+function viewKey(main: ChatPlace, key: string): string {
+  return `${chatPlaceText(main)} ${key}`;
 }
 
 /** The tab that takes the place of a closed one: the next, or the previous when there is no next. */
@@ -64,6 +79,7 @@ export const useSidePanelStore = create<SidePanelStore>((set) => {
 
   return {
     panels: new Map(),
+    views: new Map(),
     width: null,
     openTarget: (main, target) => {
       set(({ panels }) => {
@@ -93,6 +109,21 @@ export const useSidePanelStore = create<SidePanelStore>((set) => {
           active: panel.active === key ? targetKey(neighbor) : panel.active,
         };
       });
+      set(({ views }) => {
+        const kept = new Map(views);
+        kept.delete(viewKey(main, key));
+        return { views: kept };
+      });
+    },
+    saveView: (main, key, change) => {
+      set(({ panels, views }) => {
+        if (panels.get(chatPlaceText(main))?.tabs.some((tab) => targetKey(tab) === key) !== true) {
+          return {};
+        }
+
+        const view = viewKey(main, key);
+        return { views: new Map(views).set(view, { ...views.get(view), ...change }) };
+      });
     },
     hidePanel: (main) => {
       change(main, (panel) => ({ ...panel, open: false }));
@@ -108,6 +139,11 @@ export const useSidePanelStore = create<SidePanelStore>((set) => {
     },
   };
 });
+
+/** What the tab kept, undefined before its first save. */
+export function panelView(main: ChatPlace, key: string): TabView | undefined {
+  return useSidePanelStore.getState().views.get(viewKey(main, key));
+}
 
 export function hydrateSidePanel(): void {
   const width = Number(preferenceStorage().read(WIDTH_STORAGE_KEY));

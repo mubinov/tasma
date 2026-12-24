@@ -122,7 +122,7 @@ export function chatHeadingFocused(): boolean {
   const active = document.activeElement!;
 
   return active.matches(CHAT_HEADING_SELECTOR)
-    || (document.querySelector(COVERED_CHAT_SELECTOR) !== null && active === shownActiveTab());
+    || (chatCovered() && active === shownActiveTab());
 }
 
 /** Inside the window, with no other element, such as a sticky bar, over its corners. */
@@ -131,4 +131,14 @@ function showsWhole(element: HTMLElement): boolean {
   const hits = (x: number, y: number) => element.contains(document.elementFromPoint(x, y));
 
   return hits(left + 1, top + 1) && hits(right - 1, bottom - 1);
+}
+
+/** The tab panel around an element of its content. It is the scroll container of the content. */
+export function tabPanelOf(element: Element): HTMLElement {
+  return element.closest<HTMLElement>('[role="tabpanel"]')!;
+}
+
+/** The side panel covers the main chat. */
+export function chatCovered(): boolean {
+  return document.querySelector(COVERED_CHAT_SELECTOR) !== null;
 }

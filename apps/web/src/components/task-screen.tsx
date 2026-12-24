@@ -17,7 +17,7 @@ import {
 import { taskDeleteOptions, usePendingChatStart, useStoppedChatStart } from "../api/mutations";
 import { projectQuery, taskChatsQuery, taskQuery, tasksQuery } from "../api/queries";
 import { useRefusalNotice } from "../api/refusal-notice";
-import { boardHolds, isFinalStatus, isTopPriority, stepView } from "../lib/board";
+import { boardHolds, isFinalStatus, stepView } from "../lib/board";
 import { formatClock } from "../lib/clock";
 import { deleteTaskWords } from "../lib/delete-words";
 import { useDocumentTitle } from "../lib/document-title";
@@ -70,11 +70,11 @@ import { RestartDialog } from "./restart-dialog";
 import { ScreenHeading } from "./screen-heading";
 import { ScrollToTop, type PageColumn } from "./scroll-to-top";
 import { StepActionButton } from "./step-action-button";
-import { StepMark } from "./step-view";
 import { ChangedOnDisk } from "./changed-on-disk";
 import { ChatPanel } from "./chat-panel";
 import { TaskChats } from "./task-chats";
 import { TaskEditor } from "./task-editor";
+import { TaskMeta } from "./task-meta";
 import type { Outline } from "./task-outline";
 import { TaskSidebar } from "./task-sidebar";
 import { Tooltip } from "./tooltip";
@@ -501,7 +501,7 @@ export function TaskScreen(): ReactNode {
   // The sidebar and the meta line show the same three values, so both read the
   // frontmatter the pending writes leave.
   const { frontmatter: live, liveWorkflow } = properties;
-  const { status, priority } = live;
+  const { status } = live;
   const final = isFinalStatus(status, config.final_statuses);
   const view = stepView(live, final, liveWorkflow);
   const relations = relationRows(live, listing.entries, config.final_statuses);
@@ -615,22 +615,9 @@ export function TaskScreen(): ReactNode {
   const idLine = <p className="font-mono text-sm text-dim">{id}</p>;
 
   const metaLine = (
-    <div data-find-scope="header" className="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-2 text-sm text-subtle">
-      <span className="inline-flex min-h-5.5 items-center rounded-control border border-line bg-surface-2 px-2 text-text">
-        {status}
-      </span>
-      {priority !== undefined && (
-        <span className={isTopPriority(priority, config.priorities) ? "font-medium text-text" : undefined}>
-          {priority}
-        </span>
-      )}
-      {view.kind !== "none" && (
-        <span className="inline-flex items-center gap-2">
-          <StepMark view={view} />
-        </span>
-      )}
+    <TaskMeta frontmatter={live} config={config} view={view}>
       {blocking.length > 0 && <BlockedSummary tag={tag} blocking={blocking} />}
-    </div>
+    </TaskMeta>
   );
 
   return (
@@ -735,7 +722,8 @@ export function TaskScreen(): ReactNode {
                       chats={chats}
                       stateful={!final}
                       currentStep={stepNow}
-                      openChat={chat}
+                      level={2}
+                      place={{ kind: "page", openChat: chat }}
                     />
                     {body.trim() !== "" && (
                       <div ref={bodyRef} data-find-scope="body" className={`${chats.length > 0 ? "mt-10" : "mt-8"} max-w-2xl`}>

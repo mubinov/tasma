@@ -6,6 +6,7 @@ import { CHAT_CLIENT } from "../../src/api/mutations";
 import { daemonKeys } from "../../src/api/queries";
 import { BAND_HEIGHT, BANDED_ROW_CLASS, ROW_CLASS } from "../../src/components/chat-list-item";
 import { FindShortcut } from "../../src/components/find-shortcut";
+import { useSidePanelStore } from "../../src/store/side-panel";
 import { useUiStore } from "../../src/store/ui";
 import { chatPath, chatRecord, eventsPath } from "../chat-daemon";
 import { chatEntries, modeOption, optionsUpdate, TEXT_LOG, turnEnd, userMessage } from "../chat-fixtures";
@@ -57,6 +58,7 @@ import {
 } from "../helpers";
 import { stubWindowWidth } from "../setup/match-media";
 import { frame } from "../setup/notice-store";
+import { panel, tabNames } from "../side-panel-fixtures";
 import { spoken } from "../update-fixtures";
 
 beforeEach(() => {
@@ -66,6 +68,7 @@ beforeEach(() => {
   stubThreadDom();
   stubLayout();
   document.title = "tasma";
+  useSidePanelStore.setState({ panels: new Map(), views: new Map(), width: null });
 });
 
 afterEach(() => {
@@ -427,11 +430,16 @@ describe("the address", () => {
     expect(screen.queryByText("Select a chat in the list.")).toBeNull();
   });
 
-  it("shows the same chat after Open task and Back", async () => {
+  it("keeps the address after Open task, and shows the same chat and tab after Open task page and Back", async () => {
+    stubScrollIntoView();
     const user = userEvent.setup();
     const router = await renderDashboard(stubDashboard(), OPEN_PATH);
 
     await user.click(screen.getByRole("link", { name: "Open task" }));
+    expect(tabNames()).toEqual(["SAGA-3"]);
+    expect(router.state.location.search).toEqual({ task: "SAGA-3", chat: "2" });
+
+    await user.click(within(panel()).getByRole("link", { name: "Open task page" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Build the parser" })).toBeTruthy();
     expect(router.state.location.search).toEqual({ chat: undefined });
 
@@ -443,6 +451,7 @@ describe("the address", () => {
       expect(chatHeading().textContent).toBe("SAGA-3 Build the parser");
     });
     expect(router.state.location.search).toEqual({ task: "SAGA-3", chat: "2" });
+    expect(tabNames()).toEqual(["SAGA-3"]);
   });
 
   it.each([

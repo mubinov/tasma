@@ -1,11 +1,9 @@
-import { useMutation, useQuery, type QueryClient } from "@tanstack/react-query";
-import type { Client, Config, Frontmatter, TaskEntry, TaskInput, Workflow } from "@tasma/protocol";
-import { taskWriteOptions, usePendingTaskWrites, type TaskWrites } from "../api/mutations";
-import { workflowQuery } from "../api/queries";
+import { useMutation, type QueryClient } from "@tanstack/react-query";
+import type { Client, Config, Frontmatter, TaskEntry, TaskInput } from "@tasma/protocol";
+import { taskWriteOptions, type TaskWrites } from "../api/mutations";
 import { applyPending, type TaskWrite } from "./board";
 import { statusMoveWrites } from "./order";
 import {
-  applyPendingFrontmatter,
   priorityChoices,
   statusChoices,
   stepChoices,
@@ -13,6 +11,7 @@ import {
   type PickerRow,
   type PropertyRow,
 } from "./task-properties";
+import { useLiveTask, type LiveTask } from "./use-live-task";
 import { pageFailureLine } from "./write-failure";
 
 export type TaskPropertiesOptions = {
@@ -29,17 +28,12 @@ export type TaskPropertiesOptions = {
 };
 
 export type TaskProperties = {
-  /** The frontmatter with the pending writes of this task laid over it. */
-  frontmatter: Frontmatter;
+  frontmatter: LiveTask["frontmatter"];
   status: PropertyRow;
   priority: PropertyRow;
   /** `null` when the project declares fewer than two workflows. */
   workflow: PropertyRow | null;
-  /**
-   * The workflow that `frontmatter` names. `null` for a workflow that does not
-   * read, `undefined` while the read is in flight.
-   */
-  liveWorkflow: Workflow | null | undefined;
+  liveWorkflow: LiveTask["workflow"];
   /** `null` while the page knows no step to offer and the task holds none. */
   step: PropertyRow | null;
   /** Every task of the project, which the pickers offer. */
@@ -56,18 +50,10 @@ export type TaskProperties = {
 export function useTaskProperties(options: TaskPropertiesOptions): TaskProperties {
   const { queryClient, client, tag, id, frontmatter, config, entries } = options;
   const { mutate: write, mutateAsync: writeAsync } = useMutation(taskWriteOptions(queryClient, client));
-  const pending = usePendingTaskWrites([tag]);
-  const live = applyPendingFrontmatter(frontmatter, pending.writes);
-  // Not under Suspense: a read or a pick can bring a workflow name the loader
-  // did not read, and a new key would suspend the page until its read lands.
-  const { data: workflowRead } = useQuery({
-    ...workflowQuery(client, live.workflow ?? ""),
-    enabled: live.workflow !== undefined,
-  });
-  const liveWorkflow = workflowRead === null ? null : workflowRead?.data;
+  const { frontmatter: live, writes: pendingWrites, workflow: liveWorkflow } = useLiveTask(client, tag, frontmatter);
 
   function busy(key: string): boolean {
-    return pending.writes.some((sent) => sent.id === id && key in sent.change);
+    return pendingWrites.some((sent) => sent.id === id && key in sent.change);
   }
 
   /** One notice title covers every property, and the row names itself in the muted line. */
@@ -99,7 +85,7 @@ export function useTaskProperties(options: TaskPropertiesOptions): TaskPropertie
     // that lags behind the file cannot drop the write.
     const moved: TaskEntry = { id, path: "", frontmatter: live, blocked: false };
 
-    sendWrites(statusMoveWrites({ tag, config }, applyPending(entries, pending.writes), moved, value), "Status");
+    sendWrites(statusMoveWrites({ tag, config }, applyPending(entries, pendingWrites), moved, value), "Status");
   }
 
   /** The steps belong to the workflow, so a pick clears the step, and gives back the words that name it. */
