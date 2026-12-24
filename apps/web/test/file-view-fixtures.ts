@@ -60,3 +60,16 @@ export async function announced(): Promise<string[]> {
 export function numbered(count: number): string {
   return Array.from({ length: count }, (_, index) => `line ${String(index + 1)}`).join("\n");
 }
+
+/** The element of a line that is drawn. `number` starts at 1. */
+export function lineElement(region: HTMLElement, number: number): HTMLElement {
+  return region.querySelector<HTMLElement>(`[data-line="${String(number - 1)}"]`)!;
+}
+
+export function isBar(line: HTMLElement): boolean {
+  return line.firstElementChild!.className.includes("after:bg-text");
+}
+
+export function isColored(line: HTMLElement): boolean {
+  return line.firstElementChild!.className.includes("before:bg-jump");
+}

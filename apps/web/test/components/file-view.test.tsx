@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FileView, type FileViewProps } from "../../src/components/file-view";
 import { codeColorClient } from "../../src/lib/shiki-client";
 import { announced, EDGE, LINE, numbered, stubCodeLayout, stubColors } from "../file-view-fixtures";
@@ -87,6 +87,62 @@ it("starts each view at the top, and the source with a target at its line with a
 
   expect(source()!.scrollTop).toBe(place);
   expect(await announced()).toHaveLength(2);
+});
+
+describe("with a start place", () => {
+  const text = numbered(100);
+  const start = { scrollTop: 240, scrollLeft: 30, source: false };
+  const place = (region: HTMLElement) => [region.scrollTop, region.scrollLeft];
+
+  it("shows the formatted text there, also with a target, and each later view starts as new", async () => {
+    setUp({ text, target: { line: 42 }, start });
+    expect(place(formatted()!)).toEqual([240, 30]);
+    expect(await announced()).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show source" }));
+    expect(place(source()!)).toEqual([EDGE + 41.5 * LINE - 200, 0]);
+    expect(await announced()).toEqual(["Line 42 of 100: line 42"]);
+    fireEvent.click(screen.getByRole("button", { name: "Show formatted" }));
+    expect(place(formatted()!)).toEqual([0, 0]);
+  });
+
+  it("shows the source there with no target", () => {
+    setUp({ text, start: { ...start, source: true } });
+    expect(place(source()!)).toEqual([240, 30]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show formatted" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show source" }));
+
+    expect(place(source()!)).toEqual([0, 0]);
+  });
+
+  it("shows a text that is too long for formatted text there as source", () => {
+    setUp({ text: "a".repeat(200_001), start });
+
+    expect(place(source()!)).toEqual([240, 30]);
+  });
+
+  it("starts at the top when a new text is too long for the formatted text on the page", () => {
+    const { update } = setUp({ text, start });
+
+    update({ text: "a".repeat(200_001) });
+
+    expect(place(source()!)).toEqual([0, 0]);
+  });
+});
+
+it("gives the place and the choice of the view that shows when it leaves", () => {
+  const onLeave = vi.fn<NonNullable<FileViewProps["onLeave"]>>();
+  const { update } = setUp({ text: numbered(100), onLeave });
+  formatted()!.scrollTop = 60;
+  update({ target: { line: 42 } });
+  source()!.scrollTop = 500;
+  source()!.scrollLeft = 20;
+  expect(onLeave).not.toHaveBeenCalled();
+
+  cleanup();
+
+  expect(onLeave).toHaveBeenCalledExactlyOnceWith({ scrollTop: 500, scrollLeft: 20, source: true });
 });
 
 it("gives the button to the header of the caller, or null when there is none", () => {

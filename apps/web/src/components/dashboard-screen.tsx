@@ -37,6 +37,13 @@ const route = getRouteApi("/");
 
 const { label: TITLE } = NAVIGATION_BY_PATH["/"];
 
+// Cancels the padding of `<main>`.
+const BESIDE_WIDE_CLASS = "-m-6 -mt-[calc(--spacing(6)+var(--title-band))] -mb-[calc(--spacing(6)+var(--notice-stack-height,0px))] sm:-m-10 sm:-mt-[calc(--spacing(10)+var(--title-band))] sm:-mb-[calc(--spacing(10)+var(--notice-stack-height,0px))]";
+
+// Out of `<main>`, which gets wider while the navigation shrinks. The screen thus has its end width from its first
+// frame, and a scroll position that a tab restores there stays correct. The left edge is the width of the navigation.
+const BESIDE_ICONS_CLASS = "absolute top-0 right-0 left-[max(--spacing(16),var(--title-controls))]";
+
 function announce(words: string): void {
   useNoticeStore.getState().announce(words);
 }
@@ -74,7 +81,7 @@ export function DashboardScreen(): ReactNode {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const main = mainChatOf(search);
   const panel = useSidePanel(main);
-  const { listBeside, covered } = useChatsLayout(panel?.open === true);
+  const { collapsed, listBeside, covered } = useChatsLayout(panel?.open === true);
   const chatRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const showPanelRef = useRef<HTMLButtonElement>(null);
@@ -202,7 +209,7 @@ export function DashboardScreen(): ReactNode {
   return (
     // The line of the page frame paints above the page. The transparent border takes the width of that line at each
     // zoom, so the line never covers the focus ring of a row.
-    <div className="-m-6 -mt-[calc(--spacing(6)+var(--title-band))] -mb-[calc(--spacing(6)+var(--notice-stack-height,0px))] flex h-screen min-h-[30rem] border-l border-transparent pt-(--title-band) sm:-m-10 sm:-mt-[calc(--spacing(10)+var(--title-band))] sm:-mb-[calc(--spacing(10)+var(--notice-stack-height,0px))]">
+    <div className={`flex h-screen min-h-[30rem] border-l border-transparent pt-(--title-band) ${collapsed ? BESIDE_ICONS_CLASS : BESIDE_WIDE_CLASS}`}>
       <ScreenHeading className="sr-only">{TITLE}</ScreenHeading>
       {showList && (
         <ChatList

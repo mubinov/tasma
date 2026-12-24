@@ -26,6 +26,7 @@ import {
 import { pressedLetter } from "../lib/pressed-letter";
 import type { ChatDiffLine } from "../lib/chat-diff";
 import type { CodeToken, ColoredLines } from "../lib/use-code-colors";
+import { useStartScroll, type ScrollPlace } from "../lib/use-start-scroll";
 import { useNoticeStore } from "../store/notices";
 import { SelectionKeeper } from "./selection-keeper";
 
@@ -117,7 +118,7 @@ type Target = { line: number };
 
 type Jump = {
   target: Target | undefined;
-  /** From 0. `undefined` for a line after the end of the file. */
+  /** From 0. `undefined` for a jump to a line after the end of the file. */
   line: number | undefined;
   /** The line has the jump color. */
   colored: boolean;
@@ -138,16 +139,22 @@ type CodeLinesProps = {
   colors: ColoredLines;
   /** A new object is a new jump, also to the same line. */
   target?: Target | undefined;
+  /** The scroll position of the mount. The target of the mount then gives only the bar. */
+  start?: ScrollPlace | undefined;
   regionRef: RefObject<HTMLDivElement | null>;
 };
 
 /** The scroll region of a text with line numbers. It fills its parent, and draws only the lines near the view. */
-export function CodeLines({ name, text, colors, target, regionRef }: CodeLinesProps): ReactNode {
+export function CodeLines({ name, text, colors, target, start, regionRef }: CodeLinesProps): ReactNode {
   const { lines, columns } = measureLines(text);
   const count = lines.length;
   const contentRef = useRef<HTMLDivElement>(null);
   const [drawn, setDrawn] = useState<Drawn>({ first: 0, last: OVERSCAN, ends: [] });
-  const [jump, setJump] = useState(() => jumpTo(target, count, 0));
+  /** The target that is not a jump. */
+  const [startTarget] = useState(start && target);
+  const [jump, setJump] = useState<Jump>(() => (startTarget === undefined
+    ? jumpTo(target, count, 0)
+    : { target, line: startTarget.line - 1, colored: false, serial: 0 }));
   const announce = useNoticeStore((state) => state.announce);
 
   if (target !== undefined && target !== jump.target) {
@@ -181,13 +188,15 @@ export function CodeLines({ name, text, colors, target, regionRef }: CodeLinesPr
     announce(`Line ${String(line)} of ${String(count)}: ${spoken === "" ? "empty" : spoken}`);
   });
 
+  useStartScroll(regionRef, start);
+
   useLayoutEffect(() => {
-    if (target !== undefined) {
+    if (target !== undefined && target !== startTarget) {
       scrollToTarget(target);
     }
-  }, [target]);
+  }, [target, startTarget]);
 
-  // After the effect of the target, which moves the scroll. A shorter text also moves it.
+  // After the effects of the start and of the target, which move the scroll. A shorter text also moves it.
   useLayoutEffect(() => {
     drawAfterCommit();
   }, [target, text]);

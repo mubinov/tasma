@@ -1,27 +1,48 @@
 import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
-import { createRef } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { createRef, useLayoutEffect, type ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CodeLine, CodeLines } from "../../src/components/code-lines";
 import { measureLines } from "../../src/lib/code-text";
 import { createTokenizer } from "../../src/lib/shiki-tokenize";
 import type { CodeToken } from "../../src/lib/use-code-colors";
-import { announced, EDGE, LINE, numbered, stubCodeLayout } from "../file-view-fixtures";
+import {
+  announced,
+  EDGE,
+  isBar,
+  isColored,
+  LINE,
+  lineElement,
+  numbered,
+  stubCodeLayout,
+} from "../file-view-fixtures";
 
 vi.mock(import("../../src/lib/code-text"), { spy: true });
 
-type Props = { text: string; colors?: CodeToken[][]; target?: { line: number } };
+type Props = {
+  text: string;
+  colors?: CodeToken[][];
+  target?: { line: number };
+  start?: { scrollTop: number; scrollLeft: number };
+};
 
-function setUp(initial: Props) {
+function setUp(initial: Props, { strict = false } = {}) {
   const stubs = stubCodeLayout();
   const regionRef = createRef<HTMLDivElement>();
-  const view = ({ text, colors = [], target }: Props) => (
-    <CodeLines name="cart.ts" text={text} colors={colors} target={target} regionRef={regionRef} />
-  );
-  const { rerender } = render(view(initial));
+  /** The scroll position at the end of each first commit, which is before a paint. */
+  const firstTops: number[] = [];
+  function Host({ text, colors = [], target, start }: Props): ReactNode {
+    useLayoutEffect(() => {
+      firstTops.push(regionRef.current!.scrollTop);
+    }, []);
+    return <CodeLines name="cart.ts" text={text} colors={colors} target={target} start={start} regionRef={regionRef} />;
+  }
+  const view = (props: Props) => <Host {...props} />;
+  const { rerender } = render(view(initial), { reactStrictMode: strict });
   const region = screen.getByRole("group", { name: "cart.ts, source" });
   return {
     ...stubs,
     region,
+    firstTops,
     update: (props: Props) => {
       rerender(view(props));
     },
@@ -39,10 +60,6 @@ function drawn(region: HTMLElement): number[] {
 
 function range(first: number, last: number): number[] {
   return Array.from({ length: last - first + 1 }, (_, index) => first + index);
-}
-
-function lineElement(region: HTMLElement, number: number): HTMLElement {
-  return region.querySelector<HTMLElement>(`[data-line="${String(number - 1)}"]`)!;
 }
 
 function codeOf(region: HTMLElement, number: number): HTMLElement {
@@ -74,9 +91,6 @@ function copied(region: HTMLElement): string | null {
   expect(type).toBe("text/plain");
   return text;
 }
-
-const isBar = (line: HTMLElement) => line.firstElementChild!.className.includes("after:bg-text");
-const isColored = (line: HTMLElement) => line.firstElementChild!.className.includes("before:bg-jump");
 
 afterEach(() => {
   cleanup();
@@ -214,6 +228,45 @@ it("moves the bar with the next jump, and keeps it on its number in a new text a
 
   expect(isBar(lineElement(region, 7))).toBe(true);
   expect(await announced()).toHaveLength(2);
+});
+
+describe.each([false, true])("with a start position (strict: %s)", (strict) => {
+  const text = numbered(1_000);
+  const start = { scrollTop: EDGE + 500 * LINE, scrollLeft: 70 };
+
+  it("draws the lines of that position before the first paint, and shows only the bar of the target", async () => {
+    const { region, firstTops } = setUp({ text, target: { line: 510 }, start }, { strict });
+
+    expect(firstTops[0]).toBe(start.scrollTop);
+    expect([region.scrollTop, region.scrollLeft]).toEqual([start.scrollTop, start.scrollLeft]);
+    expect(drawn(region)).toEqual(range(481, 540));
+    expect(isBar(lineElement(region, 510))).toBe(true);
+    expect(isColored(lineElement(region, 510))).toBe(false);
+    expect(await announced()).toEqual([]);
+  });
+
+  it("jumps to a later target, also to the same line, and never goes back to the start", async () => {
+    const { region, update } = setUp({ text, target: { line: 510 }, start }, { strict });
+
+    update({ text, target: { line: 510 }, start });
+
+    expect([region.scrollTop, region.scrollLeft]).toEqual([EDGE + 509.5 * LINE - 200, 0]);
+    expect(isColored(lineElement(region, 510))).toBe(true);
+    expect(await announced()).toEqual(["Line 510 of 1000: line 510"]);
+
+    update({ text, target: { line: 42 }, start: { ...start } });
+    expect(region.scrollTop).toBe(EDGE + 41.5 * LINE - 200);
+  });
+
+  it("shows the bar again when the file has the line of the target again", () => {
+    const target = { line: 510 };
+    const { region, update } = setUp({ text: numbered(300), target, start }, { strict });
+    expect(region.querySelector(".sr-only")).toBeNull();
+
+    update({ text, target, start });
+
+    expect(isBar(lineElement(region, 510))).toBe(true);
+  });
 });
 
 it.each([[240, "The file has 240 lines."], [1, "The file has 1 line."]])(

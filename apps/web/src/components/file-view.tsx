@@ -1,14 +1,26 @@
-import { Component, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  Component,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { fileLanguage } from "../lib/file-language";
 import { withMetadataBlock, type HeadingBase } from "../lib/markdown";
 import { useCodeColors } from "../lib/use-code-colors";
 import { focusDropped } from "../lib/use-focus-lost";
+import { useStartScroll, type ScrollPlace } from "../lib/use-start-scroll";
 import { CodeLines } from "./code-lines";
 import { BUTTON_CLASS } from "./control-classes";
 import { Markdown } from "./markdown";
 
 /** The draw of a longer text blocks the page for more than half a second. */
 const MAX_FORMATTED_LENGTH = 200_000;
+
+/** The place in the file, and the choice of source. */
+export type FilePlace = ScrollPlace & { source: boolean };
 
 export type FileViewProps = {
   /** The file name, with no folder. */
@@ -22,6 +34,10 @@ export type FileViewProps = {
   tag?: string | undefined;
   /** The level of the highest heading of formatted Markdown. */
   headingBase: HeadingBase;
+  /** The place that the mount shows. The target of the mount is then not a jump. */
+  start?: FilePlace | undefined;
+  /** Gets the place when the view leaves the page. */
+  onLeave?: (place: FilePlace) => void;
   /** Draws the row above the text. It gets the source button, or null when there is none. */
   renderHeader?: (viewButton: ReactNode) => ReactNode;
 };
@@ -51,12 +67,32 @@ class FocusKeeper extends Component<FocusKeeperProps> {
   }
 }
 
-type FileSourceProps = Pick<FileViewProps, "name" | "text" | "target"> & { regionRef: RefObject<HTMLDivElement | null> };
+type RegionProps = { start: ScrollPlace | undefined; regionRef: RefObject<HTMLDivElement | null> };
 
-function FileSource({ name, text, target, regionRef }: FileSourceProps): ReactNode {
+type FileSourceProps = Pick<FileViewProps, "name" | "text" | "target"> & RegionProps;
+
+function FileSource({ name, text, target, start, regionRef }: FileSourceProps): ReactNode {
   const colors = useCodeColors(text, fileLanguage(name));
 
-  return <CodeLines name={name} text={text} colors={colors} target={target} regionRef={regionRef} />;
+  return <CodeLines name={name} text={text} colors={colors} target={target} start={start} regionRef={regionRef} />;
+}
+
+type FormattedFileProps = Pick<FileViewProps, "name" | "text" | "folder" | "tag" | "headingBase"> & RegionProps;
+
+function FormattedFile({ name, text, folder, tag, headingBase, start, regionRef }: FormattedFileProps): ReactNode {
+  useStartScroll(regionRef, start);
+
+  return (
+    <div
+      ref={regionRef}
+      role="group"
+      aria-label={`${name}, formatted`}
+      tabIndex={0}
+      className="h-full overflow-auto bg-surface px-5 py-4 text-base focus-visible:-outline-offset-2"
+    >
+      <Markdown text={withMetadataBlock(text)} base={headingBase} folder={folder} tag={tag} />
+    </div>
+  );
 }
 
 /**
@@ -64,12 +100,15 @@ function FileSource({ name, text, target, regionRef }: FileSourceProps): ReactNo
  * fills the height of its parent, which must be definite. Give each file its own
  * `key`: a new `text` with the same `key` is a new version of the same file.
  */
-export function FileView({ name, text, target, folder, tag, headingBase, renderHeader }: FileViewProps): ReactNode {
+export function FileView(
+  { name, text, target, folder, tag, headingBase, start, onLeave, renderHeader }: FileViewProps,
+): ReactNode {
   const regionRef = useRef<HTMLDivElement>(null);
   const [lastTarget, setLastTarget] = useState(target);
-  const [wantsSource, setWantsSource] = useState(target !== undefined);
+  const [wantsSource, setWantsSource] = useState(start?.source ?? target !== undefined);
   const canFormat = /\.(?:md|markdown)$/i.test(name) && text.length <= MAX_FORMATTED_LENGTH;
   const formatted = canFormat && !wantsSource;
+  const [first, setFirst] = useState({ formatted, start });
 
   if (target !== lastTarget) {
     setLastTarget(target);
@@ -77,6 +116,22 @@ export function FileView({ name, text, target, folder, tag, headingBase, renderH
       setWantsSource(true);
     }
   }
+
+  // The start is for the view of the mount only.
+  if (formatted !== first.formatted) {
+    setFirst({ formatted, start: undefined });
+  }
+
+  const leave = useEffectEvent(() => {
+    // The region of the view that shows now: each view has its own element.
+    const { scrollTop, scrollLeft } = regionRef.current!;
+    onLeave?.({ scrollTop, scrollLeft, source: wantsSource });
+  });
+
+  // The cleanup of a layout effect runs before the DOM goes away.
+  useLayoutEffect(() => () => {
+    leave();
+  }, []);
 
   const viewButton = canFormat
     ? (
@@ -102,17 +157,17 @@ export function FileView({ name, text, target, folder, tag, headingBase, renderH
       <div className="min-h-0 flex-1">
         {formatted
           ? (
-              <div
-                ref={regionRef}
-                role="group"
-                aria-label={`${name}, formatted`}
-                tabIndex={0}
-                className="h-full overflow-auto bg-surface px-5 py-4 text-base focus-visible:-outline-offset-2"
-              >
-                <Markdown text={withMetadataBlock(text)} base={headingBase} folder={folder} tag={tag} />
-              </div>
+              <FormattedFile
+                name={name}
+                text={text}
+                folder={folder}
+                tag={tag}
+                headingBase={headingBase}
+                start={first.start}
+                regionRef={regionRef}
+              />
             )
-          : <FileSource name={name} text={text} target={target} regionRef={regionRef} />}
+          : <FileSource name={name} text={text} target={target} start={first.start} regionRef={regionRef} />}
       </div>
     </FocusKeeper>
   );

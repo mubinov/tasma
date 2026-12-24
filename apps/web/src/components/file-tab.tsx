@@ -2,14 +2,15 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, type ReactNode } from "react";
 import { appAvailable } from "../api/app";
-import { projectFileQuery, projectsQuery, type ProjectFileRead } from "../api/queries";
+import { projectFileQuery, projectsQuery, type ChatPlace, type ProjectFileRead } from "../api/queries";
 import { openFileLink } from "../lib/file-link";
 import { pathIn } from "../lib/path-in";
-import { targetTitle, type FileTarget } from "../lib/side-panel-targets";
+import { targetKey, targetTitle, type FileTarget } from "../lib/side-panel-targets";
 import { useRemovedFocus } from "../lib/use-removed-focus";
 import { reopenNotice, useNoticeStore } from "../store/notices";
+import { panelView, useSidePanelStore } from "../store/side-panel";
 import { BUTTON_CLASS } from "./control-classes";
-import { FileView } from "./file-view";
+import { FileView, type FilePlace } from "./file-view";
 import type { PanelContentProps } from "./side-panel-kinds";
 
 const READ_INTERVAL_MS = 2000;
@@ -52,12 +53,22 @@ function useStateAnnouncements(name: string, state: string): void {
   }, [name, state]);
 }
 
+/** Where the tab was when it left the page. A new link to a line gives the tab another target, which jumps. */
+function keptPlace(main: ChatPlace, target: FileTarget): FilePlace | undefined {
+  const view = panelView(main, targetKey(target));
+
+  // `FileTab` saves the target together with the place.
+  return view?.shownTarget === target
+    ? { scrollTop: view.scrollTop!, scrollLeft: view.scrollLeft!, source: view.source! }
+    : undefined;
+}
+
 function hasLine(target: FileTarget): target is FileTarget & { line: number } {
   return target.line !== undefined;
 }
 
 /** A file of a project in the side panel, for reading. It follows the changes on disk while it is on the page. */
-export function FileTab({ target }: PanelContentProps<FileTarget>): ReactNode {
+export function FileTab({ main, target }: PanelContentProps<FileTarget>): ReactNode {
   const { client } = useRouter().options.context;
   const { tag, path, line } = target;
   const name = targetTitle(target);
@@ -109,6 +120,10 @@ export function FileTab({ target }: PanelContentProps<FileTarget>): ReactNode {
               folder={path.slice(0, path.lastIndexOf("/"))}
               tag={tag}
               headingBase={3}
+              start={keptPlace(main, target)}
+              onLeave={(place) => {
+                useSidePanelStore.getState().saveView(main, targetKey(target), { ...place, shownTarget: target });
+              }}
               renderHeader={(viewButton) => (
                 <>
                   {header(viewButton)}

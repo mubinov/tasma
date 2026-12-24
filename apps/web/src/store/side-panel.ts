@@ -19,6 +19,9 @@ export type ChangesFilter = "chat" | "reply";
 /** What a tab keeps while its content is not on the page. */
 export type TabView = {
   scrollTop?: number;
+  scrollLeft?: number;
+  /** The user or a jump chose the source of a Markdown file. */
+  source?: boolean;
   /** The open state of each comment that the user opened or closed, by comment id. */
   comments?: ReadonlyMap<number, boolean>;
   changes?: ChangesFilter;

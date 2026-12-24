@@ -3,15 +3,36 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appAvailable } from "../../src/api/app";
 import { openFile } from "../../src/api/files";
+import { daemonKeys } from "../../src/api/queries";
 import { codeColorClient } from "../../src/lib/shiki-client";
 import type { FileTarget } from "../../src/lib/side-panel-targets";
 import { useSidePanelStore } from "../../src/store/side-panel";
+import { chatPath, chatRecord } from "../chat-daemon";
 import { NOW, OPEN_PATH, renderDashboard, stubDashboard, stubLayout } from "../dashboard-fixtures";
 import { filePath, fileReadsSettled, fileRefusal, fileReply, unchangedReply } from "../file-daemon";
-import { numbered, stubCodeLayout, stubColors } from "../file-view-fixtures";
+import {
+  EDGE,
+  isBar,
+  isColored,
+  LINE,
+  lineElement,
+  numbered,
+  stubCodeLayout,
+  stubColors,
+} from "../file-view-fixtures";
 import { heldBack, stubScrollIntoView, stubThreadDom, successReply, taskEvent } from "../helpers";
 import { frame } from "../setup/notice-store";
-import { FILE_LINK_WAYS, openTabs, panel, stubInert, tab, tabNames, TASK } from "../side-panel-fixtures";
+import {
+  closeButton,
+  FILE_LINK_WAYS,
+  MAIN,
+  openTabs,
+  panel,
+  stubInert,
+  tab,
+  tabNames,
+  TASK,
+} from "../side-panel-fixtures";
 import { spoken } from "../update-fixtures";
 
 vi.mock(import("../../src/api/app"), () => ({ appAvailable: vi.fn() }));
@@ -82,7 +103,10 @@ type TabOptions = { target?: FileTarget; projects?: TransportReply; strict?: boo
  * test answers the first read itself.
  */
 async function renderTab(first: Reply, { target = CART, projects, strict = false, held = false }: TabOptions = {}) {
-  const stub = stubDashboard(projects === undefined ? {} : { "/projects": projects });
+  const stub = stubDashboard({
+    [chatPath(1)]: successReply(chatRecord({ chat: 1 })),
+    ...(projects === undefined ? {} : { "/projects": projects }),
+  });
   function answer(reply: Reply): void {
     for (const version of [undefined, "1", "2"]) {
       stub.replies[filePath(target.path, version)] = reply;
@@ -106,8 +130,10 @@ async function renderTab(first: Reply, { target = CART, projects, strict = false
     await passInterval();
   }
   const reads = () => stub.paths.filter((path) => path.startsWith("/projects/SAGA/file?")).length;
-  return { stub, answer, change, passInterval, reads, settled };
+  return { stub, router, answer, change, passInterval, reads, settled };
 }
+
+type Router = Awaited<ReturnType<typeof renderTab>>["router"];
 
 const focused = () => document.activeElement;
 const content = () => within(panel()).getByRole("tabpanel");
@@ -415,6 +441,243 @@ describe("the update", () => {
 
     expect(source()!.scrollTop).toBe(top);
     expect(tabNames()).toEqual(["cart.ts"]);
+  });
+});
+
+describe("the reading position", () => {
+  const AT_42 = { ...CART, line: 42 };
+  const SPOKEN_42 = "Line 42 of 100: line 42";
+  const TOP_42 = EDGE + 41.5 * LINE - 200;
+  const text = fileReply(numbered(100), "1");
+  const place = (region = source()!) => [region.scrollTop, region.scrollLeft];
+
+  function scroll(region: HTMLElement, top: number, left = 0): void {
+    region.scrollTop = top;
+    region.scrollLeft = left;
+    fireEvent.scroll(region);
+  }
+
+  function click(element: HTMLElement): void {
+    act(() => {
+      element.focus();
+      fireEvent.click(element);
+    });
+  }
+
+  /** Goes to the tab of a task, and comes back to the file. */
+  function visitTask(file = "cart.ts"): void {
+    openTabs([TASK]);
+    click(tab(file));
+  }
+
+  const showChat = (router: Router, chat: string) => act(async () => {
+    await router.navigate({ to: "/", search: { task: "SAGA-3", chat } });
+  });
+
+  const WAYS: [string, (router: Router) => Promise<void> | void, (router: Router) => Promise<void> | void][] = [
+    ["another tab", () => {
+      openTabs([TASK]);
+    }, () => {
+      click(tab("cart.ts"));
+    }],
+    ["a hidden panel", () => {
+      click(within(panel()).getByRole("button", { name: "Hide side panel" }));
+    }, () => {
+      click(screen.getByRole("button", { name: "Show side panel" }));
+    }],
+    ["another chat", (router) => showChat(router, "1"), (router) => showChat(router, "2")],
+    ["another screen", (router) => act(async () => {
+      await router.navigate({ to: "/tasks" });
+    }), async (router) => {
+      await act(async () => {
+        router.history.back();
+      });
+      await screen.findByRole("region", { name: "Side panel" });
+    }],
+  ];
+
+  it.each(WAYS)("stays with the bar after a visit to %s, with no jump and no move of the focus", async (_name, leave, comeBack) => {
+    const { router, settled } = await renderTab(text, { target: AT_42 });
+    expect(isColored(lineElement(source()!, 42))).toBe(true);
+    expect(said(SPOKEN_42)).toBe(1);
+    scroll(source()!, 1200, 30);
+
+    await leave(router);
+    await settled();
+    expect(screen.queryByRole("group", { name: "cart.ts, source" })).toBeNull();
+    await comeBack(router);
+    await settled();
+
+    expect(place()).toEqual([1200, 30]);
+    const line = lineElement(source()!, 42);
+    expect([isBar(line), isColored(line)]).toEqual([true, false]);
+    expect(said(SPOKEN_42)).toBe(1);
+    expect(content().contains(focused())).toBe(false);
+  });
+
+  it("stays in StrictMode, where the effects of a new tab run twice, and a new link jumps", async () => {
+    const { settled } = await renderTab(text, { target: AT_42, strict: true });
+    scroll(source()!, 1200, 30);
+    const before = said(SPOKEN_42);
+    visitTask();
+    await settled();
+    expect(place()).toEqual([1200, 30]);
+    expect(said(SPOKEN_42)).toBe(before);
+
+    openTabs([AT_42]);
+    await settled();
+    expect(place()).toEqual([TOP_42, 0]);
+    expect(said(SPOKEN_42)).toBe(before + 1);
+  });
+
+  it.each([42, 90])("gives way to a new link to line %i from another tab, which jumps", async (line) => {
+    const { settled } = await renderTab(text, { target: AT_42 });
+    const words = `Line ${String(line)} of 100: line ${String(line)}`;
+    const before = said(words);
+    scroll(source()!, 0, 30);
+    openTabs([TASK]);
+    openTabs([{ ...CART, line }]);
+    await settled();
+
+    expect(place()).toEqual([EDGE + (line - 0.5) * LINE - 200, 0]);
+    expect(isColored(lineElement(source()!, line))).toBe(true);
+    expect(said(words)).toBe(before + 1);
+  });
+
+  it("stays for a link with no line", async () => {
+    const { settled } = await renderTab(text, { target: AT_42 });
+    scroll(source()!, 1200);
+    openTabs([TASK]);
+    openTabs([CART]);
+    await settled();
+
+    expect(place()).toEqual([1200, 0]);
+    expect(isColored(lineElement(source()!, 42))).toBe(false);
+    expect(said(SPOKEN_42)).toBe(1);
+  });
+
+  it("starts again after a close of the tab", async () => {
+    const { settled } = await renderTab(text);
+    openTabs([TASK, CART]);
+    scroll(source()!, 1200);
+    fireEvent.click(closeButton("cart.ts"));
+    openTabs([CART]);
+    await settled();
+
+    expect(place()).toEqual([0, 0]);
+  });
+
+  it("is another one in the panel of another main chat", async () => {
+    const { router, settled } = await renderTab(text);
+    scroll(source()!, 1200);
+    await showChat(router, "1");
+    openTabs([CART], { ...MAIN, chat: 1 });
+    await settled();
+    expect(place()).toEqual([0, 0]);
+    scroll(source()!, 300);
+
+    await showChat(router, "2");
+    expect(place()).toEqual([1200, 0]);
+    await showChat(router, "1");
+    expect(place()).toEqual([300, 0]);
+  });
+
+  it("is not kept when the user leaves before the first text, and the next visit jumps", async () => {
+    const { reply, answer } = heldBack();
+    const { settled } = await renderTab(reply, { target: AT_42, held: true });
+    openTabs([TASK]);
+    expect(useSidePanelStore.getState().views.size).toBe(0);
+
+    act(() => {
+      answer(text);
+    });
+    click(tab("cart.ts"));
+    await settled();
+
+    expect(place()).toEqual([TOP_42, 0]);
+    expect(said(SPOKEN_42)).toBe(1);
+  });
+
+  it("is the end of the file when the text comes back shorter", async () => {
+    const { answer, router, settled } = await renderTab(text, { target: AT_42 });
+    // A browser keeps the scroll inside the content; jsdom does not.
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the element as `this`
+    const setTop = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!.set!;
+    vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (this: Element, top) {
+      const height = Number.parseFloat((this.firstElementChild as HTMLElement).style.height) * 16;
+      setTop.call(this, Math.min(top, height - 400));
+    });
+    scroll(source()!, 1200);
+    expect(place()).toEqual([1200, 0]);
+    openTabs([TASK]);
+    const { queryClient } = router.options.context;
+    // The cache forgets a text that no tab showed for some minutes.
+    queryClient.removeQueries({ queryKey: [...daemonKeys.all, "project-file"] });
+    answer(fileReply(numbered(40), "2"));
+    click(tab("cart.ts"));
+    await settled();
+
+    expect(place()).toEqual([2 * EDGE + 40 * LINE - 400, 0]);
+    expect(lineElement(source()!, 40).textContent).toContain("line 40");
+    expect(source()!.querySelector(".sr-only")).toBeNull();
+    expect(said(SPOKEN_42)).toBe(1);
+  });
+
+  it("shows again with the state of a file that cannot be read, which is announced", async () => {
+    const state = "cart.ts does not exist. This is the last version.";
+    const { change, settled } = await renderTab(text);
+    await change(fileRefusal("file-not-found"));
+    scroll(source()!, 1200);
+    expect(said(state)).toBe(1);
+    visitTask();
+    await settled();
+
+    expect(place()).toEqual([1200, 0]);
+    expect(inTab().getByText(state)).toBeTruthy();
+    expect(said(state)).toBe(2);
+  });
+
+  describe("of a Markdown file", () => {
+    const DOC: FileTarget = { ...CART, path: "/repos/saga/docs/guide.md" };
+    const docSource = () => inTab().queryByRole("group", { name: "guide.md, source" });
+    const docFormatted = () => inTab().queryByRole("group", { name: "guide.md, formatted" });
+    const show = (view: string) => {
+      click(inTab().getByRole("button", { name: `Show ${view}` }));
+    };
+
+    it("stays in the formatted text after a jump, and the source then starts with a new jump", async () => {
+      const { settled } = await renderTab(text, { target: { ...DOC, line: 42 } });
+      show("formatted");
+      scroll(docFormatted()!, 300, 20);
+      visitTask("guide.md");
+      await settled();
+      expect(docSource()).toBeNull();
+      expect(place(docFormatted()!)).toEqual([300, 20]);
+      expect(said(SPOKEN_42)).toBe(1);
+
+      show("source");
+      await settled();
+      expect(place(docSource()!)).toEqual([TOP_42, 0]);
+      expect(isColored(lineElement(docSource()!, 42))).toBe(true);
+      expect(said(SPOKEN_42)).toBe(2);
+    });
+
+    it("stays in the source that the user chose, and a second return has the last view", async () => {
+      const { settled } = await renderTab(text, { target: DOC });
+      show("source");
+      scroll(docSource()!, 1200, 30);
+      visitTask("guide.md");
+      await settled();
+      expect(docFormatted()).toBeNull();
+      expect(place(docSource()!)).toEqual([1200, 30]);
+
+      show("formatted");
+      expect(place(docFormatted()!)).toEqual([0, 0]);
+      scroll(docFormatted()!, 500);
+      visitTask("guide.md");
+      await settled();
+      expect(place(docFormatted()!)).toEqual([500, 0]);
+    });
   });
 });
 

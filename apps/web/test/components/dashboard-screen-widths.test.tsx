@@ -144,6 +144,54 @@ describe("the navigation", () => {
   });
 });
 
+describe("the screen", () => {
+  const BESIDE_ICONS = ["absolute", "right-0", "left-[max(--spacing(16),var(--title-controls))]"];
+
+  const besideIcons = () => {
+    const { classList } = screen.getByRole("heading", { level: 1 }).parentElement!;
+    return BESIDE_ICONS.every((name) => classList.contains(name));
+  };
+
+  /** Tells for each shrink if the screen had its end width at the start, with the content of the tab on the page. */
+  function placesAtShrink(): boolean[] {
+    const places: boolean[] = [];
+    onTestFinished(useUiStore.subscribe(({ autoShrink }, before) => {
+      if (autoShrink === "shrunk" && before.autoShrink !== "shrunk") {
+        expect(sidebarButton("Collapse")).toBeTruthy();
+        expect(within(panel()).getByText("Content of cart.ts")).toBeTruthy();
+        places.push(besideIcons());
+      }
+    }));
+    return places;
+  }
+
+  it("has its end width before the navigation shrinks, also after a visit to another screen", async () => {
+    const { router } = await renderAt(1280);
+    const places = placesAtShrink();
+    expect(besideIcons()).toBe(false);
+    openTabs([CART]);
+    expect(places).toEqual([true]);
+
+    await act(async () => {
+      await router.navigate({ to: "/settings" });
+    });
+    await goTo(router, { task: "SAGA-3", chat: "2" });
+    expect(places).toEqual([true, true]);
+    expect(besideIcons()).toBe(true);
+  });
+
+  it("follows the width of the navigation that the user changes", async () => {
+    const { user } = await renderAt(1680);
+    openTabs([CART]);
+    expect(besideIcons()).toBe(false);
+
+    await user.click(sidebarButton("Collapse"));
+    expect(besideIcons()).toBe(true);
+    await user.click(sidebarButton("Expand"));
+    expect(besideIcons()).toBe(false);
+  });
+});
+
 describe("the chat list", () => {
   it("gives way to the chat and the panel, and Chats leads to it", async () => {
     const { user } = await renderAt(1100);
