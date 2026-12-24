@@ -1,6 +1,6 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { ProjectChatInput } from "@tasma/engine";
-import type { ChatListPage, ProjectChat, ProjectChatListItem } from "@tasma/protocol";
+import type { AgentStateReply, ChatListPage, ProjectChat, ProjectChatListItem } from "@tasma/protocol";
 import { chatListRoutes } from "../../src/chats/list-routes.js";
 import { createChatRegistry } from "../../src/chats/registry.js";
 import type { ChatRegistry } from "../../src/chats/registry.js";
@@ -15,6 +15,8 @@ import type { TestServer } from "../helpers.js";
 const INPUT: ProjectChatInput = { title: "Sort the inbox", agent: "claude", folder: "/srv/alpha" };
 
 const SCHEDULE = { id: 3, name: "Morning inbox", at: "2026-03-04T08:00:00+02:00" };
+
+const PROMPT = { text: "Sort the new letters", client: "schedule" };
 
 const MESSAGE = { text: "Sort the new letters", client: "app" };
 
@@ -63,6 +65,33 @@ describe("the schedule of a project chat", () => {
 
     const after = await world(root);
     for (const read of await reads(after.server)) expect(read.schedule).toEqual(SCHEDULE);
+  });
+
+  it("takes the chat out of Active when its turn ends, and after a restart the list does not load it", async () => {
+    const root = await projectsRoot("ALPHA");
+    const before = await world(root);
+    const live = await before.chats.createProjectChat("ALPHA", { ...INPUT, schedule: SCHEDULE }, PROMPT);
+    await live.append({ kind: "turn-end", stopReason: "end_turn" });
+    const after = await world(root);
+
+    for (const { server } of [before, after]) {
+      const page = await data<ChatListPage>(server, "/chats");
+      expect(page).toMatchObject({ total: 1, active: 0 });
+      expect(page.items[0]).not.toHaveProperty("status");
+      expect(await data<AgentStateReply>(server, "/chats/state")).toEqual({ state: "off" });
+    }
+    expect(after.chats.loadedProjectChat("ALPHA", 1)).toBeUndefined();
+  });
+
+  it("keeps an interrupted chat in Active with needs-you", async () => {
+    const root = await projectsRoot("ALPHA");
+    await (await world(root)).chats.createProjectChat("ALPHA", { ...INPUT, schedule: SCHEDULE }, PROMPT);
+
+    const { server } = await world(root);
+
+    const page = await data<ChatListPage>(server, "/chats");
+    expect(page).toMatchObject({ active: 1, items: [{ status: { state: "needs-you" } }] });
+    expect(await data<AgentStateReply>(server, "/chats/state")).toEqual({ state: "needs-you" });
   });
 
   it("is no key of a chat that no schedule started", async () => {

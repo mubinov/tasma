@@ -103,7 +103,11 @@ export type Chat = {
   options?: Record<string, string>;
   /** The `seq` of the last log entry that the user saw in the app. Absent when nobody saw the chat yet. */
   seen?: number;
-  /** The `seq` of the last log entry when a client marked the chat as not active. Absent when nobody marked it. */
+  /**
+   * The `seq` of the last log entry when a client marked the chat as not
+   * active, or when the daemon marked a scheduled chat whose agent finished.
+   * Absent with no mark.
+   */
   inactive?: number;
   /** The `seq` of the last entry of the log, 0 for an empty log. */
   seq: number;
@@ -449,7 +453,8 @@ export function currentStep(
 }
 
 /**
- * Whether a client marked a chat as not active at or after `upTo`. A chat with
+ * Whether a chat has a mark as not active at or after `upTo`. A client marks a
+ * chat, and the daemon marks a scheduled chat whose agent finished. A chat with
  * an empty log has a `stateSeq` of 0, so an absent mark is not 0.
  */
 export function chatInactive(inactive: number | undefined, upTo: number): boolean {
@@ -460,7 +465,7 @@ export function chatInactive(inactive: number | undefined, upTo: number): boolea
  * The state that a list shows for the latest chat of a task that is not
  * final, or undefined for no mark. `step` is from `currentStep`. A chat on a
  * past step loses its mark once the user saw the entry that set its state, and
- * a chat that is not working loses it once a client marks it as not active.
+ * a chat that is not working loses it once it is marked as not active.
  */
 export function chatMark(
   chat: Pick<Chat, "step" | "stateSeq" | "seen" | "inactive"> & ChatStatus,
@@ -478,11 +483,11 @@ export function chatMark(
 export const PROJECT_CHAT_ACTIVE_MS = 2 * 24 * 60 * 60 * 1000;
 
 /**
- * Whether a project chat that is not busy has no mark: a client marked it as
- * not active at or after `upTo`, or the user saw it up to `upTo` and
- * `PROJECT_CHAT_ACTIVE_MS` passed since `lastEvent` and since `resetsAt`. A
- * `lastEvent` that cannot be read is not old, and a `resetsAt` that cannot be
- * read counts as no reset time.
+ * Whether a project chat that is not busy has no mark: a client, or the daemon
+ * for a scheduled chat, marked it as not active at or after `upTo`, or the user
+ * saw it up to `upTo` and `PROJECT_CHAT_ACTIVE_MS` passed since `lastEvent` and
+ * since `resetsAt`. A `lastEvent` that cannot be read is not old, and a
+ * `resetsAt` that cannot be read counts as no reset time.
  */
 export function projectChatSettled(
   chat: Pick<ProjectChat, "seen" | "inactive">,

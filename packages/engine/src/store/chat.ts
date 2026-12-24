@@ -40,7 +40,11 @@ export type ChatRecord = {
   options?: Record<string, string>;
   /** The `seq` of the last log entry that the user saw in the app. Absent when nobody saw the chat yet. */
   seen?: number;
-  /** The `seq` of the last log entry when a client marked the chat as not active. Absent when nobody marked it. */
+  /**
+   * The `seq` of the last log entry when a client marked the chat as not
+   * active, or when the daemon marked a scheduled chat whose agent finished.
+   * Absent with no mark.
+   */
   inactive?: number;
 };
 

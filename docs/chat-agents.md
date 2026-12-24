@@ -171,6 +171,9 @@ A schedule starts a new project chat with a prompt at the times that you set. Th
 - Missed runs: when the daemon runs again or the Mac wakes, Tasma starts only the last missed run of each schedule, and only within 24 hours after its time.
 - Tasma skips a run while the last chat of the schedule still works. The chat also works while it waits for a permission or for the answer to a question, and while a `[job]` or a subagent runs. A skipped run does not run later. A chat that only waits for your next message does not stop a run.
 - A start that Tasma refuses makes no chat, for example when the project has no folder. An agent that cannot run makes a chat with the error of the table in [Errors](#errors). A usage limit acts as in a new chat.
+- When the agent finishes the work, the chat goes to Other chats and does not show "Needs you". A question that the agent writes only as text does not keep the chat in Active.
+- The chat stays in Active while it waits for a permission or for the answer to a question, and after a failure, a usage limit or an interruption.
+- After you send a message in the chat, it acts as any other chat with no task: it stays in Active when the agent finishes.
 - The agent of a scheduled chat stops 1 hour after its last answer, as in each chat with no task.
 
 ### The schedules file

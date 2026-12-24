@@ -67,6 +67,12 @@ import type { UnsentMessage } from "./prompt.js";
 
 export type RequestKind = "permission" | "question";
 
+/** The `client` of the prompt of a schedule run. */
+export const SCHEDULE_CLIENT = "schedule";
+
+/** The `client` of the message that continues a chat after a usage limit. */
+export const CONTINUE_CLIENT = "tasma";
+
 /** The outcome of a permission request and the answer to a question that nobody gives. */
 export const CANCELLED = {
   permission: { outcome: "cancelled" },
@@ -248,6 +254,8 @@ type Place<K extends ChatKind> = {
   /** The key of the handle in the map of the loaded handles of its kind. */
   key(tag: string, record: K["record"]): string;
   turns(tag: string, record: K["record"]): string[];
+  /** Whether a schedule started the chat. */
+  scheduled(record: K["record"]): boolean;
   event(tag: string, record: K["record"], status: ChatStatus): FeedEvent;
   /** The change that moves `seen` of a chat with `status`. */
   seenChange(seen: number, status: ChatStatus): K["change"];
@@ -260,6 +268,7 @@ type Context<K extends ChatKind> = {
   holdMs: number;
   writes: WriteQueue;
   publish: Publish | undefined;
+  stderr: { write(text: string): unknown };
   place: Place<K>;
   /** Takes a handle out of the registry for good. */
   forget: (live: Live<K>) => void;
@@ -278,10 +287,19 @@ type Asked = Map<string, RequestKind>;
 
 type Answers = { answered: boolean; unanswered: UnsentMessage[] };
 
+/**
+ * What decides, with the fold, whether the agent of a scheduled chat finishes
+ * the work. `messaged`: a person sent a message. `stopped`: the user stopped
+ * the agent, and no message and no own turn came after it. The end of the
+ * subagents comes after the stopped turn, in an event with no `stopReason`.
+ */
+type Course = { messaged: boolean; stopped: boolean };
+
 type Opened<L> = {
   log: L;
   fold: ChatFold;
   stateSeq: number;
+  course: Course;
   asked: Asked;
   answers: Answers;
   /** The last option list of the log, with each mode change after it. */
@@ -361,6 +379,39 @@ function trackAnswers(answers: Answers, event: ChatEvent): void {
   }
 }
 
+const COURSE_START: Course = { messaged: false, stopped: false };
+
+/** The course after `event`, which folds `before` into `after`. */
+function courseAfter(course: Course, before: ChatFold, after: ChatFold, event: ChatEvent): Course {
+  if (event.kind === "user") {
+    const byPerson = event.client !== SCHEDULE_CLIENT && event.client !== CONTINUE_CLIENT;
+    return { messaged: course.messaged || byPerson, stopped: false };
+  }
+  if ("stopReason" in event && event.stopReason === "cancelled") return { ...course, stopped: true };
+  return !before.ownTurn && after.ownTurn ? { ...course, stopped: false } : course;
+}
+
+/**
+ * Whether the agent finishes the work at `event`, which folds `before` into
+ * `after`. `stopped` is the value of the course after the event. A job or a
+ * subagent that ends outside a turn that nobody stopped is no finish: the
+ * agent did not see its result.
+ */
+function finishesWork(before: ChatFold, after: ChatFold, event: ChatEvent, stopped: boolean): boolean {
+  if (!chatBusy(before) || chatBusy(after)) return false;
+  if (after.status.state !== "needs-you" || after.status.limit !== undefined) return false;
+  switch (event.kind) {
+    case "turn-end":
+      return stopped || event.stopReason === "end_turn";
+    case "background":
+      return stopped || before.ownTurn;
+    case "subagents":
+      return stopped;
+    default:
+      return false;
+  }
+}
+
 /** The refusals that mean, inside the turns of a chat, that the chat is gone: no rename or delete runs then. */
 export const GONE: ReadonlySet<TaskStoreErrorCode> = new Set(["chat-not-found", "task-not-found", "project-not-found"]);
 
@@ -387,6 +438,7 @@ const TASK_PLACE: Place<TaskKind> = {
   view: (record, seq, stateSeq, status) => ({ ...record, seq, stateSeq, ...status }),
   key: (tag, record) => chatKey(tag, record.task, record.chat),
   turns: (tag, record) => turnsOf(tag, record.task),
+  scheduled: () => false,
   event: (tag, { task, chat, step }, status) => ({ kind: "chat", tag, task, chat, step, ...status }),
   seenChange: (seen) => ({ seen }),
   relocated: (record, log) => ({ ...record, task: log.task }),
@@ -403,6 +455,7 @@ const PROJECT_PLACE: Place<ProjectKind> = {
   },
   key: (tag, record) => projectChatKey(tag, record.chat),
   turns: (tag) => [tag],
+  scheduled: (record) => record.schedule !== undefined,
   event: (tag, { chat }, status) => ({ kind: "project-chat", tag, chat, ...status }),
   // A reset time that the engine refuses would make every `seen` write of the chat fail.
   seenChange: (seen, status) => {
@@ -480,6 +533,7 @@ async function openFolded<K extends ChatKind>(
 ): Promise<Opened<K["log"]>> {
   let fold = CHAT_START;
   let stateSeq = 0;
+  let course = COURSE_START;
   const asked: Asked = new Map();
   const answers: Answers = { answered: false, unanswered: [] };
   let options: SessionConfigOption[] = [];
@@ -487,12 +541,13 @@ async function openFolded<K extends ChatKind>(
     const event = entry.event as ChatEvent;
     const next = foldChat(fold, event);
     if (movesStateSeq(fold, next, event)) stateSeq = entry.seq;
+    course = courseAfter(course, fold, next, event);
     fold = next;
     trackAsked(asked, fold, event);
     trackAnswers(answers, event);
     options = foldLogged(options, event);
   });
-  return { log, fold, stateSeq, asked, answers, options };
+  return { log, fold, stateSeq, course, asked, answers, options };
 }
 
 class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
@@ -504,6 +559,7 @@ class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
   #log: K["log"];
   #fold: ChatFold;
   #stateSeq: number;
+  #course: Course;
   #asked: Asked;
   #answers: Answers;
   #options: SessionConfigOption[];
@@ -518,6 +574,7 @@ class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
     this.#log = opened.log;
     this.#fold = opened.fold;
     this.#stateSeq = opened.stateSeq;
+    this.#course = opened.course;
     this.#asked = opened.asked;
     this.#answers = opened.answers;
     this.#options = opened.options;
@@ -643,7 +700,9 @@ class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
 
   /**
    * Writes one event; the caller holds the turns of the handle. The line is on
-   * disk before the fold changes, so a failed write changes nothing.
+   * disk before the fold changes, so a failed write changes nothing. The mark
+   * of a scheduled chat whose agent finishes is also on disk before the fold
+   * changes, so no read finds "needs-you" without the mark.
    */
   async appendInHeldTurns(event: ChatEvent): Promise<ChatEntry> {
     this.#assertPresent();
@@ -660,6 +719,15 @@ class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
       if (!(error instanceof TaskStoreError)) this.#stale = true;
       throw error;
     }
+    const course = courseAfter(this.#course, this.#fold, next, event);
+    if (
+      this.#context.place.scheduled(this.#record)
+      && !course.messaged
+      && finishesWork(this.#fold, next, event, course.stopped)
+    ) {
+      await this.#markFinished(entry.seq);
+    }
+    this.#course = course;
     if (movesStateSeq(this.#fold, next, event)) this.#stateSeq = entry.seq;
     this.#fold = next;
     trackAsked(this.#asked, next, event);
@@ -668,6 +736,15 @@ class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
     this.#announce(before);
     this.hold.notify();
     return entry as ChatEntry;
+  }
+
+  /** A failed write gives only a line on the error output: the entry of `seq` is already in the log. */
+  async #markFinished(seq: number): Promise<void> {
+    try {
+      await this.#writeRecord({ inactive: seq });
+    } catch (error) {
+      this.#context.stderr.write(chatFault(this, error));
+    }
   }
 
   /** As `storeFiles`; the caller holds the turns of the handle. */
@@ -771,6 +848,7 @@ class Live<K extends ChatKind> implements LiveChatBase<K["chat"]> {
     this.#log = opened.log;
     this.#fold = opened.fold;
     this.#stateSeq = opened.stateSeq;
+    this.#course = opened.course;
     this.#asked = opened.asked;
     this.#answers = opened.answers;
     this.#options = opened.options;
@@ -815,7 +893,7 @@ export function createChatRegistry(options: {
    */
   publish?: Publish;
   holdMs?: number;
-  /** Where a fault of the recovery of a chat is reported. */
+  /** Where a fault of the recovery of a chat, or of the mark of a finished scheduled chat, is reported. */
   stderr?: { write(text: string): unknown };
 }): ChatRegistry {
   const { root, host, writes, publish } = options;
@@ -830,7 +908,7 @@ export function createChatRegistry(options: {
       live.hold.close();
       if (handles.get(live.key) === live) handles.delete(live.key);
     };
-    return { context: { root, holdMs, writes, publish, place, forget }, handles };
+    return { context: { root, holdMs, writes, publish, stderr, place, forget }, handles };
   }
 
   const tasks = loadedOf(TASK_PLACE);

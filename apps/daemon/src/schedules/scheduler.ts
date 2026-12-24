@@ -7,6 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { listProjectChats, readSchedules, TaskStoreError } from "@tasma/engine";
 import type { ProjectChatRecord, Schedule } from "@tasma/engine";
 import { chatBusy, DAEMON_NAME, printable } from "@tasma/protocol";
+import { SCHEDULE_CLIENT } from "../chats/registry.js";
 import type { ChatRegistry } from "../chats/registry.js";
 import type { StepChats } from "../chats/start.js";
 import type { Publish } from "../events/feed.js";
@@ -177,7 +178,7 @@ export function createScheduler(options: {
     try {
       const live = await starts.startProject(tag, {
         text: prompt,
-        client: "schedule",
+        client: SCHEDULE_CLIENT,
         ...(agent === undefined ? {} : { agent }),
         ...(picks === undefined ? {} : { options: picks }),
         schedule: { id, name, at: run.at },

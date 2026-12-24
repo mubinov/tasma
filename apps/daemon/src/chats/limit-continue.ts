@@ -7,6 +7,7 @@ import { chatBusy, DAEMON_NAME, isActiveChat, printable } from "@tasma/protocol"
 import type { AnyChatListItem, ChatStatus, Diagnostic, FeedEvent } from "@tasma/protocol";
 import { causeOf } from "../http/failure.js";
 import type { StatedChats } from "./list-routes.js";
+import { CONTINUE_CLIENT } from "./registry.js";
 import type { AnyLiveChat, ChatRegistry } from "./registry.js";
 import type { ChatRunner } from "./runner.js";
 
@@ -144,7 +145,7 @@ export function createLimitContinue(options: {
     if (closed || resetOf(live.fold.status) !== resetsAt || chatBusy(live.fold)) return;
     continued.set(placeOf(item), Date.parse(resetsAt));
     try {
-      await runner.message(live, { text: CONTINUE_TEXT, client: "tasma" });
+      await runner.message(live, { text: CONTINUE_TEXT, client: CONTINUE_CLIENT });
     } catch (error) {
       reportFailure(error);
     }
