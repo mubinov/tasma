@@ -263,7 +263,7 @@ Create a schedule in a project. Prints the number of the schedule.
 - `--times <times>`: the times of each day as `HH:MM`, with commas between them.
 - `--enabled <on|off>`: whether the schedule runs. The default is `on`.
 - `--agent <agent>`: the agent of each run, `claude` or `codex`.
-- `--option <id>=<value>`: an option of the agent, for example `model=opus`. Repeat it for each option. An option needs an agent. A run does not use an option value that the agent does not offer when the run starts.
+- `--option <id>=<value>`: an option of the agent, for example `model=opus`. Repeat it for each option. An option needs an agent. A run does not use an option value that the agent does not offer when the run starts. Tasma refuses the option `mode`, because a scheduled chat always starts in Auto mode.
 
 You can also repeat `--days` and `--times`: the values of all the flags make one list. Do not put a space after a comma.
 

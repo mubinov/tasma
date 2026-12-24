@@ -282,7 +282,11 @@ export type Client = {
   listSchedules(): Promise<Success<Schedule[]>>;
   /** The schedules of one project in file order. A file that cannot be read gives none, and a diagnostic. */
   listProjectSchedules(tag: string): Promise<Success<Schedule[]>>;
-  /** Refused with `option-refused` for an option that the start of a chat refuses. */
+  /**
+   * Refused with `option-refused` for an option that the start of a chat
+   * refuses, and for each option id of `auto` in `AGENT_OPTION_RULES`, with any
+   * value: a chat of a schedule always starts with the `auto` values.
+   */
   createSchedule(tag: string, input: ScheduleInput): Promise<Success<Schedule>>;
   readSchedule(tag: string, id: number): Promise<Success<Schedule>>;
   /** The answer is the schedule after the edit. A change that states `agent` or `options` is refused as a create is. */

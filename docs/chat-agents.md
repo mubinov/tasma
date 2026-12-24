@@ -125,7 +125,7 @@ fi
 - A new Claude Code chat starts in the Auto permission mode, also when your Claude Code settings set `permissions.defaultMode` to `default`, `manual` or `dontAsk`. Two things change this: a mode that you pick in a chat is the start mode of your next chats, except Bypass permissions, and a `permissions.defaultMode` of `acceptEdits`, `plan` or `bypassPermissions` applies while you have not picked a mode. On a model that does not support Auto, Claude Code uses Accept edits.
 - A new Codex chat starts in the permission profile that `default_permissions` of your Codex config selects, when you defined that profile. Else it starts in Auto review: Tasma does not use a built-in profile, for example `:read-only`, or the `sandbox_mode` of your Codex config. Tasma uses the `approval_policy` of your Codex config only in a profile that you defined. A mode that you pick in a chat is the start mode of your next chats, except Full access.
 - A model or an effort that you pick in a chat is the start model or effort of your next chats with that agent. When you pick a model, the Effort picker loads until the agent sends the efforts of the new model. A model with no effort option has no Effort picker.
-- A chat that continues after a stop, for example after a usage limit, an idle stop or a restart of Tasma, continues with the model, the effort and the mode that it had at the stop. Your Claude Code settings and the start values of your next chats do not change it. Tasma does not set plan mode again, and when the agent no longer offers a value, the agent uses its own value. When Claude Code cannot continue in the mode of a chat, for example because your company turned it off, the chat continues in the `permissions.defaultMode` of your Claude Code settings if that mode is available and is not Auto, and in Manual otherwise.
+- A chat that continues after a stop, for example after a usage limit, an idle stop or a restart of Tasma, continues with the model, the effort and the mode that it had at the stop. Your Claude Code settings and the start values of your next chats do not change it. Tasma does not set plan mode again, and when the agent no longer offers a value, the agent uses its own value. When Claude Code cannot continue in the mode of a chat, for example because your company turned it off, the chat continues in the `permissions.defaultMode` of your Claude Code settings if that mode is available and is not Auto, and in Manual otherwise. The mode of a scheduled chat has other rules, at its start and when it continues: see [Schedules](#schedules).
 - For each model, Tasma keeps the efforts that the agent sent the last time a chat used that model. In New chat, the Effort picker shows the efforts of the model that New chat shows, and changes at once when you pick a model. A model that no chat has used yet has no Effort picker in New chat. For a model other than the start model, the effort that New chat shows is your start effort when that model offers it, else the effort of the last chat with that model; the agent can start with another effort. An effort that you pick in New chat applies to the new chat when its model offers it.
 - For each agent, Tasma keeps the list of modes and models that the agent sent at its last new chat. When the app reads this list and it is missing or older than 7 days, Tasma starts the agent in a new empty folder under `~/Library/Caches`, gets the list, stops the agent and removes the folder. For Claude Code, your `SessionStart` hooks run at that start, and Tasma does not save that session, so `claude --resume` does not show it. After a failure, Tasma tries again after 10 minutes at the earliest.
 - For each project, Tasma keeps the list of commands and skills that each agent sent in the last chat of the project. In New chat, `/` at the start of the message shows this list for the selected project and agent. A project shows no commands until a chat of that agent runs in it.
@@ -164,7 +164,15 @@ When a usage limit of Claude or Codex stops a chat, for example the 5-hour limit
 
 ## Schedules
 
-A schedule starts a new project chat with a prompt at the times that you set. The chat has no task. With no agent in the schedule, the chat uses the default agent and the start values of New chat. The options of a schedule apply only to its chats: they do not change the start values of your next chats.
+A schedule starts a new project chat with a prompt at the times that you set. The chat has no task. With no agent in the schedule, the chat uses the default agent. The options of a schedule apply only to its chats: they do not change the start values of your next chats.
+
+A scheduled chat always starts in Auto mode: Auto for Claude Code, and Auto review for Codex. The start mode of New chat and the settings of the agent do not change this. The start values of New chat give only the other options that the schedule does not set, for example the model.
+
+- When Auto is not available, for example because your company turned it off, the chat runs in Manual for Claude Code and in Read-only for Codex. The agent then asks for permissions.
+- A scheduled chat that continues after a stop gets Auto mode, or the mode that you picked in that chat. When the agent does not accept that mode, the chat continues in Manual for Claude Code and in Read-only for Codex. It does not keep the mode that it had at the stop.
+- On a model that does not support Auto, Claude Code uses Accept edits and shows a notice.
+- In Auto, the agent can still ask for a permission. The chat then waits for your answer, and Tasma skips the later runs of the schedule until you answer.
+- A mode that you pick in a scheduled chat applies to that chat, and it becomes the start mode of New chat as in any other chat. The next runs of the schedule still start in Auto mode.
 
 - A run starts up to 1 minute after its time. The times are in the time zone of the Mac.
 - A run occurs only while the Tasma daemon runs and the Mac is awake. The daemon continues after the app quits. After a restart of the Mac, it does not run until you open Tasma or run `tasma`.
@@ -199,7 +207,7 @@ schedules:
     enabled: true
     agent: claude
     options:
-      mode: acceptEdits
+      model: opus
 ```
 
 | Field | Rule |
@@ -211,17 +219,11 @@ schedules:
 | `times` | Required. A list of one or more different times from `"00:00"` to `"23:59"`, each with 2 digits for the hour and 2 for the minute. |
 | `enabled` | Required. `true` or `false`. A schedule with `false` does not run. |
 | `agent` | Optional. `claude` or `codex`. |
-| `options` | Optional, and only with `agent`. At most 16 entries from the name of an option of the agent to a value, for example `mode: acceptEdits`. No name and no value is empty. |
+| `options` | Optional, and only with `agent`. At most 16 entries from the name of an option of the agent to a value, for example `model: opus`. No name and no value is empty. |
 
-The values of `mode` are not the names that the app shows:
-
-| Agent | Values of `mode` |
-|---|---|
-| `claude` | `default` (Manual), `acceptEdits` (Accept edits), `auto` (Auto), `bypassPermissions` (Bypass permissions) |
-| `codex` | `read-only` (Read-only), `workspace-write` (Workspace access), `agent` (Auto review), `agent-full-access` (Full access), `permission-profile:<name>` (a permission profile of your Codex config) |
-
-- **Check the values of `options`.** When the agent does not offer or does not accept a value, for example `mode: manual`, Tasma does not apply it, and the chat runs with the start value of New chat. That mode can have more permissions than you want, for example Bypass permissions when your Claude Code settings select it: see the start mode of each agent in [When the agent runs](#when-the-agent-runs). The run still counts as started.
-- A schedule with the value `plan` of `mode` for `claude`, or of `collaboration_mode` for `codex`, makes no chat: Tasma refuses the start.
+- A `mode` in the options has no effect, because a scheduled chat always starts in Auto mode. `tasma schedule create` and `tasma schedule edit` refuse it. When the file holds a `mode`, remove it before you change the model or the effort in the app: delete it from the file, or run `tasma schedule edit <tag> <n> --clear options`, which removes all options.
+- **Check the values of `options`.** When the agent does not offer or does not accept a value, for example `model: opsu`, Tasma does not apply it, and the chat runs with the start value of New chat. The run still counts as started.
+- A schedule with the value `plan` of `collaboration_mode` for `codex` makes no chat: Tasma refuses the start.
 - Tasma sets `next_schedule_id`, the id of the next new schedule. Do not make it lower.
 - An entry that breaks a rule does not run, and the other entries do. When the file cannot be read, no schedule of the project runs.
 - Tasma sees an edit within 1 minute. A new schedule, a new time and a schedule that you turn on do not run for a time that is already past.

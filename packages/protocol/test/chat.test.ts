@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  AGENT_OPTION_RULES,
   agentActive,
   agentState,
   CHAT_START,
@@ -661,6 +662,16 @@ describe("currentStep", () => {
     ["no step for a task with no workflow", {}, dev, undefined],
   ])("gives %s", (_case, task, workflow, step) => {
     expect(currentStep(task, workflow)).toBe(step);
+  });
+});
+
+describe("AGENT_OPTION_RULES", () => {
+  it.each(Object.entries(AGENT_OPTION_RULES))("gives %s Auto values and values without Auto for the same options, none hidden", (_agent, rules) => {
+    expect(Object.keys(rules.auto)).not.toEqual([]);
+    expect(Object.keys(rules.noAuto)).toEqual(Object.keys(rules.auto));
+    for (const [configId, value] of [...Object.entries(rules.auto), ...Object.entries(rules.noAuto)]) {
+      expect(rules.hidden[configId] ?? []).not.toContain(value);
+    }
   });
 });
 

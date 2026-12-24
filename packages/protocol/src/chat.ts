@@ -278,15 +278,36 @@ export type ChatSeenInput = { seq: number; client: string };
 
 type OptionValues = Readonly<Record<string, readonly string[]>>;
 
+type AgentOptionRules = {
+  hidden: OptionValues;
+  unsaved: OptionValues;
+  auto: Readonly<Record<string, string>>;
+  noAuto: Readonly<Record<string, string>>;
+};
+
 /**
  * The config option values of each agent that a pick treats apart, by option
  * id. A `hidden` value is not offered, and a pick of it is refused. An
  * `unsaved` value applies to its chat but never becomes the default of the
  * agent for new chats.
+ *
+ * `auto` holds the values that make the agent decide about permissions without
+ * a person. `noAuto` holds the values for a session that takes no `auto`
+ * value, for the same option ids: with them the agent asks.
  */
-export const AGENT_OPTION_RULES: Readonly<Record<ChatAgent, { hidden: OptionValues; unsaved: OptionValues }>> = {
-  claude: { hidden: { mode: ["plan"] }, unsaved: { mode: ["plan", "bypassPermissions"] } },
-  codex: { hidden: { collaboration_mode: ["plan"] }, unsaved: { mode: ["agent-full-access"], collaboration_mode: ["plan"] } },
+export const AGENT_OPTION_RULES: Readonly<Record<ChatAgent, AgentOptionRules>> = {
+  claude: {
+    hidden: { mode: ["plan"] },
+    unsaved: { mode: ["plan", "bypassPermissions"] },
+    auto: { mode: "auto" },
+    noAuto: { mode: "default" },
+  },
+  codex: {
+    hidden: { collaboration_mode: ["plan"] },
+    unsaved: { mode: ["agent-full-access"], collaboration_mode: ["plan"] },
+    auto: { mode: "agent" },
+    noAuto: { mode: "read-only" },
+  },
 };
 
 export function isChatAgent(name: string): name is ChatAgent {

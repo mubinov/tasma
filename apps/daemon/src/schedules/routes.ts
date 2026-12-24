@@ -9,7 +9,7 @@ import {
   readSchedules,
   updateSchedule,
 } from "@tasma/engine";
-import { DAEMON_NAME, isChatAgent, printable, routes } from "@tasma/protocol";
+import { AGENT_OPTION_RULES, DAEMON_NAME, isChatAgent, printable, routes } from "@tasma/protocol";
 import type { Diagnostic, Schedule, ScheduleInput, ScheduleReceipt, Success } from "@tasma/protocol";
 import { hiddenOption, isRecord } from "../chats/options.js";
 import type { Publish } from "../events/feed.js";
@@ -25,12 +25,18 @@ function isTexts(values: Record<string, unknown>): values is Record<string, stri
 }
 
 /**
- * Refuses an option that the start of a chat refuses. An agent or options of a
+ * Refuses an option that the Auto values of the agent replace at each run, and
+ * an option that the start of a chat refuses. An agent or options of a
  * wrong shape pass: the engine refuses them.
  */
 function checkOptions({ agent, options }: Record<string, unknown>): void {
   if (typeof agent !== "string" || !isChatAgent(agent)) return;
   if (!isRecord(options) || !isTexts(options)) return;
+  const replaced = Object.keys(AGENT_OPTION_RULES[agent].auto).find((configId) => Object.hasOwn(options, configId));
+  if (replaced !== undefined) {
+    const message = `a schedule cannot set "${replaced}": its chats always start in the Auto mode of the agent`;
+    throw new DaemonError("option-refused", message);
+  }
   const refusal = hiddenOption(agent, options);
   if (refusal !== undefined) throw new DaemonError("option-refused", refusal);
 }

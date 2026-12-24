@@ -32,12 +32,16 @@ const PLAIN: ScheduleInput = {
 const VOYAGE: ScheduleInput = {
   ...PLAIN,
   agent: "claude",
-  options: { model: "opus", mode: "auto" },
+  options: { model: "opus", effort: "high" },
 };
 
 /** An agent and an option that the start of a chat refuses for that agent. */
-const REFUSED = { agent: "claude", options: { mode: "plan" } } as const;
-const REFUSED_MESSAGE = 'the agent claude offers no value "plan" for "mode"';
+const REFUSED = { agent: "codex", options: { collaboration_mode: "plan" } } as const;
+const REFUSED_MESSAGE = 'the agent codex offers no value "plan" for "collaboration_mode"';
+const MODE_MESSAGE = 'a schedule cannot set "mode": its chats always start in the Auto mode of the agent';
+
+/** An agent and a mode, as a hand edit of the file can hold them. */
+const WITH_MODE = { agent: "claude", options: { mode: "acceptEdits" } } as const;
 
 const BROKEN = "schedules: [\n";
 
@@ -236,6 +240,22 @@ describe("POST /projects/{project}/schedules", () => {
     });
     expect(existsSync(schedulesFile(root))).toBe(false);
   });
+
+  it.each([
+    ["claude", { mode: "default" }],
+    ["claude", { mode: "auto", model: "opus" }],
+    ["claude", { mode: "plan" }],
+    ["codex", { mode: "agent" }],
+    ["codex", { collaboration_mode: "plan", mode: "read-only" }],
+  ])("refuses a mode for %s: %j, and writes no file", async (agent, options) => {
+    const { root, server } = await saga();
+
+    const response = await send(server, "POST", "/projects/SAGA/schedules", { ...WATCH, agent, options });
+
+    expect(response.status).toBe(422);
+    await expect(failure(response)).resolves.toMatchObject({ kind: "daemon", code: "option-refused", message: MODE_MESSAGE });
+    expect(existsSync(schedulesFile(root))).toBe(false);
+  });
 });
 
 describe("PATCH /projects/{project}/schedules/{schedule}", () => {
@@ -294,16 +314,14 @@ describe("PATCH /projects/{project}/schedules/{schedule}", () => {
   });
 
   it.each<[string, object, object, string]>([
-    ["for the stored agent", VOYAGE, { options: { mode: "plan" } }, REFUSED_MESSAGE],
-    [
-      "for the agent after the edit",
-      VOYAGE,
-      { agent: "codex", options: { collaboration_mode: "plan" } },
-      'the agent codex offers no value "plan" for "collaboration_mode"',
-    ],
-    ["that the file holds and the change states again", { ...WATCH, ...REFUSED }, { options: { mode: "plan" } }, REFUSED_MESSAGE],
-    ["that the file holds and a change of the agent keeps", { ...WATCH, ...REFUSED }, { agent: "claude" }, REFUSED_MESSAGE],
-  ])("refuses an option that the start refuses %s, and leaves the file unchanged", async (_description, input, change, message) => {
+    ["for the stored agent", { ...WATCH, agent: "codex" }, { options: REFUSED.options }, REFUSED_MESSAGE],
+    ["for the agent after the edit", VOYAGE, REFUSED, REFUSED_MESSAGE],
+    ["that the file holds and the change states again", { ...WATCH, ...REFUSED }, { options: REFUSED.options }, REFUSED_MESSAGE],
+    ["that the file holds and a change of the agent keeps", { ...WATCH, ...REFUSED }, { agent: "codex" }, REFUSED_MESSAGE],
+    ["as a mode for claude", VOYAGE, { options: { mode: "auto" } }, MODE_MESSAGE],
+    ["as a mode for codex", VOYAGE, { agent: "codex", options: { mode: "agent" } }, MODE_MESSAGE],
+    ["as a mode that the file holds and the agent keeps", { ...WATCH, ...WITH_MODE }, { agent: "claude" }, MODE_MESSAGE],
+  ])("refuses an option %s, and leaves the file unchanged", async (_description, input, change, message) => {
     const { root, server } = await saga(input);
     const before = await readFile(schedulesFile(root), "utf8");
 
@@ -314,13 +332,16 @@ describe("PATCH /projects/{project}/schedules/{schedule}", () => {
     await expect(readFile(schedulesFile(root), "utf8")).resolves.toBe(before);
   });
 
-  it("turns off a schedule whose file holds an option that the start refuses", async () => {
-    const { server } = await saga({ ...WATCH, ...REFUSED });
+  it.each<[string, object]>([
+    ["an option that the start refuses", REFUSED],
+    ["a mode", WITH_MODE],
+  ])("renames and turns off a schedule whose file holds %s", async (_description, held) => {
+    const { server } = await saga({ ...WATCH, ...held });
 
-    const response = await send(server, "PATCH", "/projects/SAGA/schedules/1", { enabled: false });
+    const response = await send(server, "PATCH", "/projects/SAGA/schedules/1", { name: "Trip", enabled: false });
 
     expect(response.status).toBe(200);
-    await expect(stored(server)).resolves.toEqual({ tag: "SAGA", id: 1, ...WATCH, ...REFUSED, enabled: false });
+    await expect(stored(server)).resolves.toEqual({ tag: "SAGA", id: 1, ...WATCH, ...held, name: "Trip", enabled: false });
   });
 });
 

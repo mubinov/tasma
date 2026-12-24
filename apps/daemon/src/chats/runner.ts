@@ -18,7 +18,7 @@ import type {
   AgentOptionsStore,
   TaskStoreErrorCode,
 } from "@tasma/engine";
-import { chatBusy } from "@tasma/protocol";
+import { AGENT_OPTION_RULES, chatBusy } from "@tasma/protocol";
 import type {
   AcpObject,
   AgentFallback,
@@ -166,9 +166,11 @@ export type ChatRunner = {
    * Each entry of `options` waits for the session as a pick does, and applies
    * before the first prompt; no caller waits for it, so a fault of it is a
    * line on stderr. A hidden value in `options` is an `option-refused` refusal.
-   * With `schedule`, the chat states it, and the options are no picks: the
-   * record of the chat has them from its creation, so each new session of the
-   * chat gets them, and they do not become the defaults of the agent.
+   * With `schedule`, the chat states it, and the `auto` values of the agent
+   * replace the options of the same ids, before the check for a hidden value.
+   * These options are no picks: the record of the chat has them from its
+   * creation, so each session of the chat gets them, and they do not become the
+   * defaults of the agent.
    */
   startProjectChat(input: {
     tag: string;
@@ -1326,6 +1328,10 @@ export function createChatRunner(options: {
    * ended. Gives the answers of the waiting picks that it applied; a waiting
    * pick that it did not reach stays in `run.waiting`, for the end of the run.
    * A pick of the chat that a new session does not offer gives a line on stderr.
+   *
+   * In a chat of a schedule, the `noAuto` values of the agent replace the
+   * defaults and the logged values of the same options. The log can hold a mode
+   * that no person picked, as it holds the options that a session opened with.
    */
   async function applyOptions(run: Run, { session, created, logged }: OpenedSession): Promise<PickAnswer[]> {
     if (run.quiet) return [];
@@ -1340,9 +1346,11 @@ export function createChatRunner(options: {
     if (run.options.length > 0) await append(run, optionsEvent(run.options));
     const defaults = created && run.options.length > 0 ? await files.defaultsOf(agent, run.options) : {};
     const chosen = live.chat.options ?? {};
+    const scheduled = isProjectChat(live) && live.chat.schedule !== undefined;
+    const noAuto = scheduled ? AGENT_OPTION_RULES[agent].noAuto : {};
     const plan = applyPlan(agent, run.options, {
-      defaults,
-      logged: resumedValues(agent, run.options, logged),
+      defaults: { ...defaults, ...noAuto },
+      logged: { ...resumedValues(agent, run.options, logged), ...noAuto },
       chosen,
       waiting: run.waiting,
     });
@@ -1855,13 +1863,14 @@ export function createChatRunner(options: {
     },
 
     async startProjectChat({ tag, title, agent, text, client, options: picks, files: attached, schedule }) {
-      const refusal = hiddenOption(agent, picks ?? {});
+      const options = schedule === undefined ? picks : { ...picks, ...AGENT_OPTION_RULES[agent].auto };
+      const refusal = hiddenOption(agent, options ?? {});
       if (refusal !== undefined) throw new ChatStartRefusal("option-refused", refusal);
       const { adapter, path } = await startSetup(tag, agent);
       const launch = await launchOf(adapter);
       const live = await chats.createProjectChat(
         tag,
-        { title, agent, folder: path, ...(schedule === undefined ? {} : { schedule, options: picks }) },
+        { title, agent, folder: path, ...(schedule === undefined ? {} : { schedule, options }) },
         { text, client, files: attached },
       );
       await launchCreated(live, adapter, launch, path, projectIdleMs, schedule === undefined ? picks : undefined);
