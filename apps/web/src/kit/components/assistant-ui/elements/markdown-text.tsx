@@ -21,7 +21,7 @@ import { cn } from "@kit/lib/utils";
 // tasma-edit: agent text follows the depth limit, link, image and line break rules of a task body
 import { MarkdownLink } from "../../../../components/markdown";
 import { markdownUrl, rehypeFileLinks, rehypeLinkText, remarkDepthLimit, remarkImagesAsLinks, remarkSoftBreaks } from "../../../../lib/markdown";
-import { useChatFolder } from "../../../../lib/use-chat-folder";
+import { useChatFolder, useChatTag } from "../../../../lib/use-chat-folder";
 // tasma-edit end
 // tasma-edit: fenced code in chat messages is highlighted by Shiki, loaded on first use
 import { ChatCode } from "../../../../components/chat-code";
@@ -61,8 +61,9 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({
       ...memoizeMarkdownComponents(stableComponents),
     };
   }, [stableComponents]);
-  // tasma-edit: agent text resolves a file link against the folder of its chat
+  // tasma-edit: agent text resolves a file link against the folder of its chat, and the link knows the project
   const folder = useChatFolder();
+  const tag = useChatTag();
   // tasma-edit end
 
   return (
@@ -70,7 +71,7 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({
       // tasma-edit: agent text follows the depth limit, link, image and line break rules of a task body; the link reads its node, which a memoized component does not get
       remarkPlugins={[remarkDepthLimit, remarkGfm, remarkImagesAsLinks, remarkSoftBreaks]}
       className="aui-md"
-      rehypePlugins={[rehypeLinkText, [rehypeFileLinks, { folder }]]}
+      rehypePlugins={[rehypeLinkText, [rehypeFileLinks, { folder, tag }]]}
       urlTransform={markdownUrl}
       components={{ ...markdownComponents, a: MarkdownLink }}
       // tasma-edit end

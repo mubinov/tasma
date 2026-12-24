@@ -298,26 +298,30 @@ function removeBidiOverrides(node: HastContent): void {
   }
 }
 
-export type FileLinksOptions = { folder: string | undefined };
+export type FileLinksOptions = {
+  folder: string | undefined;
+  /** The tag of the project of the text. */
+  tag?: string | undefined;
+};
 
 /**
  * Gives each file link the absolute path of its file in `dataPath`, against
- * `folder` for a relative path. It reads the href as the parser gives it,
- * before `urlTransform`.
+ * `folder` for a relative path, and `tag` in `dataTag`. It reads the href as
+ * the parser gives it, before `urlTransform`.
  */
-export function rehypeFileLinks({ folder }: FileLinksOptions): (tree: { children: HastContent[] }) => void {
+export function rehypeFileLinks({ folder, tag }: FileLinksOptions): (tree: { children: HastContent[] }) => void {
   return (tree) => {
-    withFilePaths(tree.children, folder);
+    withFilePaths(tree.children, folder, tag);
   };
 }
 
-function withFilePaths(nodes: HastContent[], folder: string | undefined): void {
+function withFilePaths(nodes: HastContent[], folder: string | undefined, tag: string | undefined): void {
   for (const node of nodes) {
     if (node.type !== "element") {
       continue;
     }
     if (node.tagName !== "a") {
-      withFilePaths(node.children, folder);
+      withFilePaths(node.children, folder, tag);
       continue;
     }
     const { href } = node.properties;
@@ -325,6 +329,7 @@ function withFilePaths(nodes: HastContent[], folder: string | undefined): void {
     const path = link?.kind === "file" ? fileLinkPath(link.path, folder) : undefined;
     if (path !== undefined) {
       node.properties.dataPath = path;
+      node.properties.dataTag = tag;
     }
   }
 }

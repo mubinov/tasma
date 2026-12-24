@@ -71,6 +71,8 @@ export const daemonKeys = {
   // read a stored file again, and a reset of the feed does.
   attachmentPresence: (path: string) => [...daemonKeys.all, "attachment", "presence", path] as const,
   attachmentText: (path: string) => [...daemonKeys.all, "attachment", "text", path] as const,
+  // Not under a project, for the same reason.
+  projectFile: (tag: string, path: string) => [...daemonKeys.all, "project-file", tag, path] as const,
 };
 
 /** The key of the record read of a chat: under its task, or under its project when it has no task. */
@@ -126,6 +128,36 @@ export function filesQuery(client: Client, tag: string) {
   return queryOptions({
     queryKey: daemonKeys.files(tag),
     queryFn: () => client.listProjectFiles(tag),
+  });
+}
+
+export type ProjectFileRead = {
+  /** The text of the last good read. */
+  file: { text: string; version: string } | undefined;
+  /** Why the last read gave no text. */
+  failure: Failure["code"] | "no-answer" | undefined;
+};
+
+/**
+ * A failed read is an answer, not an error: the query keeps the last text
+ * beside the failure, and an equal failure gives an equal result.
+ */
+export function projectFileQuery(client: Client, tag: string, path: string) {
+  const queryKey = daemonKeys.projectFile(tag, path);
+
+  return queryOptions({
+    queryKey,
+    queryFn: async ({ client: queryClient }): Promise<ProjectFileRead> => {
+      const last = queryClient.getQueryData<ProjectFileRead>(queryKey)?.file;
+
+      try {
+        const { data } = await client.readProjectFile(tag, path, last?.version);
+        return { file: data.changed ? { text: data.text, version: data.version } : last, failure: undefined };
+      } catch (error) {
+        return { file: last, failure: error instanceof ProtocolError ? error.failure.code : "no-answer" };
+      }
+    },
+    staleTime: 0,
   });
 }
 

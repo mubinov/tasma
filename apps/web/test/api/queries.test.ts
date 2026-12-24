@@ -23,6 +23,7 @@ import {
   chatRecordKey,
   daemonKeys,
   healthQuery,
+  projectFileQuery,
   projectQuery,
   projectsQuery,
   readUpdate,
@@ -37,6 +38,7 @@ import {
   workflowReadQuery,
   workflowsQuery,
 } from "../../src/api/queries";
+import { filePath, fileRefusal, fileReply, unchangedReply } from "../file-daemon";
 import { refusalReply, setupStatus, startOf, stubTransport, successReply, userConfig } from "../helpers";
 
 const HEALTH = { name: "tasma-daemon", version: "0.0.0" };
@@ -530,6 +532,62 @@ describe("workflowReadQuery", () => {
 
   it("throws a transport fault", async () => {
     await expect(read(() => Promise.reject(new Error("connection refused")), "dev")).rejects.toBeInstanceOf(TransportError);
+  });
+});
+
+describe("projectFileQuery", () => {
+  const PATH = "/repos/saga/cart.ts";
+
+  function setUp() {
+    const stub = stubTransport({ [filePath(PATH)]: fileReply("one", "1") });
+    const queryClient = createAppQueryClient();
+    const query = projectFileQuery(createClient(stub.transport), "SAGA", PATH);
+    return { stub, queryClient, query, read: () => queryClient.query(query) };
+  }
+
+  it("gives the text, and sends its version with the next read", async () => {
+    const { stub, read } = setUp();
+    expect(await read()).toEqual({ file: { text: "one", version: "1" }, failure: undefined });
+
+    stub.replies[filePath(PATH, "1")] = fileReply("two", "2");
+    expect(await read()).toEqual({ file: { text: "two", version: "2" }, failure: undefined });
+    expect(stub.paths).toEqual([filePath(PATH), filePath(PATH, "1")]);
+  });
+
+  it("keeps the same result for a file that did not change", async () => {
+    const { stub, read, queryClient, query } = setUp();
+    await read();
+    const before = queryClient.getQueryData(query.queryKey);
+    stub.replies[filePath(PATH, "1")] = unchangedReply("1");
+    await read();
+
+    expect(queryClient.getQueryData(query.queryKey)).toBe(before);
+  });
+
+  it("keeps the last text after a failure, until a good read", async () => {
+    const { stub, read } = setUp();
+    await read();
+    stub.replies[filePath(PATH, "1")] = fileRefusal("file-not-found");
+    expect(await read()).toEqual({ file: { text: "one", version: "1" }, failure: "file-not-found" });
+
+    stub.replies[filePath(PATH, "1")] = unchangedReply("1");
+    expect(await read()).toEqual({ file: { text: "one", version: "1" }, failure: undefined });
+  });
+
+  it("gives a failure with no text when there was no good read", async () => {
+    const { stub, read } = setUp();
+    stub.replies[filePath(PATH)] = fileRefusal("file-not-text");
+    expect(await read()).toEqual({ file: undefined, failure: "file-not-text" });
+
+    stub.replies[filePath(PATH)] = Promise.reject(new Error("connection refused"));
+    expect(await read()).toEqual({ file: undefined, failure: "no-answer" });
+  });
+
+  it("has a key that a change of a project or a task does not reach", () => {
+    const { query } = setUp();
+
+    expect(query.queryKey[0]).toBe(daemonKeys.all[0]);
+    expect(query.queryKey.slice(0, 2)).not.toEqual(daemonKeys.projects());
   });
 });
 

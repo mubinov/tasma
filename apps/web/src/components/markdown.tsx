@@ -1,3 +1,4 @@
+import { useRouter } from "@tanstack/react-router";
 import { useId, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { normalizeUri } from "micromark-util-sanitize-uri";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
@@ -6,6 +7,7 @@ import { appAvailable } from "../api/app";
 import { fileUrl, openFileLink } from "../lib/file-link";
 import { WarningIcon } from "../lib/icons";
 import { linkKind } from "../lib/link-kind";
+import { useMainChat } from "../lib/main-chat";
 import {
   hiddenHost,
   markdownUrl,
@@ -21,6 +23,7 @@ import {
   showsUrl,
   type TaskHeadingsOptions,
 } from "../lib/markdown";
+import { openFileInPanel } from "../lib/open-file-in-panel";
 import { reopenNotice } from "../store/notices";
 import { LinkContextMenu, TaskLink, type MenuTarget } from "./link-menu";
 import { MermaidDiagram } from "./mermaid-diagram";
@@ -65,13 +68,19 @@ function MarkdownHeading({ node, children }: ChildrenProps & ExtraProps): ReactN
   return <Tag data-level={depth} className={headingClass(depth)}>{children}</Tag>;
 }
 
-type FileTarget = { path: string; line: number | undefined };
+type LinkedFile = { path: string; line: number | undefined };
+
+type FileLinkProps = ComponentProps<"a"> & {
+  file: LinkedFile;
+  /** Opens the file. By default, in the editor. */
+  open?: () => void;
+};
 
 /**
- * Opens the file through the app, with no navigation. `onClick` is the handler of the tooltip and the menu trigger;
- * a click it prevents opens nothing.
+ * Opens the file with no navigation. `onClick` is the handler of the tooltip and the menu trigger; a click it prevents
+ * opens nothing.
  */
-function FileLink({ file, onClick, ...props }: ComponentProps<"a"> & { file: FileTarget }): ReactNode {
+function FileLink({ file, open, onClick, ...props }: FileLinkProps): ReactNode {
   return (
     <a
       {...props}
@@ -82,14 +91,42 @@ function FileLink({ file, onClick, ...props }: ComponentProps<"a"> & { file: Fil
           return;
         }
         event.preventDefault();
-        void openFileLink(file.path, file.line, reopenNotice);
+        if (open === undefined) {
+          void openFileLink(file.path, file.line, reopenNotice);
+        } else {
+          open();
+        }
       }}
     />
   );
 }
 
+/** A file link of a text that names its project. With a main chat, it opens the file in the side panel. */
+function ProjectFileLink({ tag, file, ...props }: Omit<FileLinkProps, "open"> & { tag: string }): ReactNode {
+  const main = useMainChat();
+  const { context } = useRouter().options;
+  const { path, line } = file;
+  if (main === undefined) {
+    return <FileLink {...props} file={file} />;
+  }
+  return (
+    <FileLink
+      {...props}
+      file={file}
+      open={() => {
+        void openFileInPanel(context, main, { kind: "file", tag, path, line });
+      }}
+    />
+  );
+}
+
+/** Shows `children` with a main chat, and `text` with none. */
+function WithMainChat({ text, children }: ChildrenProps & { text: ReactNode }): ReactNode {
+  return useMainChat() === undefined ? text : children;
+}
+
 /** What the tooltip and the description show: the href, or for a file link its absolute path. */
-function linkTarget(href: string, file: FileTarget | undefined): { shown: string; described: string } {
+function linkTarget(href: string, file: LinkedFile | undefined): { shown: string; described: string } {
   if (file === undefined) {
     return { shown: href, described: href };
   }
@@ -119,10 +156,14 @@ export function MarkdownLink(
   // The target that the text of the link hides.
   let hidden: string | undefined;
   let target: MenuTarget;
+  let tag: string | undefined;
   if (link.kind === "file") {
     // rehypeFileLinks sets no path when the text has no folder for a relative link.
     const path = node?.properties.dataPath;
-    if (typeof path !== "string" || !appAvailable()) {
+    const dataTag = node?.properties.dataTag;
+    tag = typeof dataTag === "string" ? dataTag : undefined;
+    // Only the app opens an editor. The side panel needs no app.
+    if (typeof path !== "string" || (tag === undefined && !appAvailable())) {
       return children;
     }
     target = { kind: "file", path, line: link.line };
@@ -158,11 +199,13 @@ export function MarkdownLink(
   if (target.kind === "task") {
     anchor = <TaskLink {...linkProps} task={target.id}>{content}</TaskLink>;
   } else if (target.kind === "file") {
-    anchor = <FileLink {...linkProps} file={target}>{content}</FileLink>;
+    anchor = tag === undefined
+      ? <FileLink {...linkProps} file={target}>{content}</FileLink>
+      : <ProjectFileLink {...linkProps} tag={tag} file={target}>{content}</ProjectFileLink>;
   } else {
     anchor = <a {...linkProps} href={href} target="_blank" rel="noreferrer">{content}</a>;
   }
-  return (
+  const shownLink = (
     // The isolates keep a bidi control in the text around the link, or in the link text, from reordering the link
     // and its mark. `dir` on the `<a>` gives it `unicode-bidi: isolate`. They hold because rehypeLinkText removes
     // every PDI from the link text.
@@ -182,6 +225,9 @@ export function MarkdownLink(
       )}
     </bdi>
   );
+  return file === undefined || appAvailable()
+    ? shownLink
+    : <WithMainChat text={children}>{shownLink}</WithMainChat>;
 }
 
 function CodeBlock({ node, children, diagrams }: ChildrenProps & ExtraProps & { diagrams: boolean }): ReactNode {

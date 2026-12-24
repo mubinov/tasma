@@ -1,9 +1,11 @@
 import { chatPlaceText, type ChatPlace } from "../api/queries";
 
+/** `path` is absolute. */
+export type FileTarget = { kind: "file"; tag: string; path: string; line?: number };
+
 /** What a tab of the side panel shows. */
 export type PanelTarget
-  /** `path` is absolute. */
-  = | { kind: "file"; tag: string; path: string; line?: number }
+  = | FileTarget
   /** `path` is the file to show first. */
     | { kind: "changes"; chat: ChatPlace; path?: string }
     | { kind: "task"; task: string }

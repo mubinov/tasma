@@ -775,6 +775,17 @@ describe("the path of a file link", () => {
 
     expect(span.properties.dataPath).toBeUndefined();
   });
+
+  it.each([
+    { href: "docs/a.md", tag: "SAGA", expected: "SAGA" },
+    { href: "docs/a.md", tag: undefined, expected: undefined },
+    { href: "https://example.com/a", tag: "SAGA", expected: undefined },
+  ])("comes with the tag $expected for $href and the tag $tag", ({ href, tag, expected }) => {
+    const link: HastElement = { type: "element", tagName: "a", properties: { href }, children: [] };
+    rehypeFileLinks({ folder: "/work/saga", tag })({ children: [link] });
+
+    expect(link.properties.dataTag).toBe(expected);
+  });
 });
 
 describe("withMetadataBlock", () => {

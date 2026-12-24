@@ -162,7 +162,7 @@ describe("chatThreadMessage", () => {
         { type: "data-question", data: question },
       ],
       status: { type: "complete", reason: "stop" },
-      metadata: { custom: { folder: FOLDER } },
+      metadata: { custom: { folder: FOLDER, tag: PLACE.tag } },
     });
   });
 
@@ -172,10 +172,11 @@ describe("chatThreadMessage", () => {
     expect(content).toEqual([{ type: "data-notice", data: { notice: FALLBACK, agent: "codex" } }]);
   });
 
-  it("gives an assistant message the folder of its chat, and a user message no metadata", () => {
+  it("gives an assistant message the folder and the tag of its chat, and a user message no metadata", () => {
     const user = chatThreadMessage({ role: "user", id: "u1", seq: 1, at: AT, text: "Run the tests." }, FOLDER, AGENT, PLACE);
 
-    expect(chatThreadMessage(agentMessage([]), FOLDER, AGENT, PLACE).metadata).toEqual({ custom: { folder: FOLDER } });
+    expect(chatThreadMessage(agentMessage([]), FOLDER, AGENT, PLACE).metadata)
+      .toEqual({ custom: { folder: FOLDER, tag: PLACE.tag } });
     expect(user).not.toHaveProperty("metadata");
   });
 
@@ -233,11 +234,12 @@ describe("chatThreadMessage", () => {
     expect(chatThreadMessage(view.messages[1]!, FOLDER, AGENT, PLACE).metadata).toEqual({
       custom: {
         folder: FOLDER,
+        tag: PLACE.tag,
         activity: { tools: { count: 1, title: "pnpm test", startedAt: atSeq(2) }, lastAt: atSeq(2), reasoning: false },
       },
     });
     expect(chatThreadMessage(ended.messages[1]!, FOLDER, AGENT, PLACE).metadata)
-      .toEqual({ custom: { folder: FOLDER } });
+      .toEqual({ custom: { folder: FOLDER, tag: PLACE.tag } });
   });
 
   it("gives a tool part its id, its name, its input and the tool with the folder", () => {

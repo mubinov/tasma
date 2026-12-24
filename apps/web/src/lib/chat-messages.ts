@@ -27,6 +27,7 @@ import type {
   ChatToolContent,
   ChatView,
 } from "./chat-fold";
+import { pathIn } from "./path-in";
 
 /** What a tool part carries to the views of the panel. */
 export type ChatToolArtifact = { tool: ChatTool; folder: string };
@@ -48,9 +49,11 @@ type MessageStatus = NonNullable<ThreadMessageLike["status"]>;
 type ThreadPart = Exclude<ThreadMessageLike["content"], string>[number];
 
 /** The `metadata.custom` of an agent message in the thread. */
-type ThreadMessageCustom = {
+export type ThreadMessageCustom = {
   /** The agent text resolves a relative file link against it. */
   folder: string;
+  /** The tag of the project of the chat. */
+  tag: string;
   /** Only while the message runs. */
   activity?: ChatActivity;
 };
@@ -232,7 +235,11 @@ export function chatThreadMessage(
     content: message.parts.map((part) => threadPart(part, folder, agent)),
     status: messageStatus(message),
     metadata: {
-      custom: { folder, ...(message.running ? { activity: chatActivity(message) } : {}) } satisfies ThreadMessageCustom,
+      custom: {
+        folder,
+        tag: place.tag,
+        ...(message.running ? { activity: chatActivity(message) } : {}),
+      } satisfies ThreadMessageCustom,
     },
   };
 }
@@ -697,11 +704,6 @@ function foldRun(run: readonly ChatDiffLine[], head: number, tail: number, words
     { line: { kind: run[0]!.kind, text: `⋯ ${String(hidden)} ${words}` }, count: hidden },
     ...rows(run.slice(run.length - tail)),
   ];
-}
-
-function pathIn(path: string, folder: string): string {
-  const base = folder.endsWith("/") ? folder : `${folder}/`;
-  return path.startsWith(base) && path.length > base.length ? path.slice(base.length) : path;
 }
 
 /** The lines of a text, with no empty line after a final line end. */
