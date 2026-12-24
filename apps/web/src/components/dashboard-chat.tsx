@@ -11,7 +11,6 @@ import {
   usePendingTaskWrites,
 } from "../api/mutations";
 import {
-  chatItemQuery,
   chatListQuery,
   projectQuery,
   taskChatsQuery,
@@ -24,7 +23,7 @@ import {
 import { applyPending, tagOf, type TaskWrite } from "../lib/board";
 import type { ChatUsage } from "../lib/chat-fold";
 import { chatKey, chatListItems, markableChat, sameChat, type OpenChat } from "../lib/chat-list-announcements";
-import { chatAgentName, isChatMissing } from "../lib/chat-messages";
+import { chatLine } from "../lib/chat-messages";
 import type { FinalFocus } from "../lib/final-focus";
 import { CHAT_HEADING_MARK, focusInView } from "../lib/focus-in-view";
 import {
@@ -38,14 +37,17 @@ import {
 } from "../lib/icons";
 import { statusMoveWrites } from "../lib/order";
 import { pastRunTime } from "../lib/schedule-text";
+import { targetTitle } from "../lib/side-panel-targets";
 import { actionStep, STEP_ACTION_MARK, stepAction, stepMove, type StepMove } from "../lib/step-action";
 import { applyPendingFrontmatter } from "../lib/task-properties";
+import { useChatItem } from "../lib/use-chat-item";
 import { useChatStart } from "../lib/use-chat-start";
 import { useFocusLost } from "../lib/use-focus-lost";
 import { useMinute } from "../lib/use-minute";
 import { usePendingFocus } from "../lib/use-pending-focus";
 import { stepMoveFailure } from "../lib/write-failure";
 import { useNoticeStore } from "../store/notices";
+import { secondChatOf, useSidePanel } from "../store/side-panel";
 import { MarkInactiveItem, RenameItem, type RenamedChat } from "./chat-list-item";
 import { ChatBody, HeaderStateMark } from "./chat-panel";
 import { ChatsLink } from "./chats-link";
@@ -209,12 +211,6 @@ type ChatSideProps = Pick<DashboardChatProps, "listBeside" | "headingRef" | "sho
   listed: AnyChatListItem | undefined;
 };
 
-function chatLine(item: AnyChatListItem): string {
-  const agent = chatAgentName(item.agent);
-
-  return "task" in item ? [agent, item.step, `Chat ${String(item.chat)}`].join(" · ") : agent;
-}
-
 /** Its own component, so the header does not render again each minute. */
 function ScheduleMark({ schedule }: { schedule: ProjectChatSchedule }): ReactNode {
   const now = useMinute();
@@ -228,14 +224,11 @@ function ScheduleMark({ schedule }: { schedule: ProjectChatSchedule }): ReactNod
 }
 
 function ChatSide({ open, listed, listBeside, headingRef, showPanel, onBack, onRename }: ChatSideProps): ReactNode {
-  const { client } = route.useRouteContext();
   const { task, chat } = open;
   const tag = open.task === undefined ? open.tag : tagOf(open.task);
-  const read = useQuery({ ...chatItemQuery(client, tag, task, chat), enabled: listed === undefined });
-  const missing = isChatMissing(read.error);
-  const found = listed ?? (missing ? undefined : read.data?.data);
-  // Kept while the item is read again, so the header does not lose its lines.
-  const [lastFound, setLastFound] = useState(found);
+  const place: ChatPlace = { tag, task, chat };
+  const item = useChatItem(place, listed);
+  const secondShown = secondChatOf(useSidePanel(place)) !== undefined;
   const headingId = useId();
   const pendingFocus = usePendingFocus();
   // The menu can go away in a render of `TaskChatMenu` alone, and a pending focus runs only in a commit of this one.
@@ -256,12 +249,6 @@ function ChatSide({ open, listed, listBeside, headingRef, showPanel, onBack, onR
   const busy = shownLog?.busy ?? null;
   const usage = shownLog?.usage ?? null;
 
-  if (found !== undefined && found !== lastFound) {
-    setLastFound(found);
-  }
-
-  const item = found ?? (missing || lastFound === undefined || !sameChat(lastFound, open) ? undefined : lastFound);
-  const place: ChatPlace = { tag, task, chat };
   const marking = usePendingChatInactive(place);
   const markable = item !== undefined && markableChat(item) && !marking;
 
@@ -348,6 +335,7 @@ function ChatSide({ open, listed, listBeside, headingRef, showPanel, onBack, onR
             : { key: openKey, busy: next.busy, threadShown: next.threadShown, usage: next.usage });
         }}
         lineClassName={CHAT_COLUMN_CLASS}
+        name={secondShown ? targetTitle({ kind: "chat", chat: place }) : undefined}
       />
       {restartAsk !== null && (
         <ChatRestartDialog

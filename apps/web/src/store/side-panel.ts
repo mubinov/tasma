@@ -156,6 +156,13 @@ export function useSidePanel(main: ChatPlace | undefined): SidePanelState | unde
   return useSidePanelStore(({ panels }) => (main === undefined ? undefined : panels.get(chatPlaceText(main))));
 }
 
+/** The chat of the active tab of an open panel, which is live beside the main chat. */
+export function secondChatOf(panel: SidePanelState | undefined): ChatPlace | undefined {
+  const target = panel?.open === true ? panel.tabs.find((tab) => targetKey(tab) === panel.active) : undefined;
+
+  return target?.kind === "chat" ? target.chat : undefined;
+}
+
 /** The side panel shows beside the main chat. */
 export function usePanelOpen(main: ChatPlace | undefined): boolean {
   return useSidePanel(main)?.open === true;

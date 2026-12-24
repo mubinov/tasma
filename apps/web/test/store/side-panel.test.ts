@@ -2,7 +2,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ChatPlace } from "../../src/api/queries";
 import type { PanelTarget } from "../../src/lib/side-panel-targets";
-import { hydrateSidePanel, panelView, usePanelOpen, useSidePanelStore } from "../../src/store/side-panel";
+import { hydrateSidePanel, panelView, secondChatOf, usePanelOpen, useSidePanelStore } from "../../src/store/side-panel";
 import { browserPreferenceStorage, setPreferenceStorage } from "../../src/store/storage";
 
 const MAIN: ChatPlace = { tag: "SAGA", task: "SAGA-3", chat: 2 };
@@ -203,5 +203,19 @@ describe("the width", () => {
     store().closeTab(MAIN, FILE_KEY);
 
     expect(saved.size).toBe(0);
+  });
+});
+
+describe("secondChatOf", () => {
+  it("is the chat of the active tab of an open panel, and nothing else", () => {
+    expect(secondChatOf(undefined)).toBeUndefined();
+    store().openTarget(MAIN, { kind: "chat", chat: OTHER });
+    expect(secondChatOf(panel())).toEqual(OTHER);
+
+    store().hidePanel(MAIN);
+    expect(secondChatOf(panel())).toBeUndefined();
+
+    store().openTarget(MAIN, FILE);
+    expect(secondChatOf(panel())).toBeUndefined();
   });
 });

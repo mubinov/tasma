@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import type { ChatAgent, ChatEvent, TransportReply } from "@tasma/protocol";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CHAT_VIEW_START, foldChatEntries, type ChatView } from "../../src/lib/chat-fold";
 import type { PickerCategory } from "../../src/lib/chat-messages";
 import {
@@ -254,7 +254,7 @@ describe("useChatOptionPicks", () => {
   });
 
   /** The pickers of chat 2 of SAGA-3 over `view`, with each render kept, and the option route answering `reply`. */
-  function renderPicks(view: ChatView, reply: TransportReply | Promise<TransportReply>, agent: ChatAgent = "claude") {
+  function renderPicks(view: ChatView, reply: TransportReply | Promise<TransportReply>, agent: ChatAgent = "claude", firstName?: string) {
     const renders: ChatOptionPicks[] = [];
     const { requests, transport } = stubTransport({ [OPTIONS]: reply });
     const context = testContext(transport);
@@ -262,21 +262,21 @@ describe("useChatOptionPicks", () => {
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(QueryClientProvider, { client: context.queryClient }, createElement(RouterWrapper, null, children));
     const hook = renderHook(
-      ({ shown }: { shown: ChatView }) => {
+      ({ shown, name }: { shown: ChatView; name: string | undefined }) => {
         const writes = useChatWrites(PLACE);
-        const picks = useChatOptionPicks({ ...PLACE, view: shown, agent, ready: true, write: writes.pick });
+        const picks = useChatOptionPicks({ ...PLACE, view: shown, agent, ready: true, write: writes.pick, name });
         renders.push(picks);
         return picks;
       },
-      { wrapper, initialProps: { shown: view } },
+      { wrapper, initialProps: { shown: view, name: firstName } },
     );
 
     return {
       requests,
       renders,
       current: () => hook.result.current,
-      show: (shown: ChatView) => {
-        hook.rerender({ shown });
+      show: (shown: ChatView, name = firstName) => {
+        hook.rerender({ shown, name });
       },
     };
   }
@@ -295,6 +295,18 @@ describe("useChatOptionPicks", () => {
       rendered.current().pick(pickOf(rendered.current(), "model"), value);
     });
   }
+
+  it("starts its words with the name of the chat, and a new name alone says nothing", () => {
+    const announce = vi.spyOn(useNoticeStore.getState(), "announce");
+    const rendered = renderPicks(MODEL_EFFORT, REFUSED);
+
+    rendered.show(MODEL_EFFORT, "SAGA-3 chat 2");
+    expect(announce).not.toHaveBeenCalled();
+
+    rendered.show(after(MODEL_EFFORT, optionsUpdate(modelOption("model-b"), effortOption("low"))), "SAGA-3 chat 2");
+    expect(announce.mock.calls).toEqual([["SAGA-3 chat 2: Model: Model B"]]);
+    announce.mockRestore();
+  });
 
   it("loads the Effort picker from the start of a model pick until the log has its answer", async () => {
     const held = heldBack();

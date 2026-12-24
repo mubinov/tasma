@@ -22,6 +22,16 @@ function afterMenuClose(show: () => void): void {
 export function useAfterMenuClose() {
   const keyRef = useRef({});
 
+  /**
+   * Base UI returns the focus after `onOpenChangeComplete`. A trigger can leave the page with the result, and a host
+   * sees the lost focus only when the trigger has it.
+   */
+  function afterFocusReturn(show: () => void): void {
+    afterMenuClose(() => {
+      requestAnimationFrame(show);
+    });
+  }
+
   /** For `onOpenChange` of the menu. */
   function menuOpened(): void {
     openMenus.add(keyRef.current);
@@ -48,5 +58,5 @@ export function useAfterMenuClose() {
     [],
   );
 
-  return { afterMenuClose, menuOpened, menuClosed };
+  return { afterMenuClose, afterFocusReturn, menuOpened, menuClosed };
 }

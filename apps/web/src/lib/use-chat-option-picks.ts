@@ -110,6 +110,8 @@ export type ChatOptionPicksInput = ChatPlace & {
   agent: ChatAgent;
   ready: boolean;
   write: ChatWrites["pick"];
+  /** The name of the chat, which its announcements then start with. */
+  name?: string | undefined;
 };
 
 export type ChatOptionPick = {
@@ -137,7 +139,7 @@ const EFFORT_LOADS: ChatOptionPick = { category: "thought_level", option: null, 
  * loads, as the effort list belongs to the model.
  */
 export function useChatOptionPicks(
-  { tag, task, chat, view, agent, ready, write }: ChatOptionPicksInput,
+  { tag, task, chat, view, agent, ready, write, name }: ChatOptionPicksInput,
 ): ChatOptionPicks {
   const keptRef = useRef(KEPT_LOG_START);
   const pendingOptions = usePendingChatOptions({ tag, task, chat });
@@ -177,7 +179,7 @@ export function useChatOptionPicks(
     keptRef.current = kept;
     const { announce } = useNoticeStore.getState();
     for (const one of words) {
-      announce(one);
+      announce(name === undefined ? one : `${name}: ${one}`);
     }
   });
 

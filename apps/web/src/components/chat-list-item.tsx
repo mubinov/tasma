@@ -6,12 +6,16 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefOb
 import { flushSync } from "react-dom";
 import { usePendingChatInactive } from "../api/mutations";
 import type { ChatPlace } from "../api/queries";
-import { chatKey, markableChat } from "../lib/chat-list-announcements";
+import { chatKey, markableChat, sameChat } from "../lib/chat-list-announcements";
 import { chatStateText } from "../lib/chat-messages";
 import { fullChatTime, shortChatTime } from "../lib/chat-time";
 import { NO_CONTEXT_SELECT_MARK } from "../lib/context-select";
-import { BellSlashIcon, CalendarDotsIcon, PencilSimpleIcon } from "../lib/icons";
+import { BellSlashIcon, CalendarDotsIcon, PencilSimpleIcon, SidebarSimpleIcon } from "../lib/icons";
+import { isLinkMenuKey, LINK_MENU_MARK, openBelow } from "../lib/link-menu";
+import { useMainChat } from "../lib/main-chat";
 import { matchRanges } from "../lib/match-ranges";
+import { openInSidePanel } from "../lib/open-in-side-panel";
+import { useAfterMenuClose } from "../lib/use-after-menu-close";
 import { useChatWrites } from "../lib/use-chat-writes";
 import { StateMark } from "./chat-panel";
 import { MENU_ITEM_CLASS, POPUP_CLASS, POSITIONER_CLASS, SELECTED_ROW_CLASS } from "./control-classes";
@@ -139,8 +143,13 @@ export function ChatListItem(
   const place: ChatPlace = { tag, task: ofTask ? item.task : undefined, chat };
   const marking = usePendingChatInactive(place);
   const markable = markableChat(item) && !marking;
+  const main = useMainChat();
+  const panelOwner = main !== undefined && !sameChat(main, place) ? main : undefined;
+  const hasMenu = !ofTask || markable || panelOwner !== undefined;
+  const itemsKey = `${String(panelOwner !== undefined)} ${String(markable)}`;
   const [menuOpen, setMenuOpen] = useState(false);
-  const [shownMarkable, setShownMarkable] = useState(markable);
+  const [shownKey, setShownKey] = useState(itemsKey);
+  const { afterFocusReturn, menuOpened, menuClosed } = useAfterMenuClose();
   const menuActionsRef = useRef<ContextMenu.Root.Actions>(null);
   const label = [
     `${owner} ${title}`,
@@ -151,8 +160,8 @@ export function ChatListItem(
   ];
 
   // A disabled root does not dismiss its open popup, and an item that comes or goes moves the highlight.
-  if (markable !== shownMarkable) {
-    setShownMarkable(markable);
+  if (itemsKey !== shownKey) {
+    setShownKey(itemsKey);
     setMenuOpen(false);
   }
 
@@ -175,10 +184,18 @@ export function ChatListItem(
       <ContextMenu.Root
         actionsRef={menuActionsRef}
         highlightItemOnHover={false}
-        disabled={ofTask && !markable}
+        disabled={!hasMenu}
         open={menuOpen}
         onOpenChange={(next) => {
           setMenuOpen(next);
+          if (next) {
+            menuOpened();
+          }
+        }}
+        onOpenChangeComplete={(next) => {
+          if (!next) {
+            menuClosed();
+          }
         }}
       >
         <ContextMenu.Trigger
@@ -198,6 +215,15 @@ export function ChatListItem(
               aria-current={selected ? "page" : undefined}
               data-chat-key={chatKey(item)}
               {...NO_CONTEXT_SELECT_MARK}
+              {...(hasMenu ? { ...LINK_MENU_MARK, "aria-keyshortcuts": "Control+Enter" } : {})}
+              onKeyDown={(event) => {
+                if (isLinkMenuKey(event)) {
+                  event.preventDefault();
+                  if (hasMenu) {
+                    openBelow(event.currentTarget);
+                  }
+                }
+              }}
               onClick={(event) => {
                 // A Control-click is a right click on macOS, and the link would follow its address.
                 if (event.ctrlKey) {
@@ -232,6 +258,20 @@ export function ChatListItem(
         <ContextMenu.Portal>
           <ContextMenu.Positioner className={POSITIONER_CLASS}>
             <ContextMenu.Popup className={`min-w-52 ${POPUP_CLASS}`}>
+              {panelOwner !== undefined && (
+                <Menu.Item
+                  aria-label={`Open in side panel, chat ${String(chat)} of ${owner}`}
+                  onClick={() => {
+                    afterFocusReturn(() => {
+                      openInSidePanel(panelOwner, { kind: "chat", chat: place });
+                    });
+                  }}
+                  className={MENU_ITEM_CLASS}
+                >
+                  <SidebarSimpleIcon size={14} aria-hidden="true" className="shrink-0 -scale-x-100" />
+                  Open in side panel
+                </Menu.Item>
+              )}
               {!ofTask && (
                 <RenameItem
                   onRename={() => {

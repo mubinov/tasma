@@ -50,7 +50,7 @@ describe("chatListAnnouncements", () => {
     const before = [item("SAGA-3", 1, 5, WORKING), item("SAGA-2", 1, 4, WORKING), item("ACME-1", 2, 3)];
     const after = [item("SAGA-3", 1, 5, NEEDS_YOU), item("SAGA-2", 1, 4, FAILED), item("ACME-1", 2, 3, FAILED)];
 
-    expect(chatListAnnouncements(before, after, undefined)).toEqual(["SAGA-3 needs you", "SAGA-2 failed", "ACME-1 failed"]);
+    expect(chatListAnnouncements(before, after, [])).toEqual(["SAGA-3 needs you", "SAGA-2 failed", "ACME-1 failed"]);
   });
 
   it("announces nothing for an item that keeps its state, or that changes to another state", () => {
@@ -60,15 +60,15 @@ describe("chatListAnnouncements", () => {
       item("SAGA-2", 1, 4, { state: "continued-outside", where: "terminal" }),
     ];
 
-    expect(chatListAnnouncements(before, after, undefined)).toEqual([]);
+    expect(chatListAnnouncements(before, after, [])).toEqual([]);
   });
 
   it("announces nothing for an item whose mark goes away, and announces the mark when it comes back", () => {
     const marked = [item("SAGA-3", 1, 5, NEEDS_YOU)];
     const seen = [item("SAGA-3", 1, 5)];
 
-    expect(chatListAnnouncements(marked, seen, undefined)).toEqual([]);
-    expect(chatListAnnouncements(seen, marked, undefined)).toEqual(["SAGA-3 needs you"]);
+    expect(chatListAnnouncements(marked, seen, [])).toEqual([]);
+    expect(chatListAnnouncements(seen, marked, [])).toEqual(["SAGA-3 needs you"]);
   });
 
   it("announces an item that the last result did not hold above the newest item of a result of active items alone, and not one below it", () => {
@@ -81,14 +81,14 @@ describe("chatListAnnouncements", () => {
       item("SAGA-1", 1, 2, FAILED),
     ];
 
-    expect(chatListAnnouncements(before, after, undefined)).toEqual(["SAGA-4 failed"]);
+    expect(chatListAnnouncements(before, after, [])).toEqual(["SAGA-4 failed"]);
   });
 
   it("finds an item that the last result did not hold by the order of the daemon, also when the newest item of that result is gone", () => {
     const before = [item("SAGA-2", 1, 4, WORKING), item("SAGA-1", 1, 2, WORKING)];
     const after = [item("SAGA-5", 1, 4, FAILED), item("SAGA-3", 1, 3, FAILED), item("SAGA-1", 1, 2, WORKING)];
 
-    expect(chatListAnnouncements(before, after, undefined)).toEqual(["SAGA-5 failed"]);
+    expect(chatListAnnouncements(before, after, [])).toEqual(["SAGA-5 failed"]);
   });
 
   it.each<[string, ChatListItem, ChatListItem]>([
@@ -100,15 +100,15 @@ describe("chatListAnnouncements", () => {
     const working = (one: ChatListItem): ChatListItem => ({ ...one, status: WORKING });
     const failed = (one: ChatListItem): ChatListItem => ({ ...one, status: FAILED });
 
-    expect(chatListAnnouncements([working(older)], [failed(newer), older], undefined)).toEqual([`${newer.task} failed`]);
-    expect(chatListAnnouncements([working(newer)], [working(newer), failed(older)], undefined)).toEqual([]);
+    expect(chatListAnnouncements([working(older)], [failed(newer), older], [])).toEqual([`${newer.task} failed`]);
+    expect(chatListAnnouncements([working(newer)], [working(newer), failed(older)], [])).toEqual([]);
   });
 
   it("announces a Needs you or Failed item of any time when the last result holds no active item", () => {
     const before = [item("SAGA-5", 1, 9), item("SAGA-4", 1, 8, { state: "continued-outside", where: "vscode" })];
     const after = [item("SAGA-2", 1, 2, FAILED), item("SAGA-1", 1, 1, NEEDS_YOU), ...before];
 
-    expect(chatListAnnouncements(before, after, undefined)).toEqual(["SAGA-2 failed", "SAGA-1 needs you"]);
+    expect(chatListAnnouncements(before, after, [])).toEqual(["SAGA-2 failed", "SAGA-1 needs you"]);
   });
 
   it.each<[string, ChatStatus | undefined]>([
@@ -123,27 +123,27 @@ describe("chatListAnnouncements", () => {
       item("SAGA-3", 1, 5, status),
     ];
 
-    expect(chatListAnnouncements(before, after, undefined)).toEqual(["SAGA-4 needs you", "SAGA-1 failed"]);
+    expect(chatListAnnouncements(before, after, [])).toEqual(["SAGA-4 needs you", "SAGA-1 failed"]);
   });
 
   it("counts a task id that differs in the text alone by the text, A first", () => {
     const zero = item("SAGA-01", 1, 4);
     const one = item("SAGA-1", 1, 4, WORKING);
 
-    expect(chatListAnnouncements([one], [{ ...zero, status: FAILED }, one], undefined)).toEqual(["SAGA-01 failed"]);
+    expect(chatListAnnouncements([one], [{ ...zero, status: FAILED }, one], [])).toEqual(["SAGA-01 failed"]);
   });
 
   it("announces every marked item of a result when the last result had no items", () => {
     const after = [item("SAGA-2", 1, 4, NEEDS_YOU), item("SAGA-1", 1, 2, FAILED)];
 
-    expect(chatListAnnouncements([], after, undefined)).toEqual(["SAGA-2 needs you", "SAGA-1 failed"]);
+    expect(chatListAnnouncements([], after, [])).toEqual(["SAGA-2 needs you", "SAGA-1 failed"]);
   });
 
   it("announces nothing for the open chat", () => {
     const before = [item("SAGA-3", 2, 5, WORKING), item("SAGA-3", 1, 4)];
     const after = [item("SAGA-3", 2, 5, NEEDS_YOU), item("SAGA-3", 1, 4, FAILED)];
 
-    expect(chatListAnnouncements(before, after, { task: "SAGA-3", chat: 2 })).toEqual(["SAGA-3 failed"]);
+    expect(chatListAnnouncements(before, after, [{ task: "SAGA-3", chat: 2 }])).toEqual(["SAGA-3 failed"]);
   });
 
   it("announces nothing for the items of an older page, older than the newest item of a last result of active items alone", () => {
@@ -155,7 +155,7 @@ describe("chatListAnnouncements", () => {
       item("SAGA-3", 1, 5),
     ];
 
-    expect(chatListAnnouncements(before, after, undefined)).toEqual([]);
+    expect(chatListAnnouncements(before, after, [])).toEqual([]);
   });
 
   it.each<[string, ChatListItem[]]>([
@@ -166,21 +166,21 @@ describe("chatListAnnouncements", () => {
     const needsYou = item("DUNE-1", 1, 4, NEEDS_YOU);
     const after = [renamed(failed), renamed(needsYou), ...rest];
 
-    expect(chatListAnnouncements([failed, needsYou, ...rest], after, undefined)).toEqual([]);
+    expect(chatListAnnouncements([failed, needsYou, ...rest], after, [])).toEqual([]);
   });
 
   it("announces a chat that a rename of its project gives a new id, when its state changed too", () => {
     const working = item("DUNE-2", 1, 5, WORKING);
     const other = item("SAGA-3", 1, 3);
 
-    expect(chatListAnnouncements([working, other], [{ ...renamed(working), status: FAILED }, other], undefined)).toEqual(["ACME-2 failed"]);
+    expect(chatListAnnouncements([working, other], [{ ...renamed(working), status: FAILED }, other], [])).toEqual(["ACME-2 failed"]);
   });
 
   it("keeps the states of two chats of two projects with the same number, chat, time and title apart", () => {
     const title = "Build the parser";
     const before = [{ ...item("ACME-1", 1, 5, FAILED), title }, { ...item("SAGA-1", 1, 5, WORKING), title }, item("SAGA-3", 1, 3)];
 
-    expect(chatListAnnouncements(before, before, undefined)).toEqual([]);
+    expect(chatListAnnouncements(before, before, [])).toEqual([]);
   });
 
   it("announces a failed chat one time over a rename of its project there and back", () => {
@@ -191,8 +191,8 @@ describe("chatListAnnouncements", () => {
     const second = [renamed(failed), other];
     const known = knownChats(second, knownChats(first));
 
-    expect(chatListAnnouncements(first, second, undefined)).toEqual(["ACME-2 failed"]);
-    expect(chatListAnnouncements(second, [failed, other], undefined, known)).toEqual([]);
+    expect(chatListAnnouncements(first, second, [])).toEqual(["ACME-2 failed"]);
+    expect(chatListAnnouncements(second, [failed, other], [], known)).toEqual([]);
   });
 
   it("announces a failed chat of a new project that takes the tag of a renamed project", () => {
@@ -201,7 +201,7 @@ describe("chatListAnnouncements", () => {
     const moved = [renamed(failed), other];
     const known = knownChats(moved, knownChats([failed, other]));
 
-    expect(chatListAnnouncements(moved, [item("DUNE-2", 1, 6, FAILED), ...moved], undefined, known)).toEqual(["DUNE-2 failed"]);
+    expect(chatListAnnouncements(moved, [item("DUNE-2", 1, 6, FAILED), ...moved], [], known)).toEqual(["DUNE-2 failed"]);
   });
 
   it("announces a failed chat of a new project that takes the tag of a deleted project", () => {
@@ -209,7 +209,7 @@ describe("chatListAnnouncements", () => {
     const other = item("SAGA-3", 1, 3);
     const known = knownChats([other], knownChats([failed, other]));
 
-    expect(chatListAnnouncements([other], [item("DUNE-2", 1, 6, FAILED), other], undefined, known)).toEqual(["DUNE-2 failed"]);
+    expect(chatListAnnouncements([other], [item("DUNE-2", 1, 6, FAILED), other], [], known)).toEqual(["DUNE-2 failed"]);
   });
 
   it("forgets the state of a chat under its old title", () => {
@@ -218,7 +218,7 @@ describe("chatListAnnouncements", () => {
     const retitled = [{ ...failed, title: "Another title", status: WORKING }, other];
     const known = knownChats(retitled, knownChats([failed, other]));
 
-    expect(chatListAnnouncements(retitled, [renamed(failed), other], undefined, known)).toEqual(["ACME-2 failed"]);
+    expect(chatListAnnouncements(retitled, [renamed(failed), other], [], known)).toEqual(["ACME-2 failed"]);
   });
 
   it("keeps the state of a chat when a chat of another project with the same number, chat, time and title joins the result", () => {
@@ -228,7 +228,7 @@ describe("chatListAnnouncements", () => {
     const joined = [failed, { ...item("SAGA-1", 1, 5, WORKING), title }, other];
     const known = knownChats(joined, knownChats([failed, other]));
 
-    expect(chatListAnnouncements(joined, joined, undefined, known)).toEqual([]);
+    expect(chatListAnnouncements(joined, joined, [], known)).toEqual([]);
   });
 
   it("announces nothing for a chat that comes back after a result left it out, with its last state", () => {
@@ -236,7 +236,7 @@ describe("chatListAnnouncements", () => {
     const other = item("SAGA-3", 1, 3);
     const known = knownChats([other], knownChats([failed, other]));
 
-    expect(chatListAnnouncements([other], [failed, other], undefined, known)).toEqual([]);
+    expect(chatListAnnouncements([other], [failed, other], [], known)).toEqual([]);
   });
 
   it("announces a chat that comes back after a result left it out, with another state than its last one", () => {
@@ -244,7 +244,7 @@ describe("chatListAnnouncements", () => {
     const other = item("SAGA-3", 1, 3);
     const known = knownChats([other], knownChats([item("ACME-2", 1, 5), other], knownChats([failed, other])));
 
-    expect(chatListAnnouncements([other], [failed, other], undefined, known)).toEqual(["ACME-2 failed"]);
+    expect(chatListAnnouncements([other], [failed, other], [], known)).toEqual(["ACME-2 failed"]);
   });
 
   it("gives the counts in place of more than 3 announcements", () => {
@@ -255,8 +255,8 @@ describe("chatListAnnouncements", () => {
       item("SAGA-4", 1, 8, FAILED),
     ];
 
-    expect(chatListAnnouncements([], after, undefined)).toEqual(["3 chats need you", "1 chat failed"]);
-    expect(chatListAnnouncements([], [...after, item("SAGA-1", 1, 5, FAILED)], undefined)).toEqual([
+    expect(chatListAnnouncements([], after, [])).toEqual(["3 chats need you", "1 chat failed"]);
+    expect(chatListAnnouncements([], [...after, item("SAGA-1", 1, 5, FAILED)], [])).toEqual([
       "3 chats need you",
       "2 chats failed",
     ]);
@@ -266,8 +266,8 @@ describe("chatListAnnouncements", () => {
     const failed = [1, 2, 3, 4].map((number) => item(`SAGA-${String(number)}`, 1, number, FAILED));
     const needsYou = [1, 2, 3, 4].map((number) => item(`SAGA-${String(number)}`, 1, number, NEEDS_YOU));
 
-    expect(chatListAnnouncements([], failed, undefined)).toEqual(["4 chats failed"]);
-    expect(chatListAnnouncements([], [...needsYou, item("ACME-1", 1, 0, NEEDS_YOU)], undefined)).toEqual([
+    expect(chatListAnnouncements([], failed, [])).toEqual(["4 chats failed"]);
+    expect(chatListAnnouncements([], [...needsYou, item("ACME-1", 1, 0, NEEDS_YOU)], [])).toEqual([
       "5 chats need you",
     ]);
   });
@@ -275,14 +275,14 @@ describe("chatListAnnouncements", () => {
   it("gives 3 announcements one by one", () => {
     const after = [item("SAGA-3", 1, 7, NEEDS_YOU), item("SAGA-1", 1, 5, NEEDS_YOU), item("SAGA-2", 1, 6, FAILED)];
 
-    expect(chatListAnnouncements([], after, undefined)).toEqual(["SAGA-3 needs you", "SAGA-1 needs you", "SAGA-2 failed"]);
+    expect(chatListAnnouncements([], after, [])).toEqual(["SAGA-3 needs you", "SAGA-1 needs you", "SAGA-2 failed"]);
   });
 
   it("announces an item that a usage limit stopped, also one that needed you or failed before", () => {
     const before = [item("SAGA-3", 1, 5, WORKING), item("SAGA-2", 1, 4, NEEDS_YOU), item("SAGA-1", 1, 3, FAILED)];
     const after = [item("SAGA-3", 1, 5, LIMIT_FAILED), item("SAGA-2", 1, 4, LIMIT_NEEDS_YOU), item("SAGA-1", 1, 3, LIMIT_FAILED)];
 
-    expect(chatListAnnouncements(before, after, undefined)).toEqual([
+    expect(chatListAnnouncements(before, after, [])).toEqual([
       "SAGA-3 stopped on a usage limit",
       "SAGA-2 stopped on a usage limit",
       "SAGA-1 stopped on a usage limit",
@@ -293,7 +293,7 @@ describe("chatListAnnouncements", () => {
     const before = [item("SAGA-3", 1, 5, LIMIT_NEEDS_YOU), item("SAGA-2", 1, 4, LIMIT_NEEDS_YOU)];
     const after = [item("SAGA-3", 1, 5, LIMIT_FAILED), item("SAGA-2", 1, 4, NEEDS_YOU)];
 
-    expect(chatListAnnouncements(before, after, undefined)).toEqual(["SAGA-2 needs you"]);
+    expect(chatListAnnouncements(before, after, [])).toEqual(["SAGA-2 needs you"]);
   });
 
   it("gives the count of the limit after the counts of needs you and failed", () => {
@@ -304,12 +304,12 @@ describe("chatListAnnouncements", () => {
       item("SAGA-3", 1, 7, NEEDS_YOU),
     ];
 
-    expect(chatListAnnouncements([], after, undefined)).toEqual([
+    expect(chatListAnnouncements([], after, [])).toEqual([
       "1 chat needs you",
       "1 chat failed",
       "2 chats stopped on a usage limit",
     ]);
-    expect(chatListAnnouncements([], [...after.slice(1, 3), item("SAGA-2", 1, 6, FAILED), item("SAGA-1", 1, 5, FAILED)], undefined)).toEqual([
+    expect(chatListAnnouncements([], [...after.slice(1, 3), item("SAGA-2", 1, 6, FAILED), item("SAGA-1", 1, 5, FAILED)], [])).toEqual([
       "3 chats failed",
       "1 chat stopped on a usage limit",
     ]);
@@ -323,7 +323,7 @@ describe("chatListAnnouncements", () => {
       item("SAGA-3", 1, 7, FAILED),
     ];
 
-    expect(chatListAnnouncements([], after, undefined)).toEqual(["1 chat needs you", "3 chats failed"]);
+    expect(chatListAnnouncements([], after, [])).toEqual(["1 chat needs you", "3 chats failed"]);
   });
 });
 
@@ -334,29 +334,36 @@ describe("chatListAnnouncements of a chat of a project", () => {
     const before = [projectItem("SAGA", 2, 5, WORKING), projectItem("SAGA", 1, 4, WORKING), other];
     const after = [projectItem("SAGA", 2, 5, NEEDS_YOU), projectItem("SAGA", 1, 4, FAILED), other];
 
-    expect(chatListAnnouncements(before, after, undefined)).toEqual(["Chat 2 of SAGA needs you", "Chat 1 of SAGA failed"]);
+    expect(chatListAnnouncements(before, after, [])).toEqual(["Chat 2 of SAGA needs you", "Chat 1 of SAGA failed"]);
   });
 
   it("names a chat that a usage limit stopped by its number and its tag", () => {
     const before = [projectItem("SAGA", 2, 5, WORKING), other];
     const after = [projectItem("SAGA", 2, 5, LIMIT_NEEDS_YOU), other];
 
-    expect(chatListAnnouncements(before, after, undefined)).toEqual(["Chat 2 of SAGA stopped on a usage limit"]);
+    expect(chatListAnnouncements(before, after, [])).toEqual(["Chat 2 of SAGA stopped on a usage limit"]);
   });
 
   it("announces nothing for the open chat of a project", () => {
     const before = [projectItem("SAGA", 2, 5, WORKING), other];
     const after = [projectItem("SAGA", 2, 5, FAILED), other];
 
-    expect(chatListAnnouncements(before, after, { tag: "SAGA", chat: 2 })).toEqual([]);
+    expect(chatListAnnouncements(before, after, [{ tag: "SAGA", chat: 2 }])).toEqual([]);
+  });
+
+  it("announces nothing for each of two chats on the screen", () => {
+    const before = [projectItem("SAGA", 2, 5, WORKING), item("SAGA-3", 2, 4, WORKING), item("SAGA-4", 1, 3, WORKING), other];
+    const after = before.map((one) => (one === other ? one : { ...one, status: FAILED }));
+
+    expect(chatListAnnouncements(before, after, [{ tag: "SAGA", chat: 2 }, { task: "SAGA-3", chat: 2 }])).toEqual(["SAGA-4 failed"]);
   });
 
   it("does not take a chat of a task with the same number for the open chat, in either direction", () => {
     const before = [projectItem("SAGA", 2, 5, WORKING), item("SAGA-3", 2, 4, WORKING), other];
     const after = [projectItem("SAGA", 2, 5, FAILED), item("SAGA-3", 2, 4, NEEDS_YOU), other];
 
-    expect(chatListAnnouncements(before, after, { task: "SAGA-3", chat: 2 })).toEqual(["Chat 2 of SAGA failed"]);
-    expect(chatListAnnouncements(before, after, { tag: "SAGA", chat: 2 })).toEqual(["SAGA-3 needs you"]);
+    expect(chatListAnnouncements(before, after, [{ task: "SAGA-3", chat: 2 }])).toEqual(["Chat 2 of SAGA failed"]);
+    expect(chatListAnnouncements(before, after, [{ tag: "SAGA", chat: 2 }])).toEqual(["SAGA-3 needs you"]);
   });
 
   it.each<[string, AnyChatListItem, AnyChatListItem, string]>([
@@ -366,14 +373,14 @@ describe("chatListAnnouncements of a chat of a project", () => {
     const working = { ...newer, status: WORKING };
     const failed = { ...newer, status: FAILED };
 
-    expect(chatListAnnouncements([{ ...older, status: WORKING }], [failed, older], undefined)).toEqual([words]);
-    expect(chatListAnnouncements([working], [working, { ...older, status: FAILED }], undefined)).toEqual([]);
+    expect(chatListAnnouncements([{ ...older, status: WORKING }], [failed, older], [])).toEqual([words]);
+    expect(chatListAnnouncements([working], [working, { ...older, status: FAILED }], [])).toEqual([]);
   });
 
   it("announces nothing for a chat that a rename of its project gives a new tag", () => {
     const failed = projectItem("DUNE", 2, 5, FAILED);
 
-    expect(chatListAnnouncements([failed, other], [{ ...failed, tag: "ACME" }, other], undefined)).toEqual([]);
+    expect(chatListAnnouncements([failed, other], [{ ...failed, tag: "ACME" }, other], [])).toEqual([]);
   });
 
   it("keeps the state of a chat of a project apart from a chat of a task with the same number, time and title", () => {
@@ -381,7 +388,7 @@ describe("chatListAnnouncements of a chat of a project", () => {
     const task = { ...item("DUNE-3", 2, 5, WORKING), title: failed.title };
     const known = knownChats([failed, task, other]);
 
-    expect(chatListAnnouncements([failed, task, other], [failed, task, other], undefined, known)).toEqual([]);
+    expect(chatListAnnouncements([failed, task, other], [failed, task, other], [], known)).toEqual([]);
   });
 });
 

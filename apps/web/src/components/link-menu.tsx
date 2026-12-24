@@ -9,6 +9,7 @@ import { browsersQuery, type ChatPlace } from "../api/queries";
 import { opensHere, tagOf } from "../lib/board";
 import { NO_CONTEXT_SELECT_MARK } from "../lib/context-select";
 import { openFileLink, revealFileLink } from "../lib/file-link";
+import { hasLinkMenu, isLinkMenuKey, LINK_MENU_MARK, MENU_RISE, openBelow, sentByOpenBelow } from "../lib/link-menu";
 import { useMainChat } from "../lib/main-chat";
 import { menuBrowsers } from "../lib/menu-browsers";
 import { openInSidePanel } from "../lib/open-in-side-panel";
@@ -35,30 +36,6 @@ const MENU_NAMES: Record<MenuTarget["kind"], string> = {
 const COPIED_WORDS: Record<CopyKind, string> = { link: "Link copied", path: "Path copied", text: "Copied" };
 
 const SEPARATOR_CLASS = "my-1.5 h-px bg-line";
-
-const LINK_MENU = "data-link-menu";
-
-const LINK_MENU_MARK = { [LINK_MENU]: "" } as const;
-
-/** The positioner puts the top of the menu this far above the point of its event. */
-const MENU_RISE = 5;
-
-/** The `contextmenu` events that `openBelow` sends, which `LinkMenuKeys` lets through. */
-const sentEvents = new WeakSet<Event>();
-
-/** Opens the menu of `link` with its top at the bottom of the first line box of the link. */
-function openBelow(link: Element): void {
-  // The link has focus, so it has a line box.
-  const line = link.getClientRects()[0]!;
-  const event = new MouseEvent("contextmenu", {
-    bubbles: true,
-    cancelable: true,
-    clientX: line.left,
-    clientY: line.bottom + MENU_RISE,
-  });
-  sentEvents.add(event);
-  link.dispatchEvent(event);
-}
 
 function sameRange(a: Range, b: Range): boolean {
   return a.compareBoundaryPoints(Range.START_TO_START, b) === 0 && a.compareBoundaryPoints(Range.END_TO_END, b) === 0;
@@ -270,7 +247,7 @@ type LinkContextMenuProps = Omit<ComponentProps<typeof ContextMenu.Trigger>, "ch
  */
 export function LinkContextMenu({ target, children, ...props }: LinkContextMenuProps): ReactNode {
   const [selected, setSelected] = useState<{ text: string; range: Range } | null>(null);
-  const { afterMenuClose, menuOpened, menuClosed } = useAfterMenuClose();
+  const { afterMenuClose, afterFocusReturn, menuOpened, menuClosed } = useAfterMenuClose();
 
   function fail(notice: Notice): void {
     afterMenuClose(() => {
@@ -290,12 +267,8 @@ export function LinkContextMenu({ target, children, ...props }: LinkContextMenuP
   }
 
   function openTab(main: ChatPlace, task: string): void {
-    afterMenuClose(() => {
-      // Base UI returns focus after this callback. A link in the panel can leave with the open, and the panel sees the
-      // lost focus only when the link has it.
-      requestAnimationFrame(() => {
-        openInSidePanel(main, { kind: "task", task });
-      });
+    afterFocusReturn(() => {
+      openInSidePanel(main, { kind: "task", task });
     });
   }
 
@@ -321,7 +294,7 @@ export function LinkContextMenu({ target, children, ...props }: LinkContextMenuP
       setSelected({ text: selection.toString(), range: selection.getRangeAt(0).cloneRange() });
     },
     onKeyDown: (event) => {
-      if (event.key === "Enter" && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {
+      if (isLinkMenuKey(event)) {
         event.preventDefault();
         openBelow(event.currentTarget);
       }
@@ -402,7 +375,7 @@ export function LinkMenuKeys(): ReactNode {
       const fromPointer = pressed;
       pressed = false;
       const link = document.activeElement;
-      if (fromPointer || sentEvents.has(event) || !link?.hasAttribute(LINK_MENU)) {
+      if (fromPointer || sentByOpenBelow(event) || !hasLinkMenu(link)) {
         return;
       }
       const onLink = event.target instanceof Node && link.contains(event.target);

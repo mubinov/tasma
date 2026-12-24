@@ -139,7 +139,7 @@ function announcedName(item: AnyChatListItem): string {
 
 /**
  * What a new result of the list of all chats announces after the last one: an
- * item, not the open chat, that is now "Needs you", "Failed" or stopped on a
+ * item, not one of the chats of `shown`, that is now "Needs you", "Failed" or stopped on a
  * usage limit and that `known` holds with another state. A chat that a failed
  * read left out of the last result, or that a rename gave a new id, keeps its
  * state in `known`.
@@ -154,7 +154,7 @@ function announcedName(item: AnyChatListItem): string {
 export function chatListAnnouncements(
   before: readonly AnyChatListItem[],
   after: readonly AnyChatListItem[],
-  open: OpenChat | undefined,
+  shown: readonly OpenChat[],
   known: KnownChats = knownChats(before),
 ): string[] {
   const newest = before[0];
@@ -167,7 +167,7 @@ export function chatListAnnouncements(
 
   for (const item of after) {
     const state = announcedState(item);
-    if (state === null || (open !== undefined && sameChat(item, open))) {
+    if (state === null || shown.some((one) => sameChat(item, one))) {
       continue;
     }
 

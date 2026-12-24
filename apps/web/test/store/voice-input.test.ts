@@ -11,6 +11,8 @@ import { FakeRecognition, installSpeech, removeSpeech } from "../voice-fixtures"
 
 const PLACE = "SHOP/SHOP-3/2";
 
+const OTHER_PLACE = "SHOP/SHOP-4/1";
+
 const ENGINE_FAILURE = "Voice input failed because of an error in the speech engine.";
 
 const MICROPHONE_FAILURE
@@ -19,19 +21,19 @@ const MICROPHONE_FAILURE
 type FakeTarget = VoiceTarget & { sent: { text: string; steer: boolean }[] };
 
 /** A composer whose field shows each new text at once, as a render would. */
-function composer(text = ""): FakeTarget {
+function composer(text = "", placeKey = PLACE): FakeTarget {
   const field = document.createElement("textarea");
   const sent: { text: string; steer: boolean }[] = [];
 
   field.value = text;
   return {
-    placeKey: PLACE,
+    placeKey,
     sent,
     field: () => field,
     text: () => field.value,
     setText: (next) => {
       field.value = next;
-      voiceFieldShown();
+      voiceFieldShown(placeKey);
     },
     canSend: () => field.value.trim() !== "",
     send: (steer) => {
@@ -63,6 +65,7 @@ beforeEach(() => {
 
 afterEach(() => {
   state().leave(PLACE);
+  state().leave(OTHER_PLACE);
   removeSpeech();
   vi.useRealTimers();
   Reflect.deleteProperty(document, "visibilityState");
@@ -313,7 +316,7 @@ describe("a recording", () => {
     target.text = () => "";
     engine.results([{ text: "check", final: true }, { text: "the totals", final: true }], 1);
     field.value = "check the totals";
-    voiceFieldShown();
+    voiceFieldShown(PLACE);
 
     expect(field.value).toBe("check the totals");
     expect(field.selectionStart).toBe(16);
@@ -330,7 +333,7 @@ describe("a recording", () => {
     engine.results([{ text: "check", final: true }]);
     field.value = "checks";
     field.setSelectionRange(2, 2);
-    voiceFieldShown();
+    voiceFieldShown(PLACE);
 
     expect(field.selectionStart).toBe(2);
 
@@ -743,5 +746,85 @@ describe("the live region", () => {
     recognition().audioStart();
 
     expect(state().live).toBe(LISTENING_WORDS);
+  });
+});
+
+describe("a press in another composer", () => {
+  it.each<[string, (first: FakeTarget) => void, string]>([
+    ["starting", (first) => {
+      state().press(first);
+    }, "Check"],
+    ["recording", (first) => {
+      record(first).results([{ text: "the totals", final: false }]);
+    }, "Check the totals"],
+    ["the wait for the last words", (first) => {
+      record(first).results([{ text: "the totals", final: false }]);
+      state().press(first);
+    }, "Check the totals"],
+    ["the wait for a new recording", (first) => {
+      record(first).results([{ text: "the totals", final: false }]);
+      state().press(first);
+      state().press(first);
+    }, "Check the totals"],
+  ])("ends the first recording in %s, keeps its words, and records in the second", (_phase, begin, words) => {
+    const first = composer("Check");
+    first.field().setSelectionRange(5, 5);
+    const second = composer("Also", OTHER_PLACE);
+    second.field().setSelectionRange(4, 4);
+    begin(first);
+    const engine = recognition();
+
+    state().press(second);
+
+    expect(engine.aborted).toBe(true);
+    expect(recognition()).not.toBe(engine);
+    expect(state()).toMatchObject({ placeKey: OTHER_PLACE, phase: "starting", restart: false, live: "" });
+
+    engine.results([{ text: "late words", final: true }]);
+    engine.end();
+    recognition().audioStart();
+    recognition().results([{ text: "the header", final: true }]);
+    vi.advanceTimersByTime(FINISH_WAIT);
+
+    expect(state()).toMatchObject({ placeKey: OTHER_PLACE, phase: "recording", live: LISTENING_WORDS });
+    expect(first.field().value).toBe(words);
+    expect(second.field().value).toBe("Also the header");
+  });
+
+  it("does nothing while the first one waits to send", () => {
+    const first = composer("Check");
+    const second = composer("", OTHER_PLACE);
+    const engine = record(first);
+    state().send(PLACE, false);
+
+    state().press(second);
+
+    expect(engine.aborted).toBe(false);
+    expect(state()).toMatchObject({ placeKey: PLACE, sending: true });
+    engine.end();
+    expect(first.sent).toEqual([{ text: "Check", steer: false }]);
+  });
+
+  it("removes the failure line of the first one", () => {
+    record(composer()).error("network");
+    expect(state().failure?.text).toBe(ENGINE_FAILURE);
+
+    state().press(composer("", OTHER_PLACE));
+
+    expect(state()).toMatchObject({ placeKey: OTHER_PLACE, phase: "starting", failure: null });
+  });
+});
+
+describe("a text of another composer", () => {
+  it("does not take the cursor of the last words from the recording", () => {
+    const target = composer();
+    const setText = vi.fn();
+    record({ ...target, setText });
+    recognition().results([{ text: "check", final: false }]);
+
+    voiceFieldShown(OTHER_PLACE);
+    recognition().results([{ text: "check the", final: false }]);
+
+    expect(setText).toHaveBeenLastCalledWith("check the");
   });
 });

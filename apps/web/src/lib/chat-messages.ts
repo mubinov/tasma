@@ -4,6 +4,7 @@ import {
   isChatAgent,
   ProtocolError,
   turnRuns,
+  type AnyChatListItem,
   type ChatAgent,
   type ChatLimit,
   type ChatOutside,
@@ -114,6 +115,13 @@ const ENDING_NOTICES: readonly ChatNotice["kind"][] = ["stopped", "failed", "int
 
 export function chatAgentName(agent: ChatAgent): string {
   return AGENT_NAMES[agent];
+}
+
+/** The line of a chat under its title. */
+export function chatLine(item: AnyChatListItem): string {
+  const agent = chatAgentName(item.agent);
+
+  return "task" in item ? [agent, item.step, `Chat ${String(item.chat)}`].join(" · ") : agent;
 }
 
 /** The engine does not check the agent of a step, so a name that Tasma does not know shows as written. */

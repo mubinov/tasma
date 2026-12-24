@@ -7,6 +7,8 @@ export const COVERED_CHAT_MARK = { [COVERED_CHAT]: "" };
 
 const COVERED_CHAT_SELECTOR = `[${COVERED_CHAT}]`;
 
+const TAB_PANEL_SELECTOR = '[role="tabpanel"]';
+
 const SIDE_PANEL = "data-side-panel";
 
 export const SIDE_PANEL_MARK = { [SIDE_PANEL]: "" };
@@ -40,10 +42,27 @@ export function focusInView(element: HTMLElement | null): void {
 
 const CHAT_HEADING = "data-chat-heading";
 
-/** The attribute of the heading of an open chat, which `focusChatHeading` finds. */
+/**
+ * The attribute of the heading of an open chat, which `focusChatHeading` finds.
+ * A chat in the side panel does not have it.
+ */
 export const CHAT_HEADING_MARK = { [CHAT_HEADING]: "" };
 
 export const CHAT_HEADING_SELECTOR = `[${CHAT_HEADING}]`;
+
+const CHAT_TAB_HEADING = "data-chat-tab-heading";
+
+/** The attribute of the heading of a chat in a tab of the side panel. */
+export const CHAT_TAB_HEADING_MARK = { [CHAT_TAB_HEADING]: "" };
+
+/** The heading of the chat around an element of its transcript. */
+export function chatHeadingOf(element: Element): HTMLElement | null {
+  const tabPanel = element.closest(TAB_PANEL_SELECTOR);
+
+  return tabPanel === null
+    ? document.querySelector<HTMLElement>(CHAT_HEADING_SELECTOR)
+    : tabPanel.querySelector<HTMLElement>(`[${CHAT_TAB_HEADING}]`);
+}
 
 const NEW_CHAT = "data-new-chat";
 
@@ -135,7 +154,7 @@ function showsWhole(element: HTMLElement): boolean {
 
 /** The tab panel around an element of its content. It is the scroll container of the content. */
 export function tabPanelOf(element: Element): HTMLElement {
-  return element.closest<HTMLElement>('[role="tabpanel"]')!;
+  return element.closest<HTMLElement>(TAB_PANEL_SELECTOR)!;
 }
 
 /** The side panel covers the main chat. */

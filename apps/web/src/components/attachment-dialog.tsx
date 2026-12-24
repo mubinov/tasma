@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { attachmentTextQuery } from "../api/attachments";
 import type { MessageFile } from "../lib/chat-messages";
 import { fileMeta } from "../lib/file-size";
-import { focusChatHeading, focusInView, MISSING_FILE_SELECTOR } from "../lib/focus-in-view";
+import { chatHeadingOf, focusChatHeading, focusInView, MISSING_FILE_SELECTOR } from "../lib/focus-in-view";
 import { CircleNotchIcon, XIcon } from "../lib/icons";
 import { useFocusEmptiedWhileOpening } from "../lib/use-focus-emptied-while-opening";
 import { useNoticeStore } from "../store/notices";
@@ -148,6 +148,8 @@ function ImageContent({ name, path }: { name: string; path: string }): ReactNode
 export function AttachmentDialog({ file, opener, item, onClose }: AttachmentDialogProps): ReactNode {
   const { name, kind, size, source: { path } } = file;
   const closeRef = useRef<HTMLButtonElement>(null);
+  // Found at the open, because the opener can be out of the page at the close.
+  const [heading] = useState(() => chatHeadingOf(opener));
 
   useFocusEmptiedWhileOpening(true);
   useModalDialog(true);
@@ -177,6 +179,8 @@ export function AttachmentDialog({ file, opener, item, onClose }: AttachmentDial
                   focusInView(opener);
                 } else if (missing?.isConnected === true) {
                   focusInView(missing);
+                } else if (heading?.isConnected === true) {
+                  focusInView(heading);
                 } else {
                   focusChatHeading();
                 }

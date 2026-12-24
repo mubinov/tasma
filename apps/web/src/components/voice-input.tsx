@@ -57,8 +57,8 @@ function VoiceButton({ placeKey }: { placeKey: string }): ReactNode {
   };
 
   useLayoutEffect(() => {
-    voiceFieldShown();
-  }, [text]);
+    voiceFieldShown(placeKey);
+  }, [placeKey, text]);
 
   // A passive cleanup can run after React detaches the ref, and an engine event
   // or the finish timer in between reaches a composer that left.

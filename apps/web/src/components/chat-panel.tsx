@@ -85,6 +85,8 @@ type RoundProps = ChatPlace & {
   headingRef: RefObject<HTMLHeadingElement | null>;
   onLog: (log: LogState) => void;
   onReset: () => void;
+  /** The name of the chat, for its announcements. */
+  name: string | undefined;
 };
 
 type TranscriptProps = RoundProps & { client: Client; record: Chat | ProjectChat };
@@ -260,14 +262,14 @@ export function HeaderStateMark({ status }: { status: ChatStatus }): ReactNode {
   return <StateMark status={status} now={useMinute()} />;
 }
 
-function statusText(failed: boolean, missing: boolean, log: LogState | null): string {
+function statusText(failed: boolean, missing: boolean, log: LogState | null, name: string | undefined): string {
   if (failed) {
-    return missing ? "This chat does not exist." : "The chat cannot be read.";
+    return missing ? `${name ?? "This chat"} does not exist.` : `${name ?? "The chat"} cannot be read.`;
   }
   if (log !== null && log.failures >= 2) {
-    return "The chat cannot be read now. Tasma tries again.";
+    return `${name ?? "The chat"} cannot be read now. Tasma tries again.`;
   }
-  return log?.threadShown === true ? "" : "Loading the chat";
+  return log?.threadShown === true ? "" : `Loading ${name ?? "the chat"}`;
 }
 
 /**
@@ -341,6 +343,10 @@ type ChatBodyProps = ChatPlace & {
   onLog?: (log: LogState | null) => void;
   /** Added to the classes of the status line and of its Try again. */
   lineClassName?: string;
+  /** The name of the chat, which its announcements then start with. A host gives it while another chat is live too. */
+  name?: string | undefined;
+  /** The status line also has `name`. */
+  nameInStatus?: boolean;
 };
 
 /**
@@ -351,7 +357,9 @@ export function ChatBody(props: ChatBodyProps): ReactNode {
   return <ChatBodyOfChat key={JSON.stringify([props.tag, props.task, props.chat])} {...props} />;
 }
 
-function ChatBodyOfChat({ tag, task, chat, headingRef, onLog, lineClassName = "" }: ChatBodyProps): ReactNode {
+function ChatBodyOfChat(
+  { tag, task, chat, headingRef, onLog, lineClassName = "", name, nameInStatus = false }: ChatBodyProps,
+): ReactNode {
   const { client, queryClient } = useRouter().options.context;
   const read = useQuery(chatQuery(client, tag, task, chat), queryClient);
   // The log state of the current round of the transcript, null until its log runs.
@@ -373,7 +381,9 @@ function ChatBodyOfChat({ tag, task, chat, headingRef, onLog, lineClassName = ""
 
   return (
     <>
-      <p role="status" className={`px-6 py-2 text-sm text-subtle empty:py-0 ${lineClassName}`}>{statusText(failed, missing, log)}</p>
+      <p role="status" className={`px-6 py-2 text-sm text-subtle empty:py-0 ${lineClassName}`}>
+        {statusText(failed, missing, log, nameInStatus ? name : undefined)}
+      </p>
       {failed && !missing && (
         <RetryButton
           headingRef={headingRef}
@@ -391,6 +401,7 @@ function ChatBodyOfChat({ tag, task, chat, headingRef, onLog, lineClassName = ""
         headingRef={headingRef}
         onLog={changeLog}
         onReset={restart}
+        name={name}
       />
     </>
   );
@@ -443,7 +454,7 @@ function ChatRound(props: RoundProps): ReactNode {
 }
 
 function ChatTranscript(
-  { client, tag, task, chat, record, headingRef, onLog, onReset }: TranscriptProps,
+  { client, tag, task, chat, record, headingRef, onLog, onReset, name }: TranscriptProps,
 ): ReactNode {
   const { view, ready: caughtUp, failures, resets } = useChatLog(client, tag, task, chat, record.seq);
   const ready = caughtUp && resets === 0;
@@ -476,7 +487,7 @@ function ChatTranscript(
     writes.send(messageText(message), messageFiles(message)).catch(() => undefined);
   };
   const voice = useComposerVoice(place);
-  const optionPicks = useChatOptionPicks({ tag, task, chat, view, agent, ready, write: writes.pick });
+  const optionPicks = useChatOptionPicks({ tag, task, chat, view, agent, ready, write: writes.pick, name });
   const extras: ComposerExtras | undefined = opening === null
     ? undefined
     : {

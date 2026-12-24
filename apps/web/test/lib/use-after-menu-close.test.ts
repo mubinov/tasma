@@ -90,3 +90,22 @@ describe("a result held until the menus close", () => {
     expect(show).toHaveBeenCalledOnce();
   });
 });
+
+describe("a result held until the focus returns", () => {
+  it("shows in the frame after the close of the menu", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+    const only = menu();
+    const show = vi.fn();
+    only.menuOpened();
+    only.afterFocusReturn(show);
+    expect(frames).toEqual([]);
+
+    only.menuClosed();
+    expect(show).not.toHaveBeenCalled();
+    frames[0]!(0);
+    vi.unstubAllGlobals();
+
+    expect(show).toHaveBeenCalledOnce();
+  });
+});

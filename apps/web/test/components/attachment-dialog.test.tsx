@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { ChatFile } from "@tasma/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AttachmentDialog, type OpenedFile } from "../../src/components/attachment-dialog";
-import { CHAT_HEADING_MARK, MISSING_FILE_MARK } from "../../src/lib/focus-in-view";
+import { CHAT_HEADING_MARK, CHAT_TAB_HEADING_MARK, MISSING_FILE_MARK } from "../../src/lib/focus-in-view";
 import { useNoticeStore } from "../../src/store/notices";
 import { useUiStore } from "../../src/store/ui";
 import { IMAGE_FILE, TEXT_FILE } from "../chat-fixtures";
@@ -166,6 +166,34 @@ describe("the focus after the close", () => {
       expect(document.activeElement).toBe(chip);
     });
     expect(item.contains(chip)).toBe(true);
+  });
+
+  it.each([
+    ["the heading of its chat in the side panel when the file left", true],
+    ["the heading of the main chat when that chat left too", false],
+  ])("goes to %s", async (_name, chatStays) => {
+    stubRead(() => new Response("Build failed.\n"));
+    const { heading, opener, item } = page();
+    const tabPanel = document.createElement("div");
+    tabPanel.setAttribute("role", "tabpanel");
+    const tabHeading = document.createElement("h2");
+    tabHeading.tabIndex = -1;
+    tabHeading.setAttribute(Object.keys(CHAT_TAB_HEADING_MARK)[0]!, "");
+    tabPanel.append(tabHeading, item);
+    document.body.append(tabPanel);
+    const { unmount } = render(<AttachmentDialog file={TEXT} opener={opener} item={item} onClose={vi.fn()} />, {
+      wrapper: routerWrapper(testContext()),
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(closeButton());
+    });
+    (chatStays ? item : tabPanel).remove();
+
+    unmount();
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(chatStays ? tabHeading : heading);
+    });
   });
 });
 

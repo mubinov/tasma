@@ -39,6 +39,7 @@ type VoiceState = {
   live: string;
   /** `count` makes each failure a new alert, also with the same text. */
   failure: { text: string; count: number } | null;
+  /** A press in another composer than that of the recording ends the recording, and starts one in the new composer. */
   press: (target: VoiceTarget) => void;
   /** True when it stopped or cancelled a recording of the place. */
   escape: (placeKey: string) => boolean;
@@ -99,7 +100,13 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
   function begin(next: VoiceTarget): void {
     target = next;
     writer = createFieldWriter(next);
-    set({ ...AT_REST, placeKey: next.placeKey, phase: "starting", live: "" });
+    set(({ placeKey, failure }) => ({
+      ...AT_REST,
+      placeKey: next.placeKey,
+      phase: "starting",
+      live: "",
+      failure: placeKey === next.placeKey ? failure : null,
+    }));
     try {
       session = startSpeech(navigator.language, {
         onAudioStart: () => {
@@ -141,9 +148,14 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     live: "",
     failure: null,
     press: (next) => {
-      const { phase, restart, sending } = get();
+      const { placeKey, phase, restart, sending } = get();
 
       if (sending) {
+        return;
+      }
+      if (placeKey !== next.placeKey) {
+        close();
+        begin(next);
         return;
       }
       switch (phase) {
@@ -219,6 +231,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
   };
 });
 
-export function voiceFieldShown(): void {
-  writer?.shown();
+/** The field of the place shows a new text. */
+export function voiceFieldShown(placeKey: string): void {
+  if (target?.placeKey === placeKey) {
+    writer?.shown();
+  }
 }

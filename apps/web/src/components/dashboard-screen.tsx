@@ -23,7 +23,7 @@ import { useCoveredChatFocus } from "../lib/use-covered-chat-focus";
 import { focusDropped } from "../lib/use-focus-lost";
 import { usePendingFocus } from "../lib/use-pending-focus";
 import { useNoticeStore } from "../store/notices";
-import { useSidePanel, useSidePanelStore } from "../store/side-panel";
+import { secondChatOf, useSidePanel, useSidePanelStore } from "../store/side-panel";
 import { useUiStore, type ChatStartWatch } from "../store/ui";
 import { ChatList } from "./chat-list";
 import type { RenamedChat } from "./chat-list-item";
@@ -123,9 +123,9 @@ export function DashboardScreen(): ReactNode {
     }
 
     const announced = watch === null ? items : items.filter((item) => !isWatchedChat(item, watch));
-    const shownChat = open ?? (newChat ? startedChat ?? undefined : undefined);
+    const shownChats = [open ?? (newChat ? startedChat : null), secondChatOf(panel)].filter((one) => one != null);
 
-    for (const words of chatListAnnouncements(before.items, announced, shownChat, before.known)) {
+    for (const words of chatListAnnouncements(before.items, announced, shownChats, before.known)) {
       announce(words);
     }
   });
