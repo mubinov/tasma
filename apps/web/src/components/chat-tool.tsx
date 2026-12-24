@@ -16,8 +16,10 @@ import {
   ToolFallbackTrigger,
 } from "@kit/components/assistant-ui/elements/tool-fallback.aui";
 import { ToolGroupContent, ToolGroupRoot, ToolGroupTrigger } from "@kit/components/assistant-ui/elements/tool-group.aui";
-import { useRef, useState, type PropsWithChildren, type ReactNode, type RefObject } from "react";
+import { Fragment, useRef, useState, type PropsWithChildren, type ReactNode, type RefObject } from "react";
+import type { ChatPlace } from "../api/queries";
 import type { ChatRequest } from "../lib/chat-approval";
+import { changeCountWords, fileCountWords } from "../lib/chat-changes";
 import type { ChatPlanEntry, ChatQuestion, ChatTool, ChatToolContent } from "../lib/chat-fold";
 import {
   chatDiff,
@@ -29,13 +31,18 @@ import {
   chatToolResult,
   chatToolStatus,
   chatToolWaits,
+  type ChatChangesData,
   type ChatNoticeData,
   type ChatTerminalView,
   type ChatToolArtifact,
 } from "../lib/chat-messages";
 import { WarningIcon } from "../lib/icons";
 import { focusInView } from "../lib/focus-in-view";
+import { useMainChat } from "../lib/main-chat";
+import { openInSidePanel } from "../lib/open-in-side-panel";
+import { fileName } from "../lib/path-in";
 import { useFocusLost } from "../lib/use-focus-lost";
+import { ChangeCounts } from "./change-counts";
 
 const PLAN_STATUSES: Record<ChatPlanEntry["status"], TodoStatus> = {
   pending: "pending",
@@ -70,7 +77,7 @@ function toolBody(tool: ChatTool): ToolBody {
  * same trigger, so a change of the body keeps focus on the trigger.
  */
 export const ChatToolView: ToolCallMessagePartComponent = ({ artifact }) => {
-  const { tool, folder } = artifact as ChatToolArtifact;
+  const { tool, folder, chat } = artifact as ChatToolArtifact;
   const status = chatToolStatus(tool);
   const bodyKind = toolBody(tool).kind;
   // A diff and a terminal show open; any other tool opens while it waits for an answer.
@@ -92,7 +99,7 @@ export const ChatToolView: ToolCallMessagePartComponent = ({ artifact }) => {
         <ToolFallbackTrigger ref={triggerRef} toolName={chatToolName(tool)} status={status} />
         <ToolFallbackContent>
           <ToolBodyView key={bodyKind} triggerRef={triggerRef}>
-            <ChatToolBody tool={tool} folder={folder} />
+            <ChatToolBody tool={tool} folder={folder} chat={chat} />
           </ToolBodyView>
         </ToolFallbackContent>
       </ToolFallbackRoot>
@@ -133,7 +140,25 @@ function shownResult(result: unknown): unknown {
   return result === "" ? undefined : result;
 }
 
-export function ChatToolBody({ tool, folder }: ChatToolArtifact): ReactNode {
+/** Opens the file of a diff in the changes of the chat, in the side panel of the main chat. */
+function ShowInChanges({ chat, path }: { chat: ChatPlace; path: string }): ReactNode {
+  const main = useMainChat();
+
+  return main !== undefined && (
+    <button
+      type="button"
+      aria-label={`Show in Changes: ${fileName(path)}`}
+      onClick={() => {
+        openInSidePanel(main, { kind: "changes", chat, path });
+      }}
+      className="min-h-6 self-start text-sm text-subtle underline underline-offset-3 hover:text-text"
+    >
+      Show in Changes
+    </button>
+  );
+}
+
+export function ChatToolBody({ tool, folder, chat }: ChatToolArtifact): ReactNode {
   const body = toolBody(tool);
   const { type } = chatToolStatus(tool);
   const noOutput = type === "complete" || type === "incomplete" ? <p className="text-sm text-subtle">No output.</p> : null;
@@ -143,7 +168,10 @@ export function ChatToolBody({ tool, folder }: ChatToolArtifact): ReactNode {
       return body.diffs.map((diff, index) => (
         // A tool can change one file twice.
         // eslint-disable-next-line @eslint-react/no-array-index-key
-        <CodeDiff key={index} {...chatDiff(diff, folder)} cycle={0} />
+        <Fragment key={index}>
+          <CodeDiff {...chatDiff(diff, folder)} cycle={0} />
+          {tool.status === "completed" && <ShowInChanges chat={chat} path={diff.path} />}
+        </Fragment>
       ));
     case "block":
       return (
@@ -238,16 +266,40 @@ function QuestionView({ data }: DataProps): ReactNode {
   return <RequestView request={{ kind: "question", question: data as ChatQuestion }} className="my-2" />;
 }
 
+/** The edits of a reply that ended. */
+function ChangesView({ data }: DataProps): ReactNode {
+  const { chat, path, files, additions, deletions } = data as ChatChangesData;
+  const main = useMainChat();
+  const words = `Edited ${fileCountWords(files)}`;
+
+  return main !== undefined && (
+    <button
+      type="button"
+      aria-label={`${words}, ${changeCountWords({ additions, deletions })}`}
+      onClick={() => {
+        openInSidePanel(main, { kind: "changes", chat, path });
+      }}
+      className="my-2 flex min-h-8 w-full items-center gap-3 rounded-card border border-line bg-surface px-3 py-1.5 text-left text-sm text-text hover:border-graphic"
+    >
+      <span className="min-w-0 flex-1">{words}</span>
+      <ChangeCounts additions={additions} deletions={deletions} />
+    </button>
+  );
+}
+
 const PLAN_UI: AssistantDataUIProps = { name: "plan", render: PlanView };
 
 const NOTICE_UI: AssistantDataUIProps = { name: "notice", render: NoticeView };
 
 const QUESTION_UI: AssistantDataUIProps = { name: "question", render: QuestionView };
 
+const CHANGES_UI: AssistantDataUIProps = { name: "changes", render: ChangesView };
+
 /** Registers the views of the data parts of a chat while it is mounted. */
 export function ChatDataViews(): null {
   useAssistantDataUI(PLAN_UI);
   useAssistantDataUI(NOTICE_UI);
   useAssistantDataUI(QUESTION_UI);
+  useAssistantDataUI(CHANGES_UI);
   return null;
 }

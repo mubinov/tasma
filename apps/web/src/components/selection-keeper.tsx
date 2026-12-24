@@ -1,25 +1,41 @@
 import { Component, type ReactNode, type RefObject } from "react";
 import { pointAt, samePosition, selectionEnds, type SelectionEnds } from "../lib/code-selection";
 
-type SelectionKeeperProps = { content: RefObject<HTMLElement | null>; text: string; children: ReactNode };
+type SelectionKeeperProps<Text> = {
+  content: RefObject<HTMLElement | null>;
+  text: Text;
+  /** The lines of `previous` have the same places in `next`. By default, only for an equal text. */
+  keepsLines?: (previous: Text, next: Text) => boolean;
+  children: ReactNode;
+};
 
 /**
  * Keeps the selection when a commit replaces the DOM of a line that has an end
- * of it, and removes the selection when the text changes. A class, because only
+ * of it, and removes the selection when a new text moves the lines. A class, because only
  * `getSnapshotBeforeUpdate` can read the selection before the DOM changes.
  */
-export class SelectionKeeper extends Component<SelectionKeeperProps> {
+export class SelectionKeeper<Text> extends Component<SelectionKeeperProps<Text>> {
   override getSnapshotBeforeUpdate(): SelectionEnds {
     return selectionEnds(this.props.content.current!);
   }
 
-  override componentDidUpdate(previous: SelectionKeeperProps, _state: unknown, { anchor, focus }: SelectionEnds): void {
+  override componentDidUpdate(
+    previous: SelectionKeeperProps<Text>,
+    _state: unknown,
+    { anchor, focus }: SelectionEnds,
+  ): void {
     if (anchor === undefined && focus === undefined) {
       return;
     }
     const selection = document.getSelection()!;
-    if (previous.text !== this.props.text) {
+    const { text, keepsLines = Object.is } = this.props;
+    if (!keepsLines(previous.text, text)) {
       selection.removeAllRanges();
+      return;
+    }
+
+    // The keeper of another content can remove the selection in the same commit.
+    if (selection.rangeCount === 0) {
       return;
     }
 

@@ -1,4 +1,5 @@
 import { chatPlaceText, type ChatPlace } from "../api/queries";
+import { fileName } from "./path-in";
 
 /** `path` is absolute. */
 export type FileTarget = { kind: "file"; tag: string; path: string; line?: number };
@@ -28,7 +29,7 @@ export function targetKey(target: PanelTarget): string {
 export function targetTitle(target: PanelTarget): string {
   switch (target.kind) {
     case "file":
-      return target.path.slice(target.path.lastIndexOf("/") + 1);
+      return fileName(target.path);
     case "changes":
       return "Changes";
     case "task":

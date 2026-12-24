@@ -3,6 +3,7 @@ import { ProtocolError, type ChatAgent, type ChatEntry, type ChatEvent, type Cha
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatPlace } from "../../src/api/queries";
 import type { ChatRequest } from "../../src/lib/chat-approval";
+import { chatDiffLines } from "../../src/lib/chat-diff";
 import {
   CHAT_VIEW_START,
   foldChatEntries,
@@ -22,7 +23,6 @@ import {
   chatAnnouncements,
   chatAnswerText,
   chatDiff,
-  chatDiffLines,
   chatMessageActivity,
   chatNoticeText,
   chatOptionValueName,
@@ -131,6 +131,56 @@ describe("chatThreadMessage", () => {
       id: "u1",
       createdAt: new Date(AT),
       content: [{ type: "text", text: "Run the tests." }],
+    });
+  });
+
+  describe("the part of the edits", () => {
+    const edits = (id: string, status: ChatTool["status"], ...paths: string[]): ChatPart => ({
+      type: "tool",
+      tool: tool({ id, status, content: paths.map((path) => ({ type: "diff", path, oldText: "a", newText: "b\nc" })) }),
+    });
+    const partsOf = (message: ChatAgentMessage) => (
+      chatThreadMessage(message, FOLDER, AGENT, PLACE).content as readonly { type: string; data?: unknown }[]
+    ).filter(({ type }) => type === "data-changes");
+
+    it("comes last, with the place of the chat, the first file and the sums", () => {
+      const message = agentMessage([
+        edits("t1", "completed", "/work/saga/b.ts", "/work/saga/a.ts"),
+        edits("t2", "completed", "/work/saga/b.ts"),
+        { type: "text", text: "Done." },
+      ]);
+
+      expect((chatThreadMessage(message, FOLDER, AGENT, PLACE).content as readonly unknown[]).at(-1)).toEqual({
+        type: "data-changes",
+        data: { chat: PLACE, path: "/work/saga/b.ts", files: 2, additions: 6, deletions: 3 },
+      });
+    });
+
+    it("is absent with no edits, with only failed edits, and while the message runs", () => {
+      expect(partsOf(agentMessage([{ type: "text", text: "Done." }]))).toEqual([]);
+      expect(partsOf(agentMessage([edits("t1", "failed", "/work/saga/a.ts")]))).toEqual([]);
+      expect(partsOf(agentMessage([edits("t1", "completed", "/work/saga/a.ts")], { running: true }))).toEqual([]);
+    });
+
+    it("holds the edits of its own message when a user message divides the turn", () => {
+      const changes = (toolCallId: string, path: string) => toolCall({
+        toolCallId,
+        status: "completed",
+        content: [{ type: "diff", path, oldText: "a", newText: "b" }],
+      });
+      const { messages } = fold(chatEntries([
+        userMessage("Change a."),
+        changes("t1", "/work/saga/a.ts"),
+        userMessage("And b."),
+        changes("t2", "/work/saga/b.ts"),
+        turnEnd(),
+      ]));
+      const replies = messages.filter((message) => message.role === "assistant");
+
+      expect(replies.flatMap(partsOf)).toMatchObject([
+        { data: { path: "/work/saga/a.ts", files: 1 } },
+        { data: { path: "/work/saga/b.ts", files: 1 } },
+      ]);
     });
   });
 
@@ -254,7 +304,7 @@ describe("chatThreadMessage", () => {
         args: { command: "pnpm test" },
         argsText: '{\n  "command": "pnpm test"\n}',
         isError: false,
-        artifact: { tool: running, folder: FOLDER },
+        artifact: { tool: running, folder: FOLDER, chat: PLACE },
       },
     ]);
   });

@@ -37,6 +37,8 @@
   --color-match: var(--palette-match);
   --color-match-current: var(--palette-match-current);
   --color-jump: var(--palette-jump);
+  --color-added: var(--palette-added);
+  --color-removed: var(--palette-removed);
   --color-chart-1: var(--palette-chart-1);
   --color-chart-2: var(--palette-chart-2);
   --color-chart-3: var(--palette-chart-3);
@@ -320,6 +322,9 @@
   --palette-match-current: light-dark(#f5b83d, #7d5f00);
   /* The fill under `text` of the line that a file view jumps to. */
   --palette-jump: light-dark(#fdf0c4, #3a3216);
+  /* The fills under `text` of the marks and the counts of added and removed lines. No other text color holds on them. */
+  --palette-added: light-dark(#c9ecd5, #1f4a30);
+  --palette-removed: light-dark(#f8d0d0, #5a2a2e);
 
   /*
    * Categorical fills for diagrams, in order: blue, orange, green, red,

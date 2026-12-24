@@ -170,7 +170,7 @@ function RequestSection(
             ? (
                 <>
                   <p id={toolId} className="font-mono text-sm wrap-anywhere">{chatToolName(request.tool)}</p>
-                  <ChatToolBody tool={request.tool} folder={folder} />
+                  <ChatToolBody tool={request.tool} folder={folder} chat={place} />
                 </>
               )
             : (

@@ -11,11 +11,12 @@ import {
   type ChatState,
   type ChatStatus,
 } from "@tasma/protocol";
-import { diffLines } from "diff";
 import { attachmentPath } from "../api/attachments";
 import type { ChatPlace } from "../api/queries";
 import type { ChatActivity } from "./chat-activity";
 import type { ChatRequest } from "./chat-approval";
+import { changeTotals, chatFileChanges } from "./chat-changes";
+import { chatDiffLines, lineTexts, type ChatDiffLine, type ChatDiffSource } from "./chat-diff";
 import { resetTime } from "./chat-time";
 import type {
   ChatAgentMessage,
@@ -25,22 +26,18 @@ import type {
   ChatPart,
   ChatQuestion,
   ChatTool,
-  ChatToolContent,
   ChatView,
 } from "./chat-fold";
 import { pathIn } from "./path-in";
 
 /** What a tool part carries to the views of the panel. */
-export type ChatToolArtifact = { tool: ChatTool; folder: string };
+export type ChatToolArtifact = { tool: ChatTool; folder: string; chat: ChatPlace };
+
+/** What the last part of a reply with edits carries: the sums of its edits, and its first file. */
+export type ChatChangesData = { chat: ChatPlace; path: string; files: number; additions: number; deletions: number };
 
 /** What a notice part carries to the views of the panel: the agent is the agent of the chat. */
 export type ChatNoticeData = { notice: ChatNotice; agent: ChatAgent };
-
-export type ChatDiffLine = { kind: "context" | "added" | "removed"; text: string };
-
-export type ChatDiffSource = Omit<Extract<ChatToolContent, { type: "diff" }>, "type">;
-
-export type ChatDiffLines = { lines: readonly ChatDiffLine[]; additions: number; deletions: number };
 
 export type ChatDiff = { filename: string; lines: ChatDiffLine[]; additions: number; deletions: number };
 
@@ -81,9 +78,6 @@ type UserMessageCustom = { files: readonly MessageFile[] };
 
 /** The longest tool title or reason that an announcement keeps whole. */
 const SPOKEN_LIMIT = 120;
-
-/** jsdiff takes time quadratic in the edit distance: 500 lines keep one diff under about 40 ms. */
-const DIFF_EDIT_LIMIT = 500;
 
 /** The unchanged lines that a diff shows on each side of a change. */
 const DIFF_CONTEXT = 3;
@@ -244,7 +238,7 @@ export function chatThreadMessage(
     role: "assistant",
     id: message.id,
     createdAt,
-    content: message.parts.map((part) => threadPart(part, folder, agent)),
+    content: [...message.parts.map((part) => threadPart(part, folder, agent, place)), ...changesParts(message, place)],
     status: messageStatus(message),
     metadata: {
       custom: {
@@ -291,7 +285,17 @@ export function chatActivity({ parts, lastAt }: ChatAgentMessage): ChatActivity 
   };
 }
 
-function threadPart(part: ChatPart, folder: string, agent: ChatAgent): ThreadPart {
+/** The part of the edits of a message that ended, when it has any. */
+function changesParts(message: ChatAgentMessage, chat: ChatPlace): ThreadPart[] {
+  const files = message.running ? [] : chatFileChanges([message]);
+  if (files.length === 0) {
+    return [];
+  }
+  const data: ChatChangesData = { chat, path: files[0]!.path, files: files.length, ...changeTotals(files) };
+  return [{ type: "data-changes", data }];
+}
+
+function threadPart(part: ChatPart, folder: string, agent: ChatAgent, chat: ChatPlace): ThreadPart {
   switch (part.type) {
     case "text":
     case "reasoning":
@@ -303,14 +307,14 @@ function threadPart(part: ChatPart, folder: string, agent: ChatAgent): ThreadPar
     case "question":
       return { type: "data-question", data: part.question };
     case "tool":
-      return toolPart(part.tool, folder);
+      return toolPart(part.tool, folder, chat);
   }
 }
 
-function toolPart(tool: ChatTool, folder: string): ThreadPart {
+function toolPart(tool: ChatTool, folder: string, chat: ChatPlace): ThreadPart {
   const { input } = tool;
   const result = chatToolResult(tool);
-  const artifact: ChatToolArtifact = { tool, folder };
+  const artifact: ChatToolArtifact = { tool, folder, chat };
 
   return {
     type: "tool-call",
@@ -651,38 +655,6 @@ function addedTurnNotices(before: ChatView, after: ChatView): ChatNotice[] {
   return noticesOf(after.messages).filter((notice) => (notice.kind === "stopped" || notice.kind === "interrupted") && !known.has(notice));
 }
 
-/** The fold keeps the identity of a diff that did not change, so a new chat event compares only new diffs. */
-const DIFF_LINES = new WeakMap<ChatDiffSource, ChatDiffLines>();
-
-/**
- * Every line of a diff, with no marks. A change above `DIFF_EDIT_LIMIT` lines
- * gives the whole old text as removed and the whole new text as added.
- */
-export function chatDiffLines(diff: ChatDiffSource): ChatDiffLines {
-  const known = DIFF_LINES.get(diff);
-  if (known !== undefined) {
-    return known;
-  }
-
-  const oldText = diff.oldText ?? "";
-  const changes = diffLines(oldText, diff.newText, { maxEditLength: DIFF_EDIT_LIMIT }) ?? [
-    { removed: true, added: false, value: oldText },
-    { removed: false, added: true, value: diff.newText },
-  ];
-  const lines = changes.flatMap((change) => {
-    const kind = change.added ? "added" : change.removed ? "removed" : "context";
-    return lineTexts(change.value).map((text): ChatDiffLine => ({ kind, text }));
-  });
-
-  const result: ChatDiffLines = {
-    lines,
-    additions: lines.filter((line) => line.kind === "added").length,
-    deletions: lines.filter((line) => line.kind === "removed").length,
-  };
-  DIFF_LINES.set(diff, result);
-  return result;
-}
-
 /**
  * The rows of a diff, with the path inside the chat folder as the file name
  * when the file is in the folder. A mark row stands for the lines that the
@@ -734,15 +706,6 @@ function foldRun(run: readonly ChatDiffLine[], head: number, tail: number, words
     { line: { kind: run[0]!.kind, text: `⋯ ${String(hidden)} ${words}` }, count: hidden },
     ...rows(run.slice(run.length - tail)),
   ];
-}
-
-/** The lines of a text, with no empty line after a final line end. */
-function lineTexts(text: string): string[] {
-  const lines = text.split(/\r?\n/);
-  if (lines.at(-1) === "") {
-    lines.pop();
-  }
-  return lines;
 }
 
 /**

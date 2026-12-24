@@ -36,8 +36,11 @@ const READABILITY_CONTRACT: readonly { role: string; minimum: number }[] = [
 
 const CHART_ROLES = Array.from({ length: 8 }, (_, index) => `chart-${String(index + 1)}`);
 
-/** The fills of the find matches and of the line of a jump, which hold the page's text and no other foreground. */
-const TEXT_FILL_ROLES = ["match", "match-current", "jump"];
+/**
+ * The fills of the find matches, of the line of a jump and of the changed
+ * lines, which hold the page's text and no other foreground.
+ */
+const TEXT_FILL_ROLES = ["match", "match-current", "jump", "added", "removed"];
 
 const ROLES = [...SURFACES, ...READABILITY_CONTRACT.map(({ role }) => role), "line", ...CHART_ROLES, ...TEXT_FILL_ROLES];
 

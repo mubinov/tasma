@@ -1,6 +1,13 @@
 import type { AcpObject, ChatEvent } from "@tasma/protocol";
 import { describe, expect, it } from "vitest";
-import { chatFileChanges, lastReply } from "../../src/lib/chat-changes";
+import {
+  changeCountWords,
+  changeTotals,
+  chatFileChanges,
+  fileCountWords,
+  keptFileChanges,
+  lastReply,
+} from "../../src/lib/chat-changes";
 import { CHAT_VIEW_START, foldChatEntries, type ChatMessage } from "../../src/lib/chat-fold";
 import {
   BASH_OPTIONS,
@@ -258,5 +265,68 @@ describe("lastReply", () => {
 
     expect(messages).toHaveLength(1);
     expect(lastReply(messages)).toEqual(messages);
+  });
+});
+
+describe("the counts", () => {
+  it("adds the lines of all files", () => {
+    const files = chatFileChanges(messagesOf([
+      ...claudeEdit("t1", [diffOf(CART, "a", "b\nc")], []),
+      ...claudeEdit("t2", [diffOf(ORDER, "a", "b")], []),
+    ]));
+
+    expect(changeTotals(files)).toEqual({ additions: 3, deletions: 2 });
+    expect(changeTotals([])).toEqual({ additions: 0, deletions: 0 });
+  });
+
+  it("uses the singular for one", () => {
+    expect(changeCountWords({ additions: 1, deletions: 2 })).toBe("1 line added, 2 lines removed");
+    expect(changeCountWords({ additions: 0, deletions: 1 })).toBe("0 lines added, 1 line removed");
+    expect([fileCountWords(1), fileCountWords(2)]).toEqual(["1 file", "2 files"]);
+  });
+});
+
+describe("keptFileChanges", () => {
+  const entries = chatEntries([
+    ...lineEdit("t1", CART),
+    ...lineEdit("t2", ORDER),
+    ...lineEdit("t3", CART, 9),
+    toolCallUpdate({ toolCallId: "t2", locations: [{ path: ORDER, line: 5 }] }),
+  ]);
+  /** The files after each of the first `count` events of one log. */
+  const filesAt = (() => {
+    const views = entries.reduce(
+      (all, entry) => [...all, foldChatEntries(all.at(-1)!, [entry])],
+      [CHAT_VIEW_START],
+    );
+    return (count: number) => chatFileChanges(views[count]!.messages);
+  })();
+
+  it("gives the same list when no file changed", () => {
+    const before = filesAt(6);
+
+    expect(filesAt(6)).not.toBe(before);
+    expect(keptFileChanges(before, filesAt(6))).toBe(before);
+  });
+
+  it("keeps the identity of a file that did not change beside one that did", () => {
+    const before = filesAt(6);
+    const added = keptFileChanges(before, filesAt(9));
+    expect(added[0]).not.toBe(before[0]);
+    expect(added[0]!.edits).toHaveLength(2);
+    expect(added[1]).toBe(before[1]);
+
+    const moved = keptFileChanges(added, filesAt(10));
+    expect(moved[0]).toBe(added[0]);
+    expect(moved[1]!.edits[0]!.startLine).toBe(5);
+  });
+
+  it("gives a new list for a new file, and for a file that left", () => {
+    const one = filesAt(3);
+    const two = keptFileChanges(one, filesAt(6));
+
+    expect(two.map(({ path }) => path)).toEqual([CART, ORDER]);
+    expect(two[0]).toBe(one[0]);
+    expect(keptFileChanges(two, filesAt(3))).toEqual(one);
   });
 });

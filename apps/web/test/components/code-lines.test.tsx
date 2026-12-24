@@ -136,6 +136,22 @@ it("draws no number for a line that has none", () => {
   expect(container.querySelector("[aria-hidden]")!.textContent).toBe("");
 });
 
+it.each([
+  ["added", "+", "bg-added", "Added: "],
+  ["removed", "−", "bg-removed", "Removed: "],
+  ["context", "", "bg-surface", ""],
+] as const)("draws the mark, the fill and the hidden words of a line of a diff that is %s", (change, mark, fill, words) => {
+  const { container } = render(<CodeLine number={7} text="a" change={change} words={words} />);
+  const column = container.querySelector("[aria-hidden]")!;
+  const hidden = container.querySelector(".sr-only");
+
+  expect(column.textContent).toBe(`7${mark}`);
+  expect([...column.classList]).toEqual(expect.arrayContaining([fill, "sticky", "select-none"]));
+  expect(container.querySelector("[data-code-text]")!.className).not.toContain("bg-");
+  expect(hidden?.textContent ?? "").toBe(words);
+  expect(hidden?.classList.contains("select-none") ?? true).toBe(true);
+});
+
 it("moves the line of a target to the middle, fully left, with the bar and 3 seconds of the jump color", () => {
   vi.useFakeTimers();
   const text = numbered(100);

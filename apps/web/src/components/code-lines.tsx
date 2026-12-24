@@ -13,31 +13,45 @@ import {
 import { flushSync } from "react-dom";
 import { pointAt, samePosition, selectionEnds } from "../lib/code-selection";
 import { measureLines, textBetween } from "../lib/code-text";
+import {
+  drawnLines,
+  LINE_REM,
+  MIN_NUMBER_WIDTH,
+  OVERSCAN,
+  remInPixels,
+  sameDrawn,
+  selectedLines,
+  type Drawn,
+} from "../lib/drawn-lines";
 import { pressedLetter } from "../lib/pressed-letter";
+import type { ChatDiffLine } from "../lib/chat-diff";
 import type { CodeToken, ColoredLines } from "../lib/use-code-colors";
 import { useNoticeStore } from "../store/notices";
 import { SelectionKeeper } from "./selection-keeper";
 
-const LINE_REM = 1.25;
-
 /** The space above the first line and below the last one. */
 const EDGE_REM = 0.375;
-
-/** The lines drawn past each edge of the view. */
-const OVERSCAN = 20;
-
-const MIN_NUMBER_WIDTH = 4;
 
 const JUMP_COLOR_MS = 3000;
 
 const MAX_SPOKEN_LENGTH = 200;
 
 export type CodeLineProps = {
-  number?: number;
+  number?: number | undefined;
   text: string;
   tokens?: readonly CodeToken[] | undefined;
   /** The bar of a jump, or the bar with the jump color. */
   mark?: "bar" | "jump" | undefined;
+  /** For a line of a diff. It gives the mark and the fill of the number, which stay at the left edge of the view. */
+  change?: ChatDiffLine["kind"];
+  /** What a screen reader says before the text. */
+  words?: string | undefined;
+};
+
+const CHANGE_LOOKS: Record<ChatDiffLine["kind"], { mark: string; className: string }> = {
+  context: { mark: "", className: "bg-surface text-dim" },
+  added: { mark: "+", className: "bg-added text-text" },
+  removed: { mark: "−", className: "bg-removed text-text" },
 };
 
 const BAR_CLASS = "after:absolute after:inset-y-0 after:left-0 after:w-[3px] after:bg-text";
@@ -58,21 +72,34 @@ function shownText(text: string): string {
 }
 
 /** One line of code with its number. The parent sets the font, and the width of the number as `--code-number-width`. */
-export function CodeLine({ number, text, tokens, mark }: CodeLineProps): ReactNode {
+export function CodeLine({ number, text, tokens, mark, change, words }: CodeLineProps): ReactNode {
   const jump = mark === "jump";
+  const look = change && CHANGE_LOOKS[change];
 
   return (
     <div
       dir="ltr"
       className={`relative flex h-5 leading-5 whitespace-pre [tab-size:4] ${jump ? JUMP_CLASS : mark === "bar" ? BAR_CLASS : ""}`}
     >
-      <span
-        aria-hidden="true"
-        className={`relative box-content w-(--code-number-width) shrink-0 pr-3.5 pl-2 text-right select-none ${jump ? "text-text" : "text-dim"}`}
-      >
-        {number}
-      </span>
-      {mark !== undefined && <span className="sr-only select-none">{`Line ${String(number)} `}</span>}
+      {look === undefined
+        ? (
+            <span
+              aria-hidden="true"
+              className={`relative box-content w-(--code-number-width) shrink-0 pr-3.5 pl-2 text-right select-none ${jump ? "text-text" : "text-dim"}`}
+            >
+              {number}
+            </span>
+          )
+        : (
+            <span
+              aria-hidden="true"
+              className={`sticky left-0 z-1 mr-2.5 flex shrink-0 px-2 text-right select-none ${look.className}`}
+            >
+              <span className="w-(--code-number-width)">{number}</span>
+              <span className="w-[2ch]">{look.mark}</span>
+            </span>
+          )}
+      {words !== undefined && words !== "" && <span className="sr-only select-none">{words}</span>}
       <span data-code-text className="relative pr-4">
         {tokens?.map((token, index) => (
           // On the jump color, some token colors are not readable.
@@ -101,25 +128,6 @@ type Jump = {
 function jumpTo(target: Target | undefined, count: number, serial: number): Jump {
   const line = target !== undefined && target.line <= count ? target.line - 1 : undefined;
   return { target, line, colored: line !== undefined, serial };
-}
-
-/** The lines to draw: from `first` to before `last`, and the lines with an end of the selection. */
-type Drawn = { first: number; last: number; ends: readonly number[] };
-
-function drawnLines({ first, last, ends }: Drawn, count: number): number[] {
-  const lines = new Set(ends.filter((line) => line < count));
-  for (let line = first; line < Math.min(last, count); line += 1) {
-    lines.add(line);
-  }
-  return [...lines].sort((a, b) => a - b);
-}
-
-function sameDrawn(one: Drawn, other: Drawn): boolean {
-  return one.first === other.first && one.last === other.last && one.ends.join() === other.ends.join();
-}
-
-function remInPixels(): number {
-  return Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
 }
 
 type CodeLinesProps = {
@@ -152,8 +160,7 @@ export function CodeLines({ name, text, colors, target, regionRef }: CodeLinesPr
     const top = region.scrollTop - EDGE_REM * rem;
     const first = Math.max(0, Math.floor(top / (LINE_REM * rem)) - OVERSCAN);
     const last = Math.ceil((top + region.clientHeight) / (LINE_REM * rem)) + OVERSCAN;
-    const { anchor, focus } = selectionEnds(contentRef.current!);
-    const next = { first, last, ends: [anchor, focus].flatMap((end) => (end === undefined ? [] : [end.line])) };
+    const next = { first, last, ends: selectedLines(contentRef.current!) };
     setDrawn((current) => (sameDrawn(current, next) ? current : next));
   }
 
@@ -281,6 +288,7 @@ export function CodeLines({ name, text, colors, target, regionRef }: CodeLinesPr
                   text={lines[line]!}
                   tokens={colors[line]}
                   mark={marked ? (jump.colored ? "jump" : "bar") : undefined}
+                  words={marked ? `Line ${String(line + 1)} ` : undefined}
                 />
               </div>
             );

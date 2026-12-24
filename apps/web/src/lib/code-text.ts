@@ -20,7 +20,7 @@ export function measureLines(text: string): { lines: string[]; columns: number }
   return { lines, columns: lines.reduce((longest, line) => Math.max(longest, columnsOf(line)), 0) };
 }
 
-function columnsOf(line: string): number {
+export function columnsOf(line: string): number {
   let columns = 0;
   for (let index = 0; index < line.length; index += 1) {
     const code = line.charCodeAt(index);

@@ -9,15 +9,18 @@ function textElement(line: Element): Element {
 }
 
 /** The place in the file of a point of the selection, or `undefined` for a point outside `content`. */
-function positionAt(content: Element, node: Node | null, offset: number): TextPosition | undefined {
+export function positionAt(content: Element, node: Node | null, offset: number): TextPosition | undefined {
   if (node === null || !content.contains(node)) {
     return undefined;
   }
   if (node === content) {
     const line = content.children[offset];
-    return line === undefined
-      ? { line: lineOf(content.lastElementChild!), column: textElement(content.lastElementChild!).textContent.length }
-      : { line: lineOf(line), column: 0 };
+    if (line !== undefined) {
+      return { line: lineOf(line), column: 0 };
+    }
+    // A text out of view has no drawn line.
+    const last = content.lastElementChild;
+    return last === null ? undefined : { line: lineOf(last), column: textElement(last).textContent.length };
   }
 
   const line = (node instanceof Element ? node : node.parentElement!).closest("[data-line]")!;

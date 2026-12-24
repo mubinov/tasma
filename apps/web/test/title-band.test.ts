@@ -61,12 +61,14 @@ it("reads a .ts file as TypeScript, where angle brackets open no JSX", () => {
 
 /** Boxes that stick to the top of a scroll region of their own, which sits below the band, and not of the window. */
 const STICKY_IN_A_REGION = new Set([
+  "components/changed-files.tsx: \"sticky top-0 left-0 z-3 flex w-[100cqw] items-baseline gap-2.5 border-b border-line bg-surface-2 px-3.5 py-1.5\"",
   "components/virtual-list.tsx: \"sticky top-2 z-(--layer-scroll-to-top) flex h-0 items-start justify-center\"",
   "components/task-tab.tsx: \"sticky top-0 z-(--layer-top-bar) flex h-12 items-center justify-between gap-3 border-b border-line bg-surface px-5 text-sm text-dim [[role=tabpanel]:has(&:focus-within)]:min-h-px [[role=tabpanel]:has(&:not(:focus-within))]:scroll-pt-14\"",
 ]);
 
-/** Boxes that stick to the left of the page and never to the top. */
+/** Boxes that stick to the left of the page or of a scroll region and never to the top. */
 const STICKY_SIDEWAYS = new Set([
+  "components/code-lines.tsx: `sticky left-0 z-1 mr-2.5 flex shrink-0 px-2 text-right select-none ${look.className}`",
   "components/top-row.tsx: \"sticky left-(--sidebar-width) w-[min(100%,calc(100vw-var(--sidebar-width)))]\"",
 ]);
 

@@ -13,11 +13,19 @@ export type SidePanelState = {
   open: boolean;
 };
 
+/** The edits that the tab of the changes shows. */
+export type ChangesFilter = "chat" | "reply";
+
 /** What a tab keeps while its content is not on the page. */
 export type TabView = {
   scrollTop?: number;
   /** The open state of each comment that the user opened or closed, by comment id. */
   comments?: ReadonlyMap<number, boolean>;
+  changes?: ChangesFilter;
+  /** The list of changes that `scrollTop` belongs to. */
+  topKey?: string;
+  /** The last target whose place the tab showed. */
+  shownTarget?: PanelTarget;
 };
 
 type SidePanelStore = {
