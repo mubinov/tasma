@@ -29,6 +29,7 @@ vi.mock(import("../../src/api/files"), async (importOriginal) => ({
 
 const PATH = "/repos/saga/src/cart.ts";
 const OUTSIDE = "/tmp/notes.txt";
+const IMAGE = "/tmp/logo.png";
 const TASK_PAGE = "/tasks/SAGA/SAGA-3?chat=2";
 const EDITOR_ITEMS = ["Open in editor", "Show in Finder", "Copy path"];
 
@@ -190,12 +191,15 @@ it("opens nothing after a click that an earlier handler prevented", async () => 
 
 const [[, click]] = FILE_LINK_WAYS as [typeof FILE_LINK_WAYS[number]];
 
-/** The chat with links to two lines of cart.ts, to it through `linked/..`, to README.md and to a file outside. */
+/**
+ * The chat with links to two lines of cart.ts, to it through `linked/..`, to README.md, and to a text file and an image
+ * outside the project.
+ */
 async function renderChat(path: string) {
   const entries = chatEntries([
     userMessage("Where is the merge?"),
     textChunk(
-      `In [the merge](src/cart.ts#L2), [the count](src/cart.ts#L3), [the rules](README.md), [the linked file](linked/../src/cart.ts) and [the notes](${OUTSIDE}#L4).`,
+      `In [the merge](src/cart.ts#L2), [the count](src/cart.ts#L3), [the rules](README.md), [the linked file](linked/../src/cart.ts), [the notes](${OUTSIDE}#L4) and [the logo](${IMAGE}).`,
     ),
     turnEnd(),
   ]);
@@ -205,7 +209,8 @@ async function renderChat(path: string) {
     [filePath(PATH)]: cart,
     [filePath(PATH, "1")]: cart,
     [filePath("/repos/saga/README.md")]: fileReply("# Rules", "1"),
-    [filePath(OUTSIDE)]: fileRefusal("file-outside-project"),
+    [filePath(OUTSIDE)]: fileReply("a\nb\nc\nd", "1"),
+    [filePath(IMAGE)]: fileRefusal("file-not-text"),
   });
   stub.serve(0, { cursor: entries.length, entries });
   const router = await renderDashboard(stub, path);
@@ -263,13 +268,24 @@ describe("a link in the text of the agent", () => {
     });
   });
 
-  it.each(FILE_LINK_WAYS)("opens the editor for a file outside the project by %s, with no tab, and keeps the focus", async (_name, way) => {
+  it.each(FILE_LINK_WAYS)("opens a tab at the line for a file outside the project by %s, and keeps the focus", async (_name, way) => {
     const { link, open } = await renderChat(OPEN_PATH);
     await open("the notes", way);
 
-    expect(openFile).toHaveBeenCalledExactlyOnceWith(OUTSIDE, 4);
-    expect(panels().size).toBe(0);
+    expect(panels().get("SAGA/SAGA-3/2")!.tabs).toEqual([{ kind: "file", tag: "SAGA", path: OUTSIDE, line: 4 }]);
+    await frame();
+    expect(spoken()).toEqual(expect.arrayContaining(["notes.txt opened in the side panel", "Line 4 of 4: d"]));
     expect(document.activeElement).toBe(await link("the notes"));
+    expect(openFile).not.toHaveBeenCalled();
+  });
+
+  it.each(FILE_LINK_WAYS)("opens the editor for a file that is not text by %s, with no tab, and keeps the focus", async (_name, way) => {
+    const { link, open } = await renderChat(OPEN_PATH);
+    await open("the logo", way);
+
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(IMAGE, undefined);
+    expect(panels().size).toBe(0);
+    expect(document.activeElement).toBe(await link("the logo"));
   });
 
   it("opens the side panel of the Chats screen from the task page", async () => {

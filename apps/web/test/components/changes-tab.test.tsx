@@ -259,17 +259,20 @@ describe("the list", () => {
     expect(copied()).toBe("a\nb");
   });
 
-  it("opens a file in a tab of the panel from its path", async () => {
-    const { user } = await renderTab(TWO_REPLIES, { replies: { [filePath(CART)]: fileReply("a", "1") } });
+  it.each([
+    ["a file of the project", "src/cart.ts", CART, "cart.ts"],
+    ["a file outside the project", NOTES, NOTES, "notes.txt"],
+  ])("opens %s in a tab of the panel from its path", async (_name, shown, path, title) => {
+    const { user } = await renderTab(TWO_REPLIES, { replies: { [filePath(path)]: fileReply("a", "1") } });
 
-    await user.click(inTab().getByRole("button", { name: "src/cart.ts" }));
+    await user.click(inTab().getByRole("button", { name: shown }));
 
     await waitFor(() => {
-      expect(tabNames()).toEqual(["Changes", "cart.ts"]);
+      expect(tabNames()).toEqual(["Changes", title]);
     });
     expect(useSidePanelStore.getState().panels.get("SAGA/SAGA-3/2")!.tabs[1])
-      .toEqual({ kind: "file", tag: "SAGA", path: CART });
-    expect(focused()).toBe(tab("cart.ts"));
+      .toEqual({ kind: "file", tag: "SAGA", path });
+    expect(focused()).toBe(tab(title));
   });
 });
 

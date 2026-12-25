@@ -32,7 +32,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each<FileTarget>([TARGET, { kind: "file", tag: "SAGA", path: PATH }])("opens a file inside the project: %j", async (target) => {
+it.each<FileTarget>([TARGET, { kind: "file", tag: "SAGA", path: PATH }])("opens the tab of a text file: %j", async (target) => {
   const { context } = setUp(fileReply("a", "1"));
 
   await openCheckedFile(context, target, open);
@@ -41,7 +41,7 @@ it.each<FileTarget>([TARGET, { kind: "file", tag: "SAGA", path: PATH }])("opens 
   expect(openFile).not.toHaveBeenCalled();
 });
 
-it.each(["file-outside-project", "project-has-no-folder"] as const)("opens only the editor, at the line, after %s", async (code) => {
+it.each(["file-not-text", "file-too-large"] as const)("opens only the editor, at the line, after %s", async (code) => {
   const { context } = setUp(fileRefusal(code));
 
   await openCheckedFile(context, TARGET, open);
@@ -50,7 +50,7 @@ it.each(["file-outside-project", "project-has-no-folder"] as const)("opens only 
   expect(open).not.toHaveBeenCalled();
 });
 
-it.each(["file-not-found", "file-too-large", "file-not-text", "file-unreadable"] as const)("opens the file after %s", async (code) => {
+it.each(["file-not-found", "file-unreadable", "internal"] as const)("opens the tab after %s", async (code) => {
   const { context } = setUp(fileRefusal(code));
 
   await openCheckedFile(context, TARGET, open);
@@ -59,7 +59,7 @@ it.each(["file-not-found", "file-too-large", "file-not-text", "file-unreadable"]
   expect(openFile).not.toHaveBeenCalled();
 });
 
-it("opens the file when no answer comes", async () => {
+it("opens the tab when no answer comes", async () => {
   const { context } = setUp(Promise.reject(new Error("connection refused")));
 
   await openCheckedFile(context, TARGET, open);
@@ -82,20 +82,19 @@ it.each([
   expect(open).toHaveBeenCalledExactlyOnceWith({ ...TARGET, path: resolved });
 });
 
-it("gives the editor the path of the link when the read of a path with .. is refused", async () => {
-  const { context } = setUp(fileRefusal("file-outside-project"));
-  const path = "/repos/saga/linked/../src/cart.ts";
+it("gives the editor the path that the daemon checked, for a path with ..", async () => {
+  const { context } = setUp(fileRefusal("file-not-text"));
 
-  await openCheckedFile(context, { ...TARGET, path }, open);
+  await openCheckedFile(context, { ...TARGET, path: "/repos/saga/linked/../src/cart.ts" }, open);
 
-  expect(openFile).toHaveBeenCalledExactlyOnceWith(path, 42);
+  expect(openFile).toHaveBeenCalledExactlyOnceWith(PATH, 42);
   expect(open).not.toHaveBeenCalled();
 });
 
-it("reads the file also when the cache has it", async () => {
+it("opens the editor at a second click on a file that is now too large", async () => {
   const { stub, context } = setUp(fileReply("a", "1"));
   await openCheckedFile(context, TARGET, open);
-  stub.replies[filePath(PATH, "1")] = fileRefusal("file-outside-project");
+  stub.replies[filePath(PATH, "1")] = fileRefusal("file-too-large");
 
   await openCheckedFile(context, { ...TARGET, line: 7 }, open);
 
@@ -115,7 +114,7 @@ it("opens the tab of the file in the side panel of the main chat", async () => {
 
 it("shows the notice of the editor when it fails", async () => {
   vi.mocked(openFile).mockRejectedValue(new FileActionError("refused", 404));
-  const { context } = setUp(fileRefusal("file-outside-project"));
+  const { context } = setUp(fileRefusal("file-not-text"));
 
   await openCheckedFile(context, TARGET, open);
 

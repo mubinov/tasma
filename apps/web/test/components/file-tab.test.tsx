@@ -200,9 +200,10 @@ describe.each(FILE_LINK_WAYS)("a file link in formatted Markdown, by %s", (_name
   const DOC: FileTarget = { ...CART, path: "/repos/saga/docs/guide.md" };
   const RULES = "/repos/saga/docs/rules.md";
   const NOTES = "/tmp/notes.txt";
+  const LOGO = "/tmp/logo.png";
   const TEXT = `# Guide
 
-[the rules](rules.md) [the merge](../src/cart.ts#L3) [the end](guide.md#L5) [the start](guide.md) [the notes](${NOTES}#L4)
+[the rules](rules.md) [the merge](../src/cart.ts#L3) [the end](guide.md#L5) [the start](guide.md) [the notes](${NOTES}#L4) [the logo](${LOGO})
 
 The end.`;
 
@@ -216,7 +217,8 @@ The end.`;
       [filePath(RULES)]: fileReply("# Rules", "1"),
       [filePath(PATH)]: fileReply(numbered(5), "1"),
       [filePath(PATH, "1")]: unchangedReply("1"),
-      [filePath(NOTES)]: fileRefusal("file-outside-project"),
+      [filePath(NOTES)]: fileReply(numbered(5), "1"),
+      [filePath(LOGO)]: fileRefusal("file-not-text"),
     });
     openTabs([CART]);
     await settled();
@@ -272,10 +274,23 @@ The end.`;
     expect(spoken().at(-1)).toBe("guide.md opened in the side panel");
   });
 
-  it("to a file outside the project opens the editor, and keeps the focus", async () => {
-    const link = await openLink("the notes");
+  it("to a file outside the project opens its tab at the line with the full path, and the tab gets the focus", async () => {
+    await openLink("the notes");
 
-    expect(openFile).toHaveBeenCalledExactlyOnceWith(NOTES, 4);
+    expect(targets()).toEqual([DOC, CART, { ...CART, path: NOTES, line: 4 }]);
+    await waitFor(() => {
+      expect(focused()).toBe(tab("notes.txt"));
+    });
+    expect(inTab().getByText(NOTES)).toBeTruthy();
+    await frame();
+    expect(said("Line 4 of 5: line 4")).toBe(1);
+    expect(openFile).not.toHaveBeenCalled();
+  });
+
+  it("to a file that is not text opens the editor, and keeps the focus", async () => {
+    const link = await openLink("the logo");
+
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(LOGO, undefined);
     expect(targets()).toEqual([DOC, CART]);
     expect(focused()).toBe(link);
   });
@@ -286,7 +301,6 @@ describe("the states", () => {
     ["does not exist.", fileRefusal("file-not-found")],
     ["is larger than 5 MB.", fileRefusal("file-too-large")],
     ["is not a text file.", fileRefusal("file-not-text")],
-    ["is outside the project folder.", fileRefusal("file-outside-project")],
     ["cannot be read.", fileRefusal("file-unreadable")],
   ] as const;
 

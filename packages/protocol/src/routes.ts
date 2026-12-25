@@ -91,8 +91,9 @@ export const OPEN_ROUTES: readonly Route[] = [routes.health];
 export type ProjectQuery = { path: string };
 
 /**
- * Which file of a project a read gives. `path` is absolute. `version` is the
- * version that the caller has, sent back unchanged; an empty value is no value.
+ * Which file a read gives. `path` is absolute, and can name a file outside the
+ * folder of the project. `version` is the version that the caller has, sent back
+ * unchanged; an empty value is no value.
  */
 export type ProjectFileQuery = { path: string; version?: string };
 

@@ -18,13 +18,9 @@ async function scene(): Promise<{ root: string; server: TestServer; folder: stri
   const root = await projectsRoot("ALPHA");
   const folder = join(await projectsRoot(), "shop");
   await mkdir(folder);
-  await declare(root, folder);
+  await plant(projectConfig(root, "ALPHA"), `path: ${JSON.stringify(folder)}\n`);
   const server = await serving(root, (host) => fileRoutes({ root, host, lister: createFileLister() }));
   return { root, server, folder };
-}
-
-async function declare(root: string, path: string): Promise<void> {
-  await plant(projectConfig(root, "ALPHA"), `path: ${JSON.stringify(path)}\n`);
 }
 
 function request(server: TestServer, path: string, version?: string, tag = "ALPHA"): Promise<Response> {
@@ -110,49 +106,28 @@ describe("GET /projects/{project}/file", () => {
     await expect(read(server, join(folder, "README.md"))).resolves.toEqual(target);
   });
 
-  it("reads through a project folder that is itself a link", async () => {
-    const { root, server, folder } = await scene();
-    await plant(join(folder, "cart.ts"), "text");
-    const linked = join(dirname(folder), "linked");
-    await symlink(folder, linked);
-    await declare(root, linked);
-
-    await expect(read(server, join(linked, "cart.ts"))).resolves.toMatchObject({ text: "text" });
-    await expect(read(server, join(folder, "cart.ts"))).resolves.toMatchObject({ text: "text" });
-  });
-
-  it("reads a file of a project whose folder is the root of the disk", async () => {
-    const { root, server, folder } = await scene();
-    await plant(join(folder, "cart.ts"), "text");
-    await declare(root, "/");
-
-    await expect(read(server, join(folder, "cart.ts"))).resolves.toMatchObject({ text: "text" });
-  });
-
-  describe("refuses with file-outside-project", () => {
-    it("a path outside, a path with .., and a sibling folder whose name starts with the name of the folder", async () => {
-      const { server, folder } = await scene();
-      const above = dirname(folder);
-      await plant(join(above, "secret.txt"), "secret");
-      await plant(join(above, "shop-old/cart.ts"), "secret");
-
-      for (const path of [join(above, "secret.txt"), `${folder}/../secret.txt`, join(above, "shop-old/cart.ts"), above]) {
-        await expectRefusal(server, path, 403, "file-outside-project");
-      }
-    });
-
-    it("a link to a file outside and a file under a linked folder, with no name of the target", async () => {
+  describe("reads a file outside the folder of the project", () => {
+    it.each([
+      ["by its absolute path", (folder: string) => join(dirname(folder), "private/notes.txt")],
+      ["by a path with ..", (folder: string) => `${folder}/../private/notes.txt`],
+      ["by a link in the folder", (folder: string) => join(folder, "link.txt")],
+      ["below a linked folder", (folder: string) => join(folder, "linked/notes.txt")],
+    ])("%s", async (_name, pathOf) => {
       const { server, folder } = await scene();
       const outside = join(dirname(folder), "private");
-      await plant(join(outside, "secret.txt"), "secret");
-      await symlink(join(outside, "secret.txt"), join(folder, "link.txt"));
+      await plant(join(outside, "notes.txt"), "notes");
+      await symlink(join(outside, "notes.txt"), join(folder, "link.txt"));
       await symlink(outside, join(folder, "linked"));
 
-      for (const path of [join(folder, "link.txt"), join(folder, "linked/secret.txt")]) {
-        await expectRefusal(server, path, 403, "file-outside-project");
-        const refusal = await failure(await request(server, path));
-        expect(refusal.message).not.toContain("private");
-      }
+      await expect(read(server, pathOf(folder))).resolves.toMatchObject({ text: "notes" });
+    });
+
+    it("of a project with no folder", async () => {
+      const { root, server, folder } = await scene();
+      await plant(join(folder, "cart.ts"), "text");
+      await rm(projectConfig(root, "ALPHA"));
+
+      await expect(read(server, join(folder, "cart.ts"))).resolves.toMatchObject({ text: "text" });
     });
   });
 
@@ -187,46 +162,32 @@ describe("GET /projects/{project}/file", () => {
     await expectRefusal(server, path, 422, "file-too-large");
   });
 
-  it("refuses bytes that are no text, a folder and a pipe with file-not-text", async () => {
+  it("refuses bytes that are no text, a folder, a pipe and a loop of links with file-not-text", async () => {
     const { server, folder } = await scene();
     await plant(join(folder, "nul.txt"), "a\0b");
     await writeFile(join(folder, "latin.txt"), Uint8Array.of(0x67, 0x72, 0xf6));
     await writeFile(join(folder, "logo.png"), PNG);
     await mkdir(join(folder, "src"));
     await execFile("mkfifo", [join(folder, "pipe")]);
+    await symlink("loop", join(folder, "loop"));
 
-    for (const name of ["nul.txt", "latin.txt", "logo.png", "src", "pipe"]) {
+    for (const name of ["nul.txt", "latin.txt", "logo.png", "src", "pipe", "loop"]) {
       await expectRefusal(server, join(folder, name), 422, "file-not-text");
     }
     await expectRefusal(server, folder, 422, "file-not-text");
   });
 
-  it("refuses a file with no read permission and a path that does not resolve with file-unreadable", async () => {
+  it("refuses a file with no read permission and a file in a closed folder with file-unreadable", async () => {
     const { server, folder } = await scene();
     await plant(join(folder, "locked.txt"), "text");
     await chmod(join(folder, "locked.txt"), 0o000);
     await plant(join(folder, "closed/cart.ts"), "text");
     await chmod(join(folder, "closed"), 0o000);
     onTestFinished(() => chmod(join(folder, "closed"), 0o700));
-    await symlink("loop", join(folder, "loop"));
 
-    for (const name of ["locked.txt", "closed/cart.ts", "loop"]) {
+    for (const name of ["locked.txt", "closed/cart.ts"]) {
       await expectRefusal(server, join(folder, name), 422, "file-unreadable");
     }
-  });
-
-  it("refuses a project with no folder with project-has-no-folder", async () => {
-    const { root, server, folder } = await scene();
-    await rm(projectConfig(root, "ALPHA"));
-
-    const response = await request(server, join(folder, "cart.ts"));
-
-    expect(response.status).toBe(409);
-    await expect(failure(response)).resolves.toEqual({
-      kind: "daemon",
-      code: "project-has-no-folder",
-      message: "project ALPHA has no folder to read files in",
-    });
   });
 
   it("refuses a tag that the tree does not list, as the other project routes do", async () => {

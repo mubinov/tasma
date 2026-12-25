@@ -196,7 +196,6 @@ describe("the status of a refusal", () => {
     ["task-has-no-workflow", 409],
     ["step-stale", 409],
     ["project-has-no-folder", 409],
-    ["file-outside-project", 403],
     ["file-not-found", 404],
     ["file-too-large", 422],
     ["file-not-text", 422],

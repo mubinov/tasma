@@ -93,7 +93,6 @@ export type DaemonErrorCode
     | "task-has-no-workflow"
     | "step-stale"
     | "project-has-no-folder"
-    | "file-outside-project"
     | "file-not-found"
     | "file-too-large"
     | "file-not-text"

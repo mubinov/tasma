@@ -23,8 +23,8 @@ function withoutParentSegments(path: string): string {
 
 /**
  * Reads the file, then gives the target of its tab in a side panel to `open`.
- * A file that no read of the project can give opens in the editor. It never
- * rejects.
+ * A file that a tab cannot show opens in the editor. After each other failure,
+ * the tab shows the state. It never rejects.
  */
 export async function openCheckedFile(
   { client, queryClient }: Clients,
@@ -34,8 +34,8 @@ export async function openCheckedFile(
   const path = withoutParentSegments(target.path);
   const { failure } = await queryClient.query(projectFileQuery(client, target.tag, path));
 
-  if (failure === "file-outside-project" || failure === "project-has-no-folder") {
-    await openFileLink(target.path, target.line, reopenNotice);
+  if (failure === "file-not-text" || failure === "file-too-large") {
+    await openFileLink(path, target.line, reopenNotice);
   } else {
     open({ ...target, path });
   }

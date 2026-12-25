@@ -89,8 +89,8 @@ export type ProjectFiles = {
 };
 
 /**
- * The text of one file of a project. `version` is an opaque string. `changed`
- * is false when the file still has the version that the caller sent.
+ * The text of one file, at any path of the disk. `version` is an opaque string.
+ * `changed` is false when the file still has the version that the caller sent.
  */
 export type ProjectFile
   = | { changed: true; version: string; text: string }

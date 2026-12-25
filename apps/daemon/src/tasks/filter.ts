@@ -2,8 +2,8 @@
 // a listing keeps. Every route that reads a query reads it here — the task listing its
 // filter, the read of one task its options, the read of a task's text its
 // selection, the resolution of a project the directory it asks about, the read of
-// a file of a project its path and its version, the read of the feed and the
-// read of a chat log their cursors, the list of the chats of all projects its
+// a file its path and its version, the read of the feed and the read of a chat
+// log their cursors, the list of the chats of all projects its
 // filter and its cursor, the setup read its mode and its skip flag,
 // and every route over the store that takes no query the assertion that none was
 // sent — so one set of rules covers them all. The liveness route stands outside them: the server

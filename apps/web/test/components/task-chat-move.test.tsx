@@ -34,6 +34,7 @@ const ORDER = "/repos/saga/src/order.ts";
 const README = "/repos/saga/README.md";
 const OUTSIDE = "/tmp/notes.txt";
 const CART_LINE: PanelTarget = { kind: "file", tag: "SAGA", path: CART, line: 2 };
+const OUTSIDE_LINE: PanelTarget = { kind: "file", tag: "SAGA", path: OUTSIDE, line: 4 };
 const README_TAB: PanelTarget = { kind: "file", tag: "SAGA", path: README };
 
 beforeEach(() => {
@@ -94,7 +95,7 @@ async function open(path = CHAT_PAGE, { replies = {}, strict = false, log = LOG 
     [filePath(CART, "1")]: cart,
     [filePath(README)]: readme,
     [filePath(README, "1")]: readme,
-    [filePath(OUTSIDE)]: fileRefusal("file-outside-project"),
+    [filePath(OUTSIDE)]: fileReply("a\nb\nc\nd", "1"),
     ...replies,
   });
   stub.serve(0, log);
@@ -159,6 +160,7 @@ describe("a click in the chat of the task page", () => {
   it.each<[string, PanelTarget, (user: ReturnType<typeof userEvent.setup>) => Promise<HTMLElement>]>([
     ["a file link", CART_LINE, () => link()],
     ["a file link with no line", README_TAB, () => link("the rules")],
+    ["a link to a file outside the project", OUTSIDE_LINE, () => link("the notes")],
     ["a file link in a thought", CART_LINE, async (user) => {
       await user.click(await screen.findByRole("button", { name: /^Reasoning/ }));
       return link("the first idea");
@@ -249,7 +251,7 @@ it("shows no control beside a small diff in the request panel of the task page",
 });
 
 describe("the check of a file link", () => {
-  it.each(["file-outside-project", "project-has-no-folder"] as const)("opens only the editor after %s", async (code) => {
+  it.each(["file-not-text", "file-too-large"] as const)("opens only the editor after %s", async (code) => {
     const { router } = await open(CHAT_PAGE, { replies: { [filePath(CART)]: fileRefusal(code) } });
     const element = await link();
     await click(element);
@@ -322,17 +324,19 @@ describe("the check of a file link", () => {
     expect(targets()).toEqual([README_TAB]);
   });
 
-  it("opens the editor for a file outside the project also after a key press", async () => {
+  it("opens the editor for a file that is not text also after a key press, and keeps the focus", async () => {
     const { reply, answer } = heldBack();
     const { router, user } = await open(CHAT_PAGE, { replies: { [filePath(OUTSIDE)]: reply } });
-    await click(await link("the notes"));
+    const element = await link("the notes");
+    await click(element);
     await user.keyboard("a");
     await act(async () => {
-      answer(fileRefusal("file-outside-project"));
+      answer(fileRefusal("file-not-text"));
     });
     await stayed(router);
 
     expect(openFile).toHaveBeenCalledExactlyOnceWith(OUTSIDE, 4);
+    expect(document.activeElement).toBe(element);
   });
 
   it.each<[string, string]>([

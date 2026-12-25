@@ -23,8 +23,6 @@ function failureWords(name: string, failure: NonNullable<ProjectFileRead["failur
       return `${name} is larger than 5 MB.`;
     case "file-not-text":
       return `${name} is not a text file.`;
-    case "file-outside-project":
-      return `${name} is outside the project folder.`;
     default:
       return `${name} cannot be read.`;
   }
@@ -67,7 +65,7 @@ function hasLine(target: FileTarget): target is FileTarget & { line: number } {
   return target.line !== undefined;
 }
 
-/** A file of a project in the side panel, for reading. It follows the changes on disk while it is on the page. */
+/** A text file in the side panel, for reading. It follows the changes on disk while it is on the page. */
 export function FileTab({ main, target }: PanelContentProps<FileTarget>): ReactNode {
   const { client } = useRouter().options.context;
   const { tag, path, line } = target;
