@@ -1,6 +1,7 @@
 //! `POST /app/files/open`, which opens a file in the app that the link
-//! settings choose, and `POST /app/files/reveal`, which shows a file in Finder.
-//! Neither route runs a file.
+//! settings choose and a folder in Finder, and `POST /app/files/reveal`, which
+//! selects a file or a folder in Finder. Neither route runs a file or an app
+//! bundle.
 
 use std::ffi::CString;
 use std::fs::Metadata;
@@ -12,7 +13,10 @@ use std::sync::mpsc;
 
 use objc2::rc::{Retained, autoreleasepool};
 use objc2_app_kit::NSWorkspace;
-use objc2_foundation::{NSArray, NSBundle, NSNumber, NSURL, NSURLIsAliasFileKey};
+use objc2_foundation::{
+    NSArray, NSBundle, NSDirectoryEnumerationOptions, NSFileManager, NSNumber, NSURL,
+    NSURLIsAliasFileKey, NSURLIsPackageKey, NSURLResourceKey,
+};
 use serde_json::Value;
 use tauri::http::{Method, Response, StatusCode};
 use tauri::{AppHandle, Runtime, Url};
@@ -92,6 +96,14 @@ pub(crate) const RUNNER_APPS: [&str; 16] = [
     "com.apple.finder",
 ];
 
+/// The real path of the Finder of macOS. An app in an Applications folder can
+/// declare the bundle id of Finder, so the path tells them apart.
+const FINDER: &str = "/System/Library/CoreServices/Finder.app";
+
+/// The most entries of a folder that are read to choose the one to select. A full
+/// listing of a large folder takes seconds.
+const ENTRIES_READ: usize = 1_000;
+
 #[derive(Debug, PartialEq, Eq)]
 enum Request {
     Open(PathBuf, Option<u64>),
@@ -102,10 +114,14 @@ enum Request {
 #[derive(Clone, Copy, Debug)]
 struct File {
     regular: bool,
+    /// Whether it is a folder and not a package. The default app does not tell
+    /// them apart: an extended attribute of a package can name Finder.
+    folder: bool,
     mode: u32,
     alias: bool,
     /// Whether no other account can replace the path between the checks and
-    /// the open.
+    /// the open, or write in it when it is a folder. An account that can write
+    /// in a folder can make it an app bundle.
     guarded: bool,
 }
 
@@ -113,6 +129,10 @@ struct File {
 enum Action {
     /// Opens the link in the app: the selected editor or the default app.
     Open(Url, App),
+    /// Shows the content of a folder in Finder, by a selection of an entry in
+    /// it. Finder starts a bundle that it gets to open, and a folder can
+    /// become one after the checks. A selection starts nothing.
+    ShowContent,
     Reveal,
 }
 
@@ -177,8 +197,8 @@ fn may_run(path: &str, mode: u32, default_app: &str) -> bool {
 }
 
 /// What the open route does with a resolved path. `default_app` gives the
-/// default app of the file, or `None` when it has none in macOS or in an
-/// Applications folder.
+/// default app of the file or the folder, or `None` when it has none in macOS
+/// or in an Applications folder.
 fn action(
     resolved: &Path,
     file: File,
@@ -186,6 +206,13 @@ fn action(
     editor: Option<&Selected>,
     default_app: impl FnOnce() -> Option<App>,
 ) -> Action {
+    if file.folder {
+        return match default_app() {
+            Some(app) if file.guarded && app.path == Path::new(FINDER) => Action::ShowContent,
+            _ => Action::Reveal,
+        };
+    }
+
     // An editor can read a path that breaks the editor path rule as another
     // path, and opens a `.code-workspace` file as a workspace.
     let path = match resolved.to_str() {
@@ -236,19 +263,55 @@ fn file_url(path: &Path, folder: bool) -> Retained<NSURL> {
 
 /// Whether the file is a Finder alias. A read that fails counts as one.
 fn is_alias(target: &NSURL) -> bool {
+    // Safety: the key is a constant of Foundation.
+    is_set(target, unsafe { NSURLIsAliasFileKey })
+}
+
+/// Whether Finder shows the folder as one file, for example an app bundle. A
+/// read that fails counts as one.
+fn is_package(target: &NSURL) -> bool {
+    // Safety: the key is a constant of Foundation.
+    is_set(target, unsafe { NSURLIsPackageKey })
+}
+
+/// The yes or no value of `key` for the file. A read that fails counts as yes.
+fn is_set(target: &NSURL, key: &NSURLResourceKey) -> bool {
     let mut value = None;
-    // Safety: the key is a constant of Foundation, and the value is read as an
-    // `NSNumber` only after a check.
-    let read = unsafe { target.getResourceValue_forKey_error(&mut value, NSURLIsAliasFileKey) };
+    // Safety: the value is read as an `NSNumber` only after a check.
+    let read = unsafe { target.getResourceValue_forKey_error(&mut value, key) };
 
     read.ok()
         .and(value)
         .and_then(|value| value.downcast::<NSNumber>().ok())
-        .is_none_or(|alias| alias.boolValue())
+        .is_none_or(|value| value.boolValue())
 }
 
-/// The default app of a file, when it is installed in macOS or in an
-/// Applications folder.
+/// The visible entry of a folder to select, or `None` when it has none or
+/// cannot be read.
+fn first_entry(folder: &NSURL) -> Option<Retained<NSURL>> {
+    let entries = NSFileManager::defaultManager()
+        .enumeratorAtURL_includingPropertiesForKeys_options_errorHandler(
+            folder,
+            None,
+            NSDirectoryEnumerationOptions::SkipsHiddenFiles
+                | NSDirectoryEnumerationOptions::SkipsSubdirectoryDescendants,
+            None,
+        )?;
+
+    first_of(std::iter::from_fn(|| entries.nextObject()))
+}
+
+/// The first by name of the entries that are read. A file goes before a folder:
+/// the column view of Finder goes into a folder that is selected.
+fn first_of(entries: impl Iterator<Item = Retained<NSURL>>) -> Option<Retained<NSURL>> {
+    entries.take(ENTRIES_READ).min_by_key(|entry| {
+        let name = entry.lastPathComponent().map(|name| name.to_string());
+        (entry.hasDirectoryPath(), name)
+    })
+}
+
+/// The default app of a file or a folder, when it is installed in macOS or in
+/// an Applications folder.
 fn default_app(target: &NSURL) -> Option<App> {
     let app = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(target)?;
     let path = apps::installed_at(&app)?;
@@ -268,7 +331,8 @@ fn not_opened(resolved: &Path, app: &App, cause: &str) -> String {
 }
 
 /// The status of a request, or the log line of an open that failed. `reveal`
-/// shows the file in Finder, and `open` opens a link in an app.
+/// selects the file or the folder in Finder, and `open` opens a link in an
+/// app.
 fn run(
     request: Request,
     file_app: &str,
@@ -288,11 +352,15 @@ fn run(
             Request::Open(_, line) => {
                 // Safety: `getuid` reads the calling process and changes nothing.
                 let me = unsafe { libc::getuid() };
+                let folder = stats.is_dir();
                 let file = File {
                     regular: stats.is_file(),
+                    folder: folder && !is_package(&target),
                     mode: stats.mode(),
                     alias: is_alias(&target),
-                    guarded: external::is_guarded(&resolved, me),
+                    guarded: external::is_guarded(&resolved, me)
+                        && (!folder
+                            || external::closed(stats.uid(), stats.gid(), stats.mode(), me)),
                 };
                 let editor = editors::selected(file_app);
 
@@ -303,6 +371,10 @@ fn run(
         };
 
         match chosen {
+            Action::ShowContent => {
+                reveal(first_entry(&target).as_deref().unwrap_or(&target));
+                Ok(StatusCode::NO_CONTENT)
+            }
             Action::Reveal => {
                 reveal(&target);
                 Ok(StatusCode::NO_CONTENT)
@@ -394,6 +466,7 @@ mod tests {
     const fn regular(mode: u32) -> File {
         File {
             regular: true,
+            folder: false,
             mode,
             alias: false,
             guarded: true,
@@ -402,7 +475,13 @@ mod tests {
 
     const FOLDER: File = File {
         regular: false,
+        folder: true,
         ..regular(0o755)
+    };
+
+    const PIPE: File = File {
+        regular: false,
+        ..regular(0o644)
     };
 
     const ALIAS: File = File {
@@ -419,6 +498,13 @@ mod tests {
         App {
             id: id.to_string(),
             path: PathBuf::from("/Applications/Example.app"),
+        }
+    }
+
+    fn finder() -> App {
+        App {
+            id: "com.apple.finder".to_string(),
+            path: PathBuf::from("/System/Library/CoreServices/Finder.app"),
         }
     }
 
@@ -490,6 +576,34 @@ mod tests {
     fn write(path: &Path, mode: u32) {
         std::fs::write(path, "").unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// Names Finder as the app that opens `path`, in the attribute that "Always
+    /// Open With" of Finder writes.
+    fn open_with_finder(path: &Path) {
+        let app = plist::Dictionary::from_iter([
+            ("version", plist::Value::from(0)),
+            ("bundleidentifier", plist::Value::from("com.apple.finder")),
+            ("path", plist::Value::from(FINDER)),
+        ]);
+        let mut value = Vec::new();
+        plist::Value::from(app)
+            .to_writer_binary(&mut value)
+            .unwrap();
+        let path = CString::new(path.as_os_str().as_bytes()).unwrap();
+
+        // Safety: both names end in NUL, and `value` outlives the call.
+        let set = unsafe {
+            libc::setxattr(
+                path.as_ptr(),
+                c"com.apple.LaunchServices.OpenWith".as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        };
+        assert_eq!(set, 0, "{}", std::io::Error::last_os_error());
     }
 
     /// A Finder alias at `alias` to `target`.
@@ -673,7 +787,6 @@ mod tests {
         make_alias(&directory.join("proj"), &directory.join("alias"));
 
         for (name, shown) in [
-            ("proj", "proj"),
             ("run.command", "run.command"),
             ("tool", "tool"),
             ("team.code-workspace", "team.code-workspace"),
@@ -691,6 +804,141 @@ mod tests {
                 );
             }
         }
+    }
+
+    // The tests that open a folder need Finder as the default app for folders.
+
+    #[test]
+    fn an_open_of_a_folder_shows_its_content() {
+        let directory = directory("files-folder");
+        // `NSURL` encodes a link with a bracket and a percent escape again.
+        for name in ["proj", "my proj/[slug]", "café/[id]"] {
+            let folder = directory.join(name);
+            std::fs::create_dir_all(folder.join("a")).unwrap();
+            for file in [".env", "c.txt", "b.txt"] {
+                write(&folder.join(file), 0o644);
+            }
+        }
+        std::os::unix::fs::symlink(directory.join("proj"), directory.join("linked")).unwrap();
+
+        // An editor that is not installed counts as none.
+        for (sent, shown) in [
+            ("proj", "proj/b.txt"),
+            ("linked", "proj/b.txt"),
+            ("my proj/[slug]", "my proj/[slug]/b.txt"),
+            ("café/[id]", "café/[id]/b.txt"),
+        ] {
+            for file_app in ["", "com.microsoft.VSCode"] {
+                assert_eq!(
+                    ran(Request::Open(directory.join(sent), LINE), file_app, Ok(())),
+                    (
+                        Ok(StatusCode::NO_CONTENT),
+                        Some(Handed::Shown(real(&directory.join(shown))))
+                    ),
+                    "{sent} {file_app}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_open_of_a_folder_of_folders_shows_the_first_one() {
+        let proj = directory("files-folder-of-folders").join("proj");
+        for name in ["b", "a", "c"] {
+            std::fs::create_dir_all(proj.join(name)).unwrap();
+            write(&proj.join(name).join("a.txt"), 0o644);
+        }
+
+        assert_eq!(
+            ran(Request::Open(proj.clone(), None), "", Ok(())),
+            (
+                Ok(StatusCode::NO_CONTENT),
+                Some(Handed::Shown(real(&proj.join("a"))))
+            )
+        );
+    }
+
+    #[test]
+    fn a_large_folder_is_not_read_to_its_end() {
+        let entry = |n: usize| file_url(Path::new(&format!("/x/{n:04}")), false);
+        // The last entry that is read is the first by name.
+        let read = (1..=ENTRIES_READ).rev().map(entry);
+        let entries = read.chain(std::iter::once_with(|| {
+            unreachable!("an entry over the limit is read")
+        }));
+
+        assert_eq!(first_of(entries), Some(entry(1)));
+    }
+
+    #[test]
+    fn an_open_of_a_folder_with_no_entry_to_show_selects_the_folder() {
+        let directory = directory("files-folder-empty");
+        for name in ["empty", "hidden", "unreadable"] {
+            std::fs::create_dir(directory.join(name)).unwrap();
+        }
+        write(&directory.join("hidden/.env"), 0o644);
+        write(&directory.join("unreadable/a.txt"), 0o644);
+        let unreadable = directory.join("unreadable");
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o311)).unwrap();
+
+        let answers = ["empty", "hidden", "unreadable"].map(|name| {
+            (
+                name,
+                ran(Request::Open(directory.join(name), None), "", Ok(())),
+            )
+        });
+        // Before the checks: a folder that stays unreadable fails the next run.
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        for (name, answer) in answers {
+            assert_eq!(
+                answer,
+                (
+                    Ok(StatusCode::NO_CONTENT),
+                    Some(Handed::Shown(real(&directory.join(name))))
+                ),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_open_shows_in_finder_a_folder_that_is_a_package() {
+        let directory = directory("files-folder-package");
+        for name in ["Demo.app", "Notes.rtfd"] {
+            std::fs::create_dir(directory.join(name)).unwrap();
+            write(&directory.join(name).join("a.txt"), 0o644);
+        }
+        open_with_finder(&directory.join("Notes.rtfd"));
+        assert_eq!(default_app_of(&directory.join("Notes.rtfd")), finder());
+
+        for name in ["Demo.app", "Notes.rtfd"] {
+            assert_eq!(
+                ran(Request::Open(directory.join(name), None), "", Ok(())),
+                (
+                    Ok(StatusCode::NO_CONTENT),
+                    Some(Handed::Shown(real(&directory.join(name))))
+                ),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_open_shows_in_finder_a_folder_that_another_account_can_write_in() {
+        let directory = directory("files-folder-shared");
+        let shared = directory.join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        write(&shared.join("a.txt"), 0o644);
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+
+        assert_eq!(
+            ran(Request::Open(shared.clone(), None), "", Ok(())),
+            (
+                Ok(StatusCode::NO_CONTENT),
+                Some(Handed::Shown(real(&shared)))
+            )
+        );
     }
 
     #[test]
@@ -759,6 +1007,19 @@ mod tests {
     }
 
     #[test]
+    fn the_package_read_tells_a_package_from_a_folder() {
+        let directory = directory("files-package");
+        for name in ["Demo.app", "proj"] {
+            std::fs::create_dir(directory.join(name)).unwrap();
+        }
+        let read = |name: &str| is_package(&file_url(&directory.join(name), true));
+
+        assert!(read("Demo.app"));
+        assert!(!read("proj"));
+        assert!(read("missing"), "a read that fails counts as a package");
+    }
+
+    #[test]
     fn the_file_url_of_a_path_keeps_its_bytes() {
         let path = Path::new(OsStr::from_bytes(b"/x/a\xff b.ts"));
 
@@ -824,10 +1085,60 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_an_alias_or_a_file_that_another_account_can_replace_is_shown() {
-        for file in [FOLDER, ALIAS, UNGUARDED] {
+    fn a_folder_opens_in_finder() {
+        for path in ["/x/proj", "/x/notes (copy)"] {
             for editor in [None, Some(&vscode())] {
-                let decided = action(Path::new("/x/proj"), file, LINE, editor, || {
+                assert_eq!(
+                    action(Path::new(path), FOLDER, LINE, editor, || Some(finder())),
+                    Action::ShowContent,
+                    "{path} {editor:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_folder_that_the_finder_of_macos_does_not_open_is_shown() {
+        for default_app in [Some(app(VIEWER)), Some(app("com.apple.finder")), None] {
+            for editor in [None, Some(&vscode())] {
+                assert_eq!(
+                    action(Path::new("/x/proj"), FOLDER, LINE, editor, || {
+                        default_app.clone()
+                    }),
+                    Action::Reveal,
+                    "{default_app:?} {editor:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_folder_that_another_account_can_change_is_shown() {
+        let folder = File {
+            guarded: false,
+            ..FOLDER
+        };
+
+        for editor in [None, Some(&vscode())] {
+            assert_eq!(
+                action(
+                    Path::new("/x/proj"),
+                    folder,
+                    LINE,
+                    editor,
+                    || Some(finder())
+                ),
+                Action::Reveal,
+                "{editor:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pipe_an_alias_or_a_file_that_another_account_can_replace_is_shown() {
+        for file in [PIPE, ALIAS, UNGUARDED] {
+            for editor in [None, Some(&vscode())] {
+                let decided = action(Path::new("/x/notes.txt"), file, LINE, editor, || {
                     unreachable!("the default app is not looked up")
                 });
 

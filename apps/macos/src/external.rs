@@ -191,7 +191,7 @@ fn entry_guarded(
 /// Whether only `me`, root and the administrators can add an entry to a folder.
 /// The owner of a folder can change its mode, and the sticky bit does not stop
 /// a new name.
-fn closed(folder_uid: u32, folder_gid: u32, folder_mode: u32, me: u32) -> bool {
+pub(crate) fn closed(folder_uid: u32, folder_gid: u32, folder_mode: u32, me: u32) -> bool {
     (folder_uid == me || folder_uid == ROOT)
         && folder_mode & 0o002 == 0
         && (folder_mode & 0o020 == 0 || ADMINISTRATORS.contains(&folder_gid))
