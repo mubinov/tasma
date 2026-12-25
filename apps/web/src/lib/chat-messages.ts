@@ -141,7 +141,7 @@ export function chatChangeKey(status: ChatStatus): ChatChangeKey {
 
 export type ChatInState = { chat: number; state: ChatChangeKey };
 
-export const CHAT_WORKING_TEXT = "Agent works";
+export const CHAT_WORKING_TEXT = "Working";
 
 /** `now` changes only the text of a limit. */
 export function chatStateText(status: ChatStatus, now: number): string {

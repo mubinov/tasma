@@ -26,7 +26,7 @@ const PAGE_FRAME_CLASS = "after:pointer-events-none after:absolute after:top-(--
 
 const AGENT_STATE_WORDS: Record<AgentState, string> = {
   "off": "",
-  "running": ", agent works",
+  "running": ", working",
   "needs-you": ", needs you",
 };
 

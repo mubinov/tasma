@@ -134,7 +134,7 @@ describe("the items", () => {
     expect(first.querySelector("time")?.getAttribute("datetime")).toBe(minutesAgo(2));
     expect(within(first).getByText("Ship the release")).toBeTruthy();
     expect(within(first).getByText("dev:test")).toBeTruthy();
-    expect(itemState("ACME-7", 1)).toBe("Agent works");
+    expect(itemState("ACME-7", 1)).toBe("Working");
     expect(itemState("SAGA-3", 2)).toBe("Needs you");
     expect(itemLink("SAGA-3", 1).querySelector("time")?.textContent).toBe("1h");
     expect(itemState("SAGA-3", 1)).toBeNull();
@@ -143,7 +143,7 @@ describe("the items", () => {
   it("names each item by the id, the title, the step, the state when there is one, and the full time", async () => {
     await renderDashboard(stubDashboard());
 
-    expect(itemLink("ACME-7", 1).getAttribute("aria-label")).toBe("ACME-7 Ship the release, dev:test, Agent works, 22 October 2026 11:58");
+    expect(itemLink("ACME-7", 1).getAttribute("aria-label")).toBe("ACME-7 Ship the release, dev:test, Working, 22 October 2026 11:58");
     expect(itemLink("SAGA-3", 1).getAttribute("aria-label")).toBe("SAGA-3 Build the parser, dev:research, 22 October 2026 10:30");
   });
 
@@ -1022,7 +1022,7 @@ describe("the search", () => {
     const item = itemLink("ACME-7", 1);
     expect([...item.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual(["ACME", "release", "test"]);
     expect(item.querySelector("mark")?.className).toContain("bg-match");
-    expect(item.getAttribute("aria-label")).toBe("ACME-7 Ship the release, dev:test, Agent works, 22 October 2026 11:58");
+    expect(item.getAttribute("aria-label")).toBe("ACME-7 Ship the release, dev:test, Working, 22 October 2026 11:58");
   });
 
   it("marks nothing with no search", async () => {

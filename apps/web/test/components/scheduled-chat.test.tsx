@@ -71,7 +71,7 @@ describe("the row of a scheduled chat", () => {
     await renderDashboard(scheduleDaemon());
 
     const line = itemLink("SAGA", 2).lastElementChild!;
-    expect([...line.children].map((part) => part.textContent)).toEqual([NAME, "Agent works"]);
+    expect([...line.children].map((part) => part.textContent)).toEqual([NAME, "Working"]);
     expect(line.querySelector("svg")!.getAttribute("aria-hidden")).toBe("true");
     expect(within(itemLink("SAGA", 2)).getByText(NAME).className).toContain("truncate");
   });
@@ -80,7 +80,7 @@ describe("the row of a scheduled chat", () => {
     await renderDashboard(scheduleDaemon());
 
     expect(itemLink("SAGA", 2).getAttribute("aria-label"))
-      .toBe("SAGA Read the new issues, Chat 2, Scheduled task Sort new issues, Agent works, 22 October 2026 11:57");
+      .toBe("SAGA Read the new issues, Chat 2, Scheduled task Sort new issues, Working, 22 October 2026 11:57");
     expect(itemLink("ACME", 4).getAttribute("aria-label"))
       .toBe("ACME List the open orders, Chat 4, Scheduled task Check the orders, 22 October 2026 05:20");
   });
@@ -102,7 +102,7 @@ describe("the header of a scheduled chat", () => {
     await renderDashboard(scheduleDaemon(), SCHEDULED_PATH);
 
     expect([...headerLine().children].map((part) => part.textContent))
-      .toEqual(["Claude", "Scheduled task “Sort new issues”, today 10:57", "Agent works"]);
+      .toEqual(["Claude", "Scheduled task “Sort new issues”, today 10:57", "Working"]);
     const mark = within(headerLine()).getByText(HEADER_MARK);
     expect(mark.className).toContain("wrap-anywhere");
     expect(mark.previousElementSibling!.getAttribute("aria-hidden")).toBe("true");

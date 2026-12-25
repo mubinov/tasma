@@ -189,7 +189,7 @@ describe("the content", () => {
     expect(inTab().getByText("In Progress")).toBeTruthy();
     expect(inTab().getByText("high")).toBeTruthy();
     expect(inTab().getByText(", step 2 of 2, a human's step")).toBeTruthy();
-    expect(row(/^approve, Agent works/)).toBeTruthy();
+    expect(row(/^approve, Working/)).toBeTruthy();
     expect(inTab().getByText("Goal").getAttribute("data-level")).toBe("1");
     expect(status()).toBe("");
     expect(pageLink()!.getAttribute("href")).toBe("/tasks/SAGA/SAGA-4");

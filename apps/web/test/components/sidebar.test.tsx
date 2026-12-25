@@ -380,7 +380,7 @@ describe("the agent state on the Chats link", () => {
 
   it.each<[AgentState, string, string]>([
     ["off", "Chats", "text-graphic"],
-    ["running", "Chats, agent works", "text-running"],
+    ["running", "Chats, working", "text-running"],
     ["needs-you", "Chats, needs you", "text-signal"],
   ])("names the link and colours the icon for %s", async (state, name, colour) => {
     await open("/settings", daemon(state));
@@ -408,7 +408,7 @@ describe("the agent state on the Chats link", () => {
     await feed.send([{ kind: "chat", tag: "SAGA", task: "SAGA-3", chat: 1, step: "dev:test", state: "working" }]);
 
     await waitFor(() => {
-      expect(chatsLink().textContent).toBe("Chats, agent works");
+      expect(chatsLink().textContent).toBe("Chats, working");
     });
   });
 
@@ -432,11 +432,11 @@ describe("the agent state on the Chats link", () => {
 
     stub.replies["/chats/state"] = refusalReply(500, { kind: "store", code: "chat-unreadable", message: "broken" });
     await readAgain(router);
-    expect(chatsLink().textContent).toBe("Chats, agent works");
+    expect(chatsLink().textContent).toBe("Chats, working");
     expect(iconOf(chatsLink()).children[0]).toBe(ring);
 
     await changeState(router, stub, "running");
-    expect(chatsLink().textContent).toBe("Chats, agent works");
+    expect(chatsLink().textContent).toBe("Chats, working");
     expect(iconOf(chatsLink()).children[0]).toBe(ring);
   });
 
@@ -445,7 +445,7 @@ describe("the agent state on the Chats link", () => {
       const stub = daemon(state);
       const router = await open(path, stub);
       await waitFor(() => {
-        expect(chatsLink().textContent).toBe(state === "off" ? "Chats" : "Chats, agent works");
+        expect(chatsLink().textContent).toBe(state === "off" ? "Chats" : "Chats, working");
       });
       await spoken();
       useNoticeStore.setState({ announced: [] });

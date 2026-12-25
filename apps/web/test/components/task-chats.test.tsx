@@ -107,17 +107,17 @@ describe("the list", () => {
     expect(chatsSection().firstElementChild).toBe(heading);
     expect(within(chatsSection()).getByRole("list").getAttribute("role")).toBe("list");
     expect(rows().map((link) => link.firstElementChild!.textContent)).toEqual(["build", "plan", "research"]);
-    expect(rows().map(stateOf)).toEqual(["Agent works", null, null]);
+    expect(rows().map(stateOf)).toEqual(["Working", null, null]);
     expect(rows().map((link) => link.querySelector("time")!.textContent)).toEqual(
       [...chats].reverse().map(({ created }) => shortChatTime(created, Date.now())),
     );
-    expect(rows()[0]!.getAttribute("aria-label")).toBe(`build, Agent works, ${fullChatTime(chats[2]!.created)}`);
+    expect(rows()[0]!.getAttribute("aria-label")).toBe(`build, Working, ${fullChatTime(chats[2]!.created)}`);
     expect(rows()[1]!.getAttribute("aria-label")).toBe(`plan, ${fullChatTime(chats[1]!.created)}`);
     expect(chatsSection().nextElementSibling!.className).toContain("mt-10");
   });
 
   it.each([
-    ["working", "Agent works"],
+    ["working", "Working"],
     ["needs-you", "Needs you"],
     ["failed", "Failed"],
     ["continued-outside", "Continued in VS Code"],
@@ -241,7 +241,7 @@ describe("live", () => {
       expect(rows().map((link) => link.firstElementChild!.textContent)).toEqual(["build", "research"]);
     });
     expect(screen.getByRole("heading", { level: 2, name: "Chats 2" })).toBeTruthy();
-    expect(rows().map(stateOf)).toEqual(["Agent works", null]);
+    expect(rows().map(stateOf)).toEqual(["Working", null]);
 
     await stub.change([chat(1, "working", "research"), chat(2, "needs-you", "build")]);
 
@@ -356,7 +356,7 @@ describe("announcements", () => {
   it("announces nothing on a return to a task whose chat changed while away, and announces a later change", async () => {
     const stub = await returnAfterChange([chat(1, "needs-you")]);
 
-    expect(rows().map(stateOf)).toEqual(["Agent works"]);
+    expect(rows().map(stateOf)).toEqual(["Working"]);
 
     await act(async () => {
       stub.answer(successReply([chat(1, "needs-you")]));
@@ -381,6 +381,6 @@ describe("announcements", () => {
     await frame();
 
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Build the parser");
-    expect(rows().map(stateOf)).toEqual(["Agent works"]);
+    expect(rows().map(stateOf)).toEqual(["Working"]);
   });
 });

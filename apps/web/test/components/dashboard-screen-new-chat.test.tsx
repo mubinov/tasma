@@ -474,7 +474,7 @@ describe("live updates", () => {
     await waitFor(() => {
       expect(itemLinks()[0]?.getAttribute("data-chat-key")).toBe("ACME-8/1");
     });
-    expect(itemState("ACME-8", 1)).toBe("Agent works");
+    expect(itemState("ACME-8", 1)).toBe("Working");
   });
 
   it("follows a change of state, of a title and of the status of a task", async () => {

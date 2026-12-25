@@ -72,7 +72,7 @@ it("shows the agent and the step in the heading, and the number of the chat", as
 });
 
 it.each<[string, readonly ChatEvent[], string]>([
-  ["working", [userMessage("Build.")], "Agent works"],
+  ["working", [userMessage("Build.")], "Working"],
   ["needs-you", [userMessage("Build."), turnEnd()], "Needs you"],
   ["failed", [userMessage("Build."), { kind: "failed", reason: "The agent exited." }], "Failed"],
   ["continued-outside", [userMessage("Build."), { kind: "continued-outside", where: "vscode" }], "Continued in VS Code"],
@@ -115,7 +115,7 @@ it("shows no state in the header of a chat that is not marked and not busy", asy
 });
 
 it.each<[string, readonly ChatEvent[], string]>([
-  ["Agent works while a turn runs", [userMessage("Build.")], "Agent works"],
+  ["Working while a turn runs", [userMessage("Build.")], "Working"],
   ["Needs you while the turn waits at a request", [userMessage("Build."), QUESTION], "Needs you"],
 ])("shows %s in the header of a chat that is not marked", async (_case, events, text) => {
   await renderPanel(logOf(chatEntries(events)), { marked: false });
@@ -631,7 +631,7 @@ it("ends the transcript on a reset of a log whose record had seq 0, and announce
   await readStarted(log, eventsPath(0));
   log.answer(0, { cursor: 2, entries: chatEntries([userMessage("Build."), textChunk("Building.")]) });
   const text = await screen.findByText("Building.");
-  expect(screen.getByText("Agent works")).toBeTruthy();
+  expect(screen.getByText("Working")).toBeTruthy();
   await readStarted(log, eventsPath(2));
   log.replies[chatPath()] = successReply(chatRecord({ seq: 1 }));
 
@@ -713,7 +713,7 @@ it("makes the message list a silent log with no busy state", async () => {
   await renderPanel(logOf(chatEntries([userMessage("Build.")])));
 
   const list = await screen.findByRole("log");
-  expect(screen.getByText("Agent works")).toBeTruthy();
+  expect(screen.getByText("Working")).toBeTruthy();
   expect(list.getAttribute("aria-live")).toBe("off");
   expect(list.hasAttribute("aria-busy")).toBe(false);
 });

@@ -249,7 +249,7 @@ it("opens the tool group of a new permission request, announces it, and shows on
   await renderPanel(log);
   await readStarted(log, eventsPath(0));
   log.answer(0, { cursor: 5, entries: start });
-  expect(await screen.findByText("Agent works")).toBeTruthy();
+  expect(await screen.findByText("Working")).toBeTruthy();
   expect(screen.queryByText(PERMISSION_WAITING)).toBeNull();
   expect(screen.queryByRole("region", REQUEST_PANEL)).toBeNull();
 
@@ -392,7 +392,7 @@ describe("the working mark", () => {
     log.answer(2, { cursor: 3, entries: chatEntries([turnEnd()], 3) });
 
     await waitFor(() => expect(marks()).toEqual([]));
-    expect(within(screen.getByRole("log")).queryByText("Agent works")).toBeNull();
+    expect(within(screen.getByRole("log")).queryByText("Working")).toBeNull();
   });
 
   /** The line of the mark. */
@@ -457,10 +457,10 @@ describe("the working mark", () => {
     expect(lineText().className).not.toContain("sr-only");
   });
 
-  it("shows only the mark while the last part is text, and holds Agent works for a screen reader", async () => {
+  it("shows only the mark while the last part is text, and holds Working for a screen reader", async () => {
     await renderAt(chatEntries([userMessage("Compare the parsers."), textChunk("The old parser is slow.", "msg_01")]), 2);
 
-    expect(lineText().textContent).toBe("Agent works");
+    expect(lineText().textContent).toBe("Working");
     expect(lineText().classList).toContain("sr-only");
   });
 
@@ -521,7 +521,7 @@ describe("the working mark", () => {
 
     expect(screen.getByText("Use the cache.")).toBeTruthy();
     expect(marks()).toEqual([]);
-    expect(within(screen.getByRole("log")).queryByText("Agent works")).toBeNull();
+    expect(within(screen.getByRole("log")).queryByText("Working")).toBeNull();
 
     log.answer(6, { cursor: 7, entries: chatEntries([permissionResolved("r1", { outcome: "selected", optionId: "allow-once" })], 7) });
     await tick(0);
@@ -538,7 +538,7 @@ describe("the working mark", () => {
     await tick(0);
 
     expect(marks()).toEqual([]);
-    expect(within(screen.getByRole("log")).queryByText(/Running|Agent works/)).toBeNull();
+    expect(within(screen.getByRole("log")).queryByText(/Running|Working/)).toBeNull();
   });
 });
 
@@ -667,7 +667,7 @@ it("keeps a tool group that the reader closed closed while its request is open, 
   await readStarted(log, eventsPath(6));
 
   log.answer(6, { cursor: 7, entries: chatEntries([permissionResolved("r1", { outcome: "selected", optionId: "allow-once" })], 7) });
-  expect(await screen.findByText("Agent works")).toBeTruthy();
+  expect(await screen.findByText("Working")).toBeTruthy();
   expect(group.getAttribute("aria-expanded")).toBe("false");
   await readStarted(log, eventsPath(7));
 

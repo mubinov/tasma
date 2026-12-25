@@ -1291,7 +1291,7 @@ describe("chatStateText", () => {
   });
 
   it("gives the text of each state", () => {
-    expect(chatStateText({ state: "working" }, NOW)).toBe("Agent works");
+    expect(chatStateText({ state: "working" }, NOW)).toBe("Working");
     expect(chatStateText({ state: "needs-you" }, NOW)).toBe("Needs you");
     expect(chatStateText({ state: "failed" }, NOW)).toBe("Failed");
     expect(chatStateText({ state: "continued-outside", where: "vscode" }, NOW)).toBe("Continued in VS Code");

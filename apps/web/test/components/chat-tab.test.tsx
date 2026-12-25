@@ -196,7 +196,7 @@ describe("the header", () => {
   it("follows the state of the chat", async () => {
     const { stub } = await renderChats({ [SECOND_ITEM]: successReply(secondItem({ status: { state: "working" } })) });
     await waitFor(() => {
-      expect(headerLine()).toContain("Agent works");
+      expect(headerLine()).toContain("Working");
     });
 
     stub.replies[SECOND_ITEM] = successReply(secondItem({ status: { state: "needs-you" } }));

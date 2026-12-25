@@ -322,7 +322,7 @@ describe("with subagents", () => {
 
     expect(await screen.findByRole("button", { name: "2 agents working" })).toBeTruthy();
     expect(composerButtons()).toEqual(["Stop generating"]);
-    expect(within(header()).getByText("Agent works")).toBeTruthy();
+    expect(within(header()).getByText("Working")).toBeTruthy();
     expect(document.querySelectorAll('[data-role="assistant"]')).toHaveLength(1);
   });
 
@@ -422,8 +422,8 @@ describe("with a background job and an own turn", () => {
   const ENDED = [userMessage("Build."), turnEnd()];
 
   it.each<[string, readonly ChatEvent[], string, readonly string[]]>([
-    ["a job wait", [userMessage("Build."), background({ job: true }), turnEnd()], "Agent works", ["Send message"]],
-    ["an own turn", [...ENDED, background({ job: true, ownTurn: true })], "Agent works", ["Stop generating"]],
+    ["a job wait", [userMessage("Build."), background({ job: true }), turnEnd()], "Working", ["Send message"]],
+    ["an own turn", [...ENDED, background({ job: true, ownTurn: true })], "Working", ["Stop generating"]],
     ["the end of both", [...ENDED, background({ job: true, ownTurn: true }), background()], "Needs you", ["Send message"]],
   ])("shows the state and the buttons of %s", async (_case, events, state, buttons) => {
     await renderPanel(logOf(chatEntries(events)));
@@ -438,7 +438,7 @@ describe("with a background job and an own turn", () => {
     await renderPanel(logOf(chatEntries([userMessage("Build."), background({ job: true }), turnEnd()])), { marked: false });
 
     await screen.findByRole("button", { name: "Send message" });
-    expect(within(header()).getByText("Agent works")).toBeTruthy();
+    expect(within(header()).getByText("Working")).toBeTruthy();
   });
 
   it("sends a message during a job wait", async () => {
