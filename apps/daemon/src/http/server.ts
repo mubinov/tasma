@@ -32,10 +32,8 @@ const SERVED_SITES = new Set<unknown>([undefined, "none", "same-origin"]);
 const DISCARD_LIMIT_MS = 5000;
 
 const BYTE_HEADERS: OutgoingHttpHeaders = {
-  // The path of a byte route holds a random id, so it never names other bytes.
-  "cache-control": "private, max-age=31536000, immutable",
   "x-content-type-options": "nosniff",
-  // The bytes are data the agent can write, so the webview never runs them as a page.
+  // The agent and other programs can write the bytes, so the webview never runs them as a page.
   "content-security-policy": "default-src 'none'; sandbox",
 };
 
@@ -151,8 +149,13 @@ export function createDaemonServer(entries: AnyRouteEntry[], options: DaemonServ
 }
 
 function writeBytes(response: ServerResponse, reply: ByteReply, head: boolean): void {
-  const { bytes, mediaType } = reply;
-  response.writeHead(200, { ...BYTE_HEADERS, "content-type": mediaType, "content-length": bytes.byteLength });
+  const { bytes, mediaType, immutable } = reply;
+  response.writeHead(200, {
+    ...BYTE_HEADERS,
+    "cache-control": immutable ? "private, max-age=31536000, immutable" : "no-store",
+    "content-type": mediaType,
+    "content-length": bytes.byteLength,
+  });
   endReply(response, bytes, head);
 }
 

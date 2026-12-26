@@ -20,7 +20,7 @@ export type ChangesFilter = "chat" | "reply";
 export type TabView = {
   scrollTop?: number;
   scrollLeft?: number;
-  /** The user or a jump chose the source of a Markdown file. */
+  /** The user or a jump chose the source of a file that also has another view: Markdown or an SVG. */
   source?: boolean;
   /** The open state of each comment that the user opened or closed, by comment id. */
   comments?: ReadonlyMap<number, boolean>;

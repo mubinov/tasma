@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { PROBE_BODY_LIMIT, PROBE_TIMEOUT_MS } from "../apps/cli/src/daemon/record.js";
 import { DAEMON_BIN, START_BUDGET_MS, TICK_MS } from "../apps/cli/src/daemon/start.js";
 import { HOLD_MS } from "../apps/daemon/src/events/hold.js";
+import { PICTURE_LIMIT } from "../apps/daemon/src/files/read.js";
 import { TASK_LINK_PREFIX } from "../apps/daemon/src/http/task-link.js";
 import {
   APP_PATH_PREFIX,
@@ -150,6 +151,10 @@ describe("the macOS shell", () => {
   // that comes close to it ends in a 502.
   it("waits on a forward at least 5 s longer than the daemon holds a read of the feed or of a chat log, or the install of the skill", () => {
     expect(HOLD_MS + 5000).toBeLessThanOrEqual(rustDuration("daemon.rs", "TIMEOUT"));
+  });
+
+  it("forwards the largest picture that the daemon sends", () => {
+    expect(PICTURE_LIMIT).toBeLessThanOrEqual(rustSize("daemon.rs", "REPLY_LIMIT"));
   });
 
   it("answers its own routes under the prefix the renderer writes", () => {

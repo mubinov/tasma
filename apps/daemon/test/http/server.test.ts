@@ -414,7 +414,7 @@ describe("a byte route", () => {
     "content-security-policy": "default-src 'none'; sandbox",
   };
 
-  const served: ByteHandler = () => Promise.resolve({ bytes: BYTES, mediaType: "text/plain; charset=utf-8" });
+  const served: ByteHandler = () => Promise.resolve({ bytes: BYTES, mediaType: "text/plain; charset=utf-8", immutable: true });
 
   const missing: ByteHandler = () => Promise.reject(new TaskStoreError("attachment-not-found", "there is no attachment here"));
 
@@ -443,6 +443,15 @@ describe("a byte route", () => {
     expect(response.status).toBe(200);
     expect(headersOf(response)).toEqual(byteHeaders);
     expect(Buffer.from(await response.arrayBuffer())).toEqual(BYTES);
+  });
+
+  it("lets no cache keep a reply that is not immutable, with the other headers of a stored file", async () => {
+    const changing: ByteHandler = async (request) => ({ ...await served(request), immutable: false });
+    const server = await startTestServer([byteEntry(changing)]);
+
+    const response = await get(server, PATH);
+
+    expect(headersOf(response)).toEqual({ ...byteHeaders, "cache-control": "no-store" });
   });
 
   it("answers HEAD with the headers of GET and gives no body bytes to the response", async () => {

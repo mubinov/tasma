@@ -24,7 +24,9 @@ export function attachmentRoutes({ root }: { root?: string }): ByteRouteEntry[] 
     if (found === undefined) {
       throw new TaskStoreError("attachment-unreadable", "this attachment is neither an image nor a text file");
     }
-    return { bytes, mediaType: found.kind === "text" ? "text/plain; charset=utf-8" : found.mediaType };
+    const mediaType = found.kind === "text" ? "text/plain; charset=utf-8" : found.mediaType;
+    // The path holds a random id, so it never names other bytes.
+    return { bytes, mediaType, immutable: true };
   }
 
   return [

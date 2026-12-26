@@ -69,7 +69,7 @@ const ACME_PROJECT = successReply({
 });
 const ACME_TASK = task({
   fields: { id: "ACME-7", title: "Ship it", status: "Open" },
-  body: "[the plan](docs/plan.md) [the notes](/tmp/notes.txt#L4) [the logo](/tmp/logo.png)",
+  body: "[the plan](docs/plan.md) [the notes](/tmp/notes.txt#L4) [the invoice](/tmp/invoice.pdf)",
   comments: [comment(1, { body: "[the rules](docs/rules.md)" })],
 });
 const ACME_REPLIES = {
@@ -79,7 +79,7 @@ const ACME_REPLIES = {
   [filePath("/repos/acme/docs/plan.md", undefined, "ACME")]: fileReply("# Plan", "1"),
   [filePath("/repos/acme/docs/rules.md", undefined, "ACME")]: fileReply("# Rules", "1"),
   [filePath("/tmp/notes.txt", undefined, "ACME")]: fileReply("a\nb\nc\nd", "1"),
-  [filePath("/tmp/logo.png", undefined, "ACME")]: fileRefusal("file-not-text"),
+  [filePath("/tmp/invoice.pdf", undefined, "ACME")]: fileRefusal("file-not-text"),
 };
 
 type Parts = { fields?: Partial<Frontmatter>; body?: string; comments?: Comment[] };
@@ -642,11 +642,11 @@ describe.each(FILE_LINK_WAYS)("a file link, by %s", (_name, open) => {
 
   it("to a file that is not text opens the editor, and keeps the focus", async () => {
     const { router } = await renderTab(ACME_REPLIES, { target: ACME });
-    const link = inTab().getByRole("link", { name: "the logo" });
+    const link = inTab().getByRole("link", { name: "the invoice" });
     await open(link);
     await fileReadsSettled(router);
 
-    expect(openFile).toHaveBeenCalledExactlyOnceWith("/tmp/logo.png", undefined);
+    expect(openFile).toHaveBeenCalledExactlyOnceWith("/tmp/invoice.pdf", undefined);
     expect(tabNames()).toEqual(["ACME-7"]);
     expect(focused()).toBe(link);
   });

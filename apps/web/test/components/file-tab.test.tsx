@@ -3,13 +3,13 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appAvailable } from "../../src/api/app";
 import { openFile } from "../../src/api/files";
-import { daemonKeys } from "../../src/api/queries";
+import { daemonKeys, projectPicturePath } from "../../src/api/queries";
 import { codeColorClient } from "../../src/lib/shiki-client";
 import type { FileTarget } from "../../src/lib/side-panel-targets";
 import { useSidePanelStore } from "../../src/store/side-panel";
 import { chatPath, chatRecord } from "../chat-daemon";
 import { NOW, OPEN_PATH, renderDashboard, stubDashboard, stubLayout } from "../dashboard-fixtures";
-import { filePath, fileReadsSettled, fileRefusal, fileReply, unchangedReply } from "../file-daemon";
+import { filePath, fileReadsSettled, fileRefusal, fileReply, pictureReply, unchangedReply } from "../file-daemon";
 import {
   EDGE,
   isBar,
@@ -21,6 +21,7 @@ import {
   stubColors,
 } from "../file-view-fixtures";
 import { heldBack, stubScrollIntoView, stubThreadDom, successReply, taskEvent } from "../helpers";
+import { endLoad, loadingPicture, shownPicture, stubMeasures } from "../picture-fixtures";
 import { frame } from "../setup/notice-store";
 import {
   closeButton,
@@ -200,10 +201,10 @@ describe.each(FILE_LINK_WAYS)("a file link in formatted Markdown, by %s", (_name
   const DOC: FileTarget = { ...CART, path: "/repos/saga/docs/guide.md" };
   const RULES = "/repos/saga/docs/rules.md";
   const NOTES = "/tmp/notes.txt";
-  const LOGO = "/tmp/logo.png";
+  const INVOICE = "/tmp/invoice.pdf";
   const TEXT = `# Guide
 
-[the rules](rules.md) [the merge](../src/cart.ts#L3) [the end](guide.md#L5) [the start](guide.md) [the notes](${NOTES}#L4) [the logo](${LOGO})
+[the rules](rules.md) [the merge](../src/cart.ts#L3) [the end](guide.md#L5) [the start](guide.md) [the notes](${NOTES}#L4) [the invoice](${INVOICE})
 
 The end.`;
 
@@ -218,7 +219,7 @@ The end.`;
       [filePath(PATH)]: fileReply(numbered(5), "1"),
       [filePath(PATH, "1")]: unchangedReply("1"),
       [filePath(NOTES)]: fileReply(numbered(5), "1"),
-      [filePath(LOGO)]: fileRefusal("file-not-text"),
+      [filePath(INVOICE)]: fileRefusal("file-not-text"),
     });
     openTabs([CART]);
     await settled();
@@ -288,9 +289,9 @@ The end.`;
   });
 
   it("to a file that is not text opens the editor, and keeps the focus", async () => {
-    const link = await openLink("the logo");
+    const link = await openLink("the invoice");
 
-    expect(openFile).toHaveBeenCalledExactlyOnceWith(LOGO, undefined);
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(INVOICE, undefined);
     expect(targets()).toEqual([DOC, CART]);
     expect(focused()).toBe(link);
   });
@@ -299,8 +300,8 @@ The end.`;
 describe("the states", () => {
   const STATES = [
     ["does not exist.", fileRefusal("file-not-found")],
-    ["is larger than 5 MB.", fileRefusal("file-too-large")],
-    ["is not a text file.", fileRefusal("file-not-text")],
+    ["is too large to show.", fileRefusal("file-too-large")],
+    ["is not a text file or a picture.", fileRefusal("file-not-text")],
     ["cannot be read.", fileRefusal("file-unreadable")],
   ] as const;
 
@@ -352,7 +353,7 @@ describe("the states", () => {
 
     await change(fileRefusal("file-not-text"));
     await frame();
-    expect(said("cart.ts is not a text file.")).toBe(1);
+    expect(said("cart.ts is not a text file or a picture.")).toBe(1);
     expect(said("cart.ts can be read again.")).toBe(0);
   });
 
@@ -719,5 +720,289 @@ describe("a focused element that leaves", () => {
     await waitFor(() => {
       expect(focused()).toBe(content());
     });
+  });
+});
+
+describe("a picture", () => {
+  const CHART_PATH = "/repos/saga/docs/chart.png";
+  const CHART: FileTarget = { ...CART, path: CHART_PATH };
+  const FAILED = "chart.png cannot be shown.";
+  const GONE = "chart.png does not exist.";
+  const LAST = `${GONE} This is the last version.`;
+  const BACK = "chart.png can be read again.";
+
+  const region = () => inTab().getByRole("group", { name: "chart.png, picture" });
+  const shown = () => shownPicture(region())?.getAttribute("src");
+  const loading = () => loadingPicture(region())?.getAttribute("src");
+  const address = (version: string) => projectPicturePath("SAGA", CHART_PATH, version);
+  /** What the tab says about the file: in the place of the picture, and above it. */
+  const words = () => ({
+    place: region().textContent,
+    above: [...content().querySelectorAll("p")].filter((one) => !region().contains(one)).map((one) => one.textContent),
+  });
+  const NO_WORDS = { place: "", above: [] };
+
+  async function end(loaded: boolean): Promise<void> {
+    endLoad(region(), loaded);
+    await frame();
+  }
+
+  /** Every state that was announced, in order. */
+  const announcedStates = () => spoken().filter((one) => one.startsWith("chart.png ") && !one.includes("opened in"));
+
+  it("shows with the header of a text file, at the address of its version, and announces nothing", async () => {
+    await renderTab(pictureReply("1"), { target: CHART });
+    expect(loading()).toBe(address("1"));
+    await end(true);
+
+    expect(shown()).toBe(address("1"));
+    expect(inTab().getByRole("img", { name: "chart.png" })).toBeTruthy();
+    expect(inTab().getByText("docs/chart.png")).toBeTruthy();
+    expect(inTab().getByText("Read-only")).toBeTruthy();
+    expect(buttonNames()).toEqual(["Open in editor"]);
+    expect(words()).toEqual(NO_WORDS);
+    expect(announcedStates()).toEqual([]);
+  });
+
+  it("does not change for the line of a link, which the editor gets", async () => {
+    await renderTab(pictureReply("1"), { target: { ...CHART, line: 3 } });
+    await end(true);
+    const picture = shownPicture(region());
+    openTabs([{ ...CHART, line: 9 }]);
+
+    expect(shownPicture(region())).toBe(picture);
+    expect(loading()).toBeUndefined();
+    fireEvent.click(editorButton()!);
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(CHART_PATH, 9);
+  });
+
+  it("stays until a new version has loaded, with no announcement", async () => {
+    const { change } = await renderTab(pictureReply("1"), { target: CHART });
+    await end(true);
+    await change(pictureReply("2"));
+    expect(shown()).toBe(address("1"));
+    expect(loading()).toBe(address("2"));
+
+    await end(true);
+    expect(shown()).toBe(address("2"));
+    expect(announcedStates()).toEqual([]);
+  });
+
+  it("loads one time for one version", async () => {
+    const { change } = await renderTab(pictureReply("1"), { target: CHART });
+    await end(true);
+    const picture = shownPicture(region());
+    for (const reply of [unchangedReply("1"), fileRefusal("file-unreadable"), unchangedReply("1")]) {
+      await change(reply);
+      expect(shownPicture(region())).toBe(picture);
+      expect(loading()).toBeUndefined();
+    }
+  });
+
+  it("that does not load gives its place to a text, which two failed versions announce one time", async () => {
+    const { change } = await renderTab(pictureReply("1"), { target: CHART, strict: true });
+    await end(false);
+    expect(words()).toEqual({ place: FAILED, above: [] });
+    expect(announcedStates()).toEqual([FAILED]);
+
+    await change(pictureReply("2"));
+    expect(loading()).toBe(address("2"));
+    expect(words()).toEqual({ place: FAILED, above: [] });
+    await end(false);
+    expect(announcedStates()).toEqual([FAILED]);
+
+    await change(pictureReply("1"));
+    await end(true);
+    expect(words()).toEqual(NO_WORDS);
+    expect(announcedStates()).toEqual([FAILED, BACK]);
+  });
+
+  it.each([
+    ["does not exist.", "file-not-found"],
+    ["cannot be read.", "file-unreadable"],
+  ] as const)("stays under the state of a file that %s", async (state, code) => {
+    const line = `chart.png ${state} This is the last version.`;
+    const { change } = await renderTab(pictureReply("1"), { target: CHART });
+    await end(true);
+    await change(fileRefusal(code));
+
+    expect(words()).toEqual({ place: "", above: [line] });
+    expect(shown()).toBe(address("1"));
+    expect(editorButton() === null).toBe(code === "file-not-found");
+    expect(announcedStates()).toEqual([line]);
+
+    await change(unchangedReply("1"));
+    expect(words()).toEqual(NO_WORDS);
+    expect(announcedStates()).toEqual([line, BACK]);
+  });
+
+  it("keeps the state above it until the new version of a file that came back has loaded", async () => {
+    const { change } = await renderTab(pictureReply("1"), { target: CHART });
+    await end(true);
+    await change(fileRefusal("file-not-found"));
+    await change(pictureReply("2"));
+    expect(words()).toEqual({ place: "", above: [LAST] });
+    expect(announcedStates()).toEqual([LAST]);
+
+    await end(false);
+    expect(words()).toEqual({ place: FAILED, above: [] });
+    expect(announcedStates()).toEqual([LAST, FAILED]);
+  });
+
+  it("of a deleted file has only a text after a return to its tab, and says nothing before the load ends", async () => {
+    const { change, settled } = await renderTab(pictureReply("1"), { target: CHART });
+    await end(true);
+    await change(fileRefusal("file-not-found"));
+    openTabs([TASK]);
+    openTabs([CHART]);
+    await settled();
+    expect(words()).toEqual(NO_WORDS);
+    expect(announcedStates()).toEqual([LAST]);
+
+    await end(false);
+    expect(words()).toEqual({ place: GONE, above: [] });
+    expect(announcedStates()).toEqual([LAST, GONE]);
+  });
+
+  it("is tried again with the same version at the first good read after a failed one", async () => {
+    const { change } = await renderTab(pictureReply("1"), { target: CHART });
+    await end(false);
+    await change(unchangedReply("1"));
+    expect(loading()).toBeUndefined();
+
+    await change(fileRefusal("file-unreadable"));
+    expect(words()).toEqual({ place: "chart.png cannot be read.", above: [] });
+    expect(loading()).toBeUndefined();
+    await change(unchangedReply("1"));
+    expect(loading()).toBe(address("1"));
+    expect(words()).toEqual({ place: "chart.png cannot be read.", above: [] });
+
+    await end(true);
+    expect(words()).toEqual(NO_WORDS);
+    expect(announcedStates()).toEqual([FAILED, "chart.png cannot be read.", BACK]);
+  });
+
+  describe("whose try still runs at the first good read after a failed one", () => {
+    async function readDuringTry() {
+      const tab = await renderTab(pictureReply("1"), { target: CHART });
+      const first = loadingPicture(region());
+      await tab.change(fileRefusal("file-unreadable"));
+      await tab.change(unchangedReply("1"));
+      expect(loadingPicture(region())).toBe(first);
+      return tab;
+    }
+
+    it("is tried again when that try fails, and only one time", async () => {
+      await readDuringTry();
+      await end(false);
+      expect(loading()).toBe(address("1"));
+      expect(words()).toEqual(NO_WORDS);
+      expect(announcedStates()).toEqual([]);
+
+      await end(false);
+      expect(loading()).toBeUndefined();
+      expect(words()).toEqual({ place: FAILED, above: [] });
+      expect(announcedStates()).toEqual([FAILED]);
+    });
+
+    it("is not tried again when that try succeeds", async () => {
+      await readDuringTry();
+      await end(true);
+
+      expect(shown()).toBe(address("1"));
+      expect(loading()).toBeUndefined();
+    });
+
+    it("waits for the next good read when the last read failed at the end of that try", async () => {
+      const { change } = await readDuringTry();
+      await change(fileRefusal("file-unreadable"));
+      await end(false);
+      expect(loading()).toBeUndefined();
+      expect(words()).toEqual({ place: "chart.png cannot be read.", above: [] });
+
+      await change(unchangedReply("1"));
+      expect(loading()).toBe(address("1"));
+    });
+  });
+
+  it("of a file that did not exist keeps the state until it has loaded", async () => {
+    const { change } = await renderTab(fileRefusal("file-not-found"), { target: CHART });
+    await change(pictureReply("1"));
+    expect(words()).toEqual({ place: GONE, above: [] });
+    expect(announcedStates()).toEqual([GONE]);
+
+    await end(true);
+    expect(words()).toEqual(NO_WORDS);
+    expect(announcedStates()).toEqual([GONE, BACK]);
+  });
+
+  it("takes the place of a text, and a text takes its place, and the tab panel gets the focus of what leaves", async () => {
+    const { change } = await renderTab(fileReply("one", "1"), { target: CHART });
+    const text = () => inTab().queryByRole("group", { name: "chart.png, source" });
+    act(() => {
+      text()!.focus();
+    });
+    await change(pictureReply("2"));
+    expect(text()).toBeNull();
+    await end(true);
+    expect(shown()).toBe(address("2"));
+    await waitFor(() => {
+      expect(focused()).toBe(content());
+    });
+
+    act(() => {
+      region().focus();
+    });
+    await change(fileReply("two", "1"));
+    expect(text()!.textContent).toContain("two");
+    expect(inTab().queryByRole("img")).toBeNull();
+    await waitFor(() => {
+      expect(focused()).toBe(content());
+    });
+  });
+});
+
+describe("an SVG", () => {
+  const ICON: FileTarget = { ...CART, path: "/repos/saga/docs/icon.svg" };
+  const text = fileReply("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"12\"/>\n<!-- end -->", "1");
+  const picture = () => inTab().queryByRole("group", { name: "icon.svg, picture" });
+  const iconSource = () => inTab().queryByRole("group", { name: "icon.svg, source" });
+
+  it("keeps the choice of source after a return to its tab", async () => {
+    stubMeasures();
+    const { settled } = await renderTab(text, { target: ICON });
+    expect(picture()).not.toBeNull();
+    expect(buttonNames()).toEqual(["Show source", "Open in editor"]);
+    fireEvent.click(inTab().getByRole("button", { name: "Show source" }));
+    openTabs([TASK]);
+    openTabs([ICON]);
+    await settled();
+    expect(iconSource()).not.toBeNull();
+
+    fireEvent.click(inTab().getByRole("button", { name: "Show picture" }));
+    openTabs([TASK]);
+    openTabs([ICON]);
+    await settled();
+    expect(picture()).not.toBeNull();
+  });
+
+  it("moves to its source for a new link to a line", async () => {
+    stubMeasures();
+    await renderTab(text, { target: ICON });
+    openTabs([{ ...ICON, line: 2 }]);
+
+    expect(picture()).toBeNull();
+    expect(isColored(lineElement(iconSource()!, 2))).toBe(true);
+  });
+
+  it("that cannot be shown has the state of its text above it", async () => {
+    const measures = stubMeasures();
+    const { change } = await renderTab(text, { target: ICON });
+    measures[0]!.fail();
+    await change(fileRefusal("file-not-found"));
+
+    expect(picture()!.textContent).toBe("icon.svg cannot be shown.");
+    expect(inTab().getByText("icon.svg does not exist. This is the last version.")).toBeTruthy();
+    expect(said("icon.svg cannot be shown.")).toBe(1);
   });
 });

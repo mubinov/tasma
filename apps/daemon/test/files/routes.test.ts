@@ -1,10 +1,11 @@
+import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { ProjectFiles } from "@tasma/protocol";
 import { createFileLister } from "../../src/files/lister.js";
 import { fileRoutes } from "../../src/files/routes.js";
 import { createProjectHost } from "../../src/projects/host.js";
-import { failure, get, plant, projectConfig, projectsRoot, startTestServer, success } from "../helpers.js";
+import { failure, get, plant, projectConfig, projectsRoot, startTestServer, success, type TestServer } from "../helpers.js";
 
 /** `tasma-daemon --list-files` from the source: Node runs it with its types stripped. */
 const LIST_CHILD = [process.execPath, new URL("./list-child.ts", import.meta.url).pathname];
@@ -126,5 +127,90 @@ describe("GET /projects/{project}/files", () => {
 
     expect(response.status).toBe(400);
     await expect(failure(response)).resolves.toMatchObject({ kind: "daemon", code: "malformed-request" });
+  });
+});
+
+describe("GET /projects/{project}/file/picture", () => {
+  const PNG = Buffer.from("\x89PNG\r\n\x1a\n\0\0\0\rIHDR and more", "latin1");
+
+  /** A daemon with the project ALPHA, and a function that gives the path of a new file. */
+  async function scene() {
+    const { server } = await serving(["ALPHA"]);
+    const folder = await projectsRoot();
+    async function file(name: string, bytes: string | Uint8Array): Promise<string> {
+      await writeFile(join(folder, name), bytes);
+      return join(folder, name);
+    }
+    return { server, folder, file };
+  }
+
+  function picture(server: TestServer, query: Record<string, string>, tag = "ALPHA"): Promise<Response> {
+    return get(server, `/projects/${tag}/file/picture?${new URLSearchParams(query).toString()}`);
+  }
+
+  async function expectRefusal(response: Response, status: number, code: string): Promise<string> {
+    expect(response.status).toBe(status);
+    const refusal = await failure(response);
+    expect(refusal).toMatchObject({ code });
+    return refusal.message;
+  }
+
+  it.each([
+    ["logo.png", PNG, "image/png"],
+    ["scan.txt", Buffer.from("II*\0\x08\0\0\0", "latin1"), "image/tiff"],
+  ])("sends the bytes of %s with the type that the bytes have, not to be stored by a cache", async (name, bytes, type) => {
+    const { server, file } = await scene();
+
+    const response = await picture(server, { path: await file(name, bytes) });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe(type);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+  });
+
+  it("sends the bytes that the file has now for each version", async () => {
+    const { server, file } = await scene();
+    const path = await file("logo.png", PNG);
+    const changed = Buffer.concat([PNG, PNG]);
+    await file("logo.png", changed);
+
+    for (const version of ["", "1-2-3", "4"]) {
+      const response = await picture(server, { path, version });
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(changed);
+    }
+  });
+
+  it.each([
+    ["a text file", "notes.txt", "notes"],
+    ["an SVG", "icon.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"],
+    ["a PDF", "plan.pdf", "%PDF-1.7\n\0"],
+  ])("refuses %s with file-unreadable", async (_what, name, text) => {
+    const { server, file } = await scene();
+    const path = await file(name, text);
+
+    const message = await expectRefusal(await picture(server, { path }), 422, "file-unreadable");
+
+    expect(message).toBe(`${path}: this file is not a picture`);
+  });
+
+  it("refuses a missing file, a folder and a picture over the limit with the codes of the read", async () => {
+    const { server, folder, file } = await scene();
+    const path = await file("logo.png", PNG);
+
+    await expectRefusal(await picture(server, { path: join(folder, "gone.png") }), 404, "file-not-found");
+    await expectRefusal(await picture(server, { path: folder }), 422, "file-not-text");
+
+    await truncate(path, 50_000_001);
+    const message = await expectRefusal(await picture(server, { path }), 422, "file-too-large");
+    expect(message).toContain("50000000 bytes");
+  });
+
+  it("refuses a tag that the tree does not list, and a query key that it does not declare", async () => {
+    const { server, file } = await scene();
+    const path = await file("logo.png", PNG);
+
+    await expectRefusal(await picture(server, { path }, "GAMMA"), 404, "project-not-found");
+    await expectRefusal(await picture(server, { path, line: "3" }), 400, "malformed-request");
   });
 });

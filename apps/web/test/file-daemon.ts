@@ -22,7 +22,11 @@ export async function fileReadsSettled(router: Router): Promise<void> {
 }
 
 export function fileReply(text: string, version: string): TransportReply {
-  return successReply({ changed: true, version, text });
+  return successReply({ changed: true, version, kind: "text", text });
+}
+
+export function pictureReply(version: string): TransportReply {
+  return successReply({ changed: true, version, kind: "image" });
 }
 
 export function unchangedReply(version: string): TransportReply {

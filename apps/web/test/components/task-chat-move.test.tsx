@@ -12,7 +12,7 @@ import { useUiStore } from "../../src/store/ui";
 import { chatPath, chatRecord } from "../chat-daemon";
 import { BASH_OPTIONS, chatEntries, permissionRequest, textChunk, thoughtChunk, toolCall, turnEnd, userMessage } from "../chat-fixtures";
 import { itemLink, ITEMS, itemLinks, NOW, OPEN, OPEN_PATH, recordFocus, renderDashboard, stubDashboard, stubLayout } from "../dashboard-fixtures";
-import { filePath, fileReadsSettled, fileRefusal, fileReply } from "../file-daemon";
+import { filePath, fileReadsSettled, fileRefusal, fileReply, pictureReply, unchangedReply } from "../file-daemon";
 import { stubColors } from "../file-view-fixtures";
 import { heldBack, stubScrollIntoView, stubThreadDom, successReply } from "../helpers";
 import { stubWindowWidth } from "../setup/match-media";
@@ -259,6 +259,21 @@ describe("the check of a file link", () => {
 
     expect(openFile).toHaveBeenCalledExactlyOnceWith(CART, 2);
     expect(document.activeElement).toBe(element);
+  });
+
+  it("moves for a picture, which its tab shows", async () => {
+    const path = "/tmp/screen.png";
+    const events = [userMessage("Where is the merge?"), textChunk(`In [the merge](src/cart.ts) on [the screen](${path}).`), turnEnd()];
+    const { router } = await open(CHAT_PAGE, {
+      log: { cursor: events.length, entries: chatEntries(events) },
+      replies: { [filePath(path)]: pictureReply("1"), [filePath(path, "1")]: unchangedReply("1") },
+    });
+    await click(await link("the screen"));
+    await moved(router);
+
+    expect(targets()).toEqual([{ kind: "file", tag: "SAGA", path }]);
+    expect(within(panel()).getByRole("group", { name: "screen.png, picture" })).toBeTruthy();
+    expect(openFile).not.toHaveBeenCalled();
   });
 
   it("moves after another failure, and the tab shows it", async () => {

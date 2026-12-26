@@ -109,8 +109,9 @@ export type Client = {
   /** Refused with `project-has-no-folder` when the project has no path or its path is not a directory. */
   listProjectFiles(tag: string): Promise<Success<ProjectFiles>>;
   /**
-   * The text of the file at `path`, any absolute path. With the `version` of an
-   * earlier read, a file that did not change answers with no text.
+   * The file at `path`, any absolute path: its text, or that it is a picture.
+   * With the `version` of an earlier read, a file that did not change answers
+   * with its version alone.
    */
   readProjectFile(tag: string, path: string, version?: string): Promise<Success<ProjectFile>>;
   /** The project of the tree that holds `directory`, and `null` where none of them does. */

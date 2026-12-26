@@ -153,7 +153,7 @@ describe("the router", () => {
 });
 
 describe("a byte route", () => {
-  const bytes = () => Promise.resolve({ bytes: new Uint8Array(), mediaType: "text/plain; charset=utf-8" });
+  const bytes = () => Promise.resolve({ bytes: new Uint8Array(), mediaType: "text/plain; charset=utf-8", immutable: true });
 
   const byteEntry: ByteRouteEntry = { route: routes.readProjectChatAttachment, bytes };
 

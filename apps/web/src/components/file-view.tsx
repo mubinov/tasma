@@ -9,17 +9,21 @@ import {
 } from "react";
 import { fileLanguage } from "../lib/file-language";
 import { withMetadataBlock, type HeadingBase } from "../lib/markdown";
+import { notShownWords } from "../lib/not-shown-words";
+import { svgPicture } from "../lib/svg-picture";
 import { useCodeColors } from "../lib/use-code-colors";
 import { focusDropped } from "../lib/use-focus-lost";
 import { useStartScroll, type ScrollPlace } from "../lib/use-start-scroll";
+import { useStateAnnouncements } from "../lib/use-state-announcements";
 import { CodeLines } from "./code-lines";
 import { BUTTON_CLASS } from "./control-classes";
 import { Markdown } from "./markdown";
+import { PictureArea, PictureView } from "./picture-view";
 
 /** The draw of a longer text blocks the page for more than half a second. */
 const MAX_FORMATTED_LENGTH = 200_000;
 
-/** The place in the file, and the choice of source. */
+/** The place in the view that shows, and the choice of source. */
 export type FilePlace = ScrollPlace & { source: boolean };
 
 export type FileViewProps = {
@@ -38,7 +42,7 @@ export type FileViewProps = {
   start?: FilePlace | undefined;
   /** Gets the place when the view leaves the page. */
   onLeave?: (place: FilePlace) => void;
-  /** Draws the row above the text. It gets the source button, or null when there is none. */
+  /** Draws the row above the view. It gets the button of the other view, or null when there is none. */
   renderHeader?: (viewButton: ReactNode) => ReactNode;
 };
 
@@ -95,10 +99,67 @@ function FormattedFile({ name, text, folder, tag, headingBase, start, regionRef 
   );
 }
 
+type SvgFileProps = Pick<FileViewProps, "name" | "text"> & Pick<RegionProps, "regionRef"> & {
+  /** The user agreed to draw this text, also when it can block the window. */
+  accepted: boolean;
+  onAccept: () => void;
+};
+
+function SvgFile({ name, text, accepted, onAccept, regionRef }: SvgFileProps): ReactNode {
+  const [failed, setFailed] = useState(false);
+  const picture = svgPicture(text, accepted);
+  const asks = picture === "complex";
+  const failure = failed ? notShownWords(name) : "";
+  const words = asks ? `${name} is complex. Tasma can stop responding while it draws the picture.` : failure;
+  useStateAnnouncements(name, words, asks);
+
+  // The words of a failure stay until a picture loads or the question takes their place.
+  const fails = !asks && (failed || picture === "broken");
+  if (fails !== failed) {
+    setFailed(fails);
+  }
+
+  if (typeof picture === "string") {
+    return (
+      <PictureArea
+        name={name}
+        words={words}
+        action={asks && (
+          <button type="button" onClick={onAccept} className={`mt-3 ${BUTTON_CLASS}`}>Draw picture</button>
+        )}
+        regionRef={regionRef}
+      />
+    );
+  }
+
+  return (
+    <PictureView
+      name={name}
+      source={picture.src}
+      svg
+      size={picture.size}
+      words={words}
+      onEnd={(loaded) => {
+        setFailed(!loaded);
+      }}
+      regionRef={regionRef}
+    />
+  );
+}
+
+/** The view that a file has beside its source, or nothing. */
+function otherView(name: string, text: string): "formatted" | "picture" | undefined {
+  if (/\.svg$/i.test(name)) {
+    return "picture";
+  }
+  return /\.(?:md|markdown)$/i.test(name) && text.length <= MAX_FORMATTED_LENGTH ? "formatted" : undefined;
+}
+
 /**
- * The text of one file, read-only: source, or formatted text for Markdown. It
- * fills the height of its parent, which must be definite. Give each file its own
- * `key`: a new `text` with the same `key` is a new version of the same file.
+ * The text of one file, read-only: source, or formatted text for Markdown, or
+ * the picture for an SVG. It fills the height of its parent, which must be
+ * definite. Give each file its own `key`: a new `text` with the same `key` is a
+ * new version of the same file.
  */
 export function FileView(
   { name, text, target, folder, tag, headingBase, start, onLeave, renderHeader }: FileViewProps,
@@ -106,9 +167,12 @@ export function FileView(
   const regionRef = useRef<HTMLDivElement>(null);
   const [lastTarget, setLastTarget] = useState(target);
   const [wantsSource, setWantsSource] = useState(start?.source ?? target !== undefined);
-  const canFormat = /\.(?:md|markdown)$/i.test(name) && text.length <= MAX_FORMATTED_LENGTH;
-  const formatted = canFormat && !wantsSource;
-  const [first, setFirst] = useState({ formatted, start });
+  /** The SVG that the user agreed to draw. Here, because `FocusKeeper` sees only the updates of this component. */
+  const [acceptedText, setAcceptedText] = useState<string>();
+  const other = otherView(name, text);
+  /** The view that shows. */
+  const view = wantsSource ? undefined : other;
+  const [first, setFirst] = useState({ view, start });
 
   if (target !== lastTarget) {
     setLastTarget(target);
@@ -118,8 +182,8 @@ export function FileView(
   }
 
   // The start is for the view of the mount only.
-  if (formatted !== first.formatted) {
-    setFirst({ formatted, start: undefined });
+  if (view !== first.view) {
+    setFirst({ view, start: undefined });
   }
 
   const leave = useEffectEvent(() => {
@@ -133,16 +197,16 @@ export function FileView(
     leave();
   }, []);
 
-  const viewButton = canFormat
+  const viewButton = other !== undefined
     ? (
         <button
           type="button"
           onClick={() => {
-            setWantsSource(formatted);
+            setWantsSource(view !== undefined);
           }}
           className={BUTTON_CLASS}
         >
-          {formatted ? "Show source" : "Show formatted"}
+          {view === undefined ? `Show ${other}` : "Show source"}
         </button>
       )
     : null;
@@ -155,19 +219,31 @@ export function FileView(
         )
         : renderHeader(viewButton)}
       <div className="min-h-0 flex-1">
-        {formatted
-          ? (
-              <FormattedFile
-                name={name}
-                text={text}
-                folder={folder}
-                tag={tag}
-                headingBase={headingBase}
-                start={first.start}
-                regionRef={regionRef}
-              />
-            )
-          : <FileSource name={name} text={text} target={target} start={first.start} regionRef={regionRef} />}
+        {view === "formatted" && (
+          <FormattedFile
+            name={name}
+            text={text}
+            folder={folder}
+            tag={tag}
+            headingBase={headingBase}
+            start={first.start}
+            regionRef={regionRef}
+          />
+        )}
+        {view === "picture" && (
+          <SvgFile
+            name={name}
+            text={text}
+            accepted={text === acceptedText}
+            onAccept={() => {
+              setAcceptedText(text);
+            }}
+            regionRef={regionRef}
+          />
+        )}
+        {view === undefined && (
+          <FileSource name={name} text={text} target={target} start={first.start} regionRef={regionRef} />
+        )}
       </div>
     </FocusKeeper>
   );

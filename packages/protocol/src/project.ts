@@ -89,11 +89,14 @@ export type ProjectFiles = {
 };
 
 /**
- * The text of one file, at any path of the disk. `version` is an opaque string.
- * `changed` is false when the file still has the version that the caller sent.
+ * One file, at any path of the disk: its text, or that it is a picture, whose
+ * bytes have a route of their own. The bytes of the file decide the kind, and an
+ * SVG is a text. `version` is an opaque string. `changed` is false when the file
+ * still has the version that the caller sent.
  */
 export type ProjectFile
-  = | { changed: true; version: string; text: string }
+  = | { changed: true; version: string; kind: "text"; text: string }
+    | { changed: true; version: string; kind: "image" }
     | { changed: false; version: string };
 
 export type Project = ProjectSummary & {

@@ -21,14 +21,16 @@ export type Handler = (request: HandlerRequest) => Promise<Success<unknown>>;
 export type RouteEntry = { route: Route; handler: Handler };
 
 /** The answer of a route that sends raw bytes rather than an envelope. */
-export type ByteReply = { bytes: Uint8Array; mediaType: string };
+export type ByteReply = {
+  bytes: Uint8Array;
+  mediaType: string;
+  /** The path names bytes that never change, so a client can keep them for a year. No cache keeps another reply. */
+  immutable: boolean;
+};
 
 export type ByteHandler = (request: HandlerRequest) => Promise<ByteReply>;
 
-/**
- * A `GET` byte route also serves `HEAD`, which no other route serves. Its reply
- * is cached as immutable for a year, so its path must name bytes that never change.
- */
+/** A `GET` byte route also serves `HEAD`, which no other route serves. */
 export type ByteRouteEntry = { route: Route; bytes: ByteHandler };
 
 export type AnyRouteEntry = RouteEntry | ByteRouteEntry;

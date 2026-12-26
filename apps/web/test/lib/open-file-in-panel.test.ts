@@ -7,7 +7,7 @@ import type { FileTarget } from "../../src/lib/side-panel-targets";
 import { FILE_OPEN_FAILURE_KEY } from "../../src/lib/write-failure";
 import { useNoticeStore } from "../../src/store/notices";
 import { useSidePanelStore } from "../../src/store/side-panel";
-import { filePath, fileRefusal, fileReply } from "../file-daemon";
+import { filePath, fileRefusal, fileReply, pictureReply } from "../file-daemon";
 import { readsOf, stubTransport } from "../helpers";
 import { MAIN } from "../side-panel-fixtures";
 
@@ -38,6 +38,15 @@ it.each<FileTarget>([TARGET, { kind: "file", tag: "SAGA", path: PATH }])("opens 
   await openCheckedFile(context, target, open);
 
   expect(open).toHaveBeenCalledExactlyOnceWith(target);
+  expect(openFile).not.toHaveBeenCalled();
+});
+
+it("opens the tab of a picture", async () => {
+  const { context } = setUp(pictureReply("1"));
+
+  await openCheckedFile(context, TARGET, open);
+
+  expect(open).toHaveBeenCalledExactlyOnceWith(TARGET);
   expect(openFile).not.toHaveBeenCalled();
 });
 

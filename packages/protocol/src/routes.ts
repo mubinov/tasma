@@ -20,6 +20,7 @@ export const routes = {
   renameProject: { method: "POST", template: "/projects/{project}/rename" },
   listProjectFiles: { method: "GET", template: "/projects/{project}/files" },
   readProjectFile: { method: "GET", template: "/projects/{project}/file" },
+  readProjectPicture: { method: "GET", template: "/projects/{project}/file/picture" },
   resolveProject: { method: "GET", template: "/project" },
   listTasks: { method: "GET", template: "/projects/{project}/tasks" },
   createTask: { method: "POST", template: "/projects/{project}/tasks" },
@@ -93,7 +94,8 @@ export type ProjectQuery = { path: string };
 /**
  * Which file a read gives. `path` is absolute, and can name a file outside the
  * folder of the project. `version` is the version that the caller has, sent back
- * unchanged; an empty value is no value.
+ * unchanged; an empty value is no value. For the bytes of a picture, `version`
+ * has no effect on the answer: it gives each version an address of its own.
  */
 export type ProjectFileQuery = { path: string; version?: string };
 

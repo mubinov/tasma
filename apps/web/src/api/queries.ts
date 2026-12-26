@@ -10,6 +10,7 @@ import {
   type Client,
   type Diagnostic,
   type Failure,
+  type ProjectFileQuery,
   type SetupQuery,
   type Success,
   type Workflow,
@@ -17,7 +18,7 @@ import {
 
 import { listBrowsers } from "./browsers";
 import { listEditors } from "./files";
-import { APP_PATH_PREFIX } from "./paths";
+import { APP_PATH_PREFIX, DAEMON_PATH_PREFIX } from "./paths";
 
 /** The chats the dashboard lists. A field that is absent is left out, so the filter of all chats is `{}`. */
 export type ChatFilter = Omit<ChatListQuery, "after">;
@@ -132,14 +133,20 @@ export function filesQuery(client: Client, tag: string) {
 }
 
 export type ProjectFileRead = {
-  /** The text of the last good read. */
-  file: { text: string; version: string } | undefined;
-  /** Why the last read gave no text. */
+  /** The last good read: a text, or a picture, whose bytes `projectPicturePath` names. */
+  file: { version: string; kind: "text"; text: string } | { version: string; kind: "image" } | undefined;
+  /** Why the last read gave no file. */
   failure: Failure["code"] | "no-answer" | undefined;
 };
 
+/** The address of a picture. Each version has its own, so a changed picture loads again. */
+export function projectPicturePath(tag: string, path: string, version: string): string {
+  const query = { path, version } satisfies ProjectFileQuery;
+  return DAEMON_PATH_PREFIX + buildPath(routes.readProjectPicture, { project: tag }, query);
+}
+
 /**
- * A failed read is an answer, not an error: the query keeps the last text
+ * A failed read is an answer, not an error: the query keeps the last good read
  * beside the failure, and an equal failure gives an equal result.
  */
 export function projectFileQuery(client: Client, tag: string, path: string) {
@@ -152,7 +159,11 @@ export function projectFileQuery(client: Client, tag: string, path: string) {
 
       try {
         const { data } = await client.readProjectFile(tag, path, last?.version);
-        return { file: data.changed ? { text: data.text, version: data.version } : last, failure: undefined };
+        if (!data.changed) {
+          return { file: last, failure: undefined };
+        }
+        const { version, kind } = data;
+        return { file: kind === "text" ? { version, kind, text: data.text } : { version, kind }, failure: undefined };
       } catch (error) {
         return { file: last, failure: error instanceof ProtocolError ? error.failure.code : "no-answer" };
       }

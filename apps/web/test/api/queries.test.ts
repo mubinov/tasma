@@ -24,6 +24,7 @@ import {
   daemonKeys,
   healthQuery,
   projectFileQuery,
+  projectPicturePath,
   projectQuery,
   projectsQuery,
   readUpdate,
@@ -38,7 +39,7 @@ import {
   workflowReadQuery,
   workflowsQuery,
 } from "../../src/api/queries";
-import { filePath, fileRefusal, fileReply, unchangedReply } from "../file-daemon";
+import { filePath, fileRefusal, fileReply, pictureReply, unchangedReply } from "../file-daemon";
 import { refusalReply, setupStatus, startOf, stubTransport, successReply, userConfig } from "../helpers";
 
 const HEALTH = { name: "tasma-daemon", version: "0.0.0" };
@@ -547,10 +548,10 @@ describe("projectFileQuery", () => {
 
   it("gives the text, and sends its version with the next read", async () => {
     const { stub, read } = setUp();
-    expect(await read()).toEqual({ file: { text: "one", version: "1" }, failure: undefined });
+    expect(await read()).toEqual({ file: { version: "1", kind: "text", text: "one" }, failure: undefined });
 
     stub.replies[filePath(PATH, "1")] = fileReply("two", "2");
-    expect(await read()).toEqual({ file: { text: "two", version: "2" }, failure: undefined });
+    expect(await read()).toEqual({ file: { version: "2", kind: "text", text: "two" }, failure: undefined });
     expect(stub.paths).toEqual([filePath(PATH), filePath(PATH, "1")]);
   });
 
@@ -564,14 +565,30 @@ describe("projectFileQuery", () => {
     expect(queryClient.getQueryData(query.queryKey)).toBe(before);
   });
 
+  it("gives the kind and the version of a picture, and keeps them after a failure", async () => {
+    const { stub, read } = setUp();
+    const file = { version: "1", kind: "image" };
+    stub.replies[filePath(PATH)] = pictureReply("1");
+    expect(await read()).toEqual({ file, failure: undefined });
+
+    stub.replies[filePath(PATH, "1")] = fileRefusal("file-not-found");
+    expect(await read()).toEqual({ file, failure: "file-not-found" });
+  });
+
+  it("gives each version of a picture its own address, under the prefix of the daemon", () => {
+    expect(projectPicturePath("SAGA", "/repos/saga/a b&c.png", "1-2")).toBe(
+      `${DAEMON_PATH_PREFIX}/projects/SAGA/file/picture?path=%2Frepos%2Fsaga%2Fa%20b%26c.png&version=1-2`,
+    );
+  });
+
   it("keeps the last text after a failure, until a good read", async () => {
     const { stub, read } = setUp();
     await read();
     stub.replies[filePath(PATH, "1")] = fileRefusal("file-not-found");
-    expect(await read()).toEqual({ file: { text: "one", version: "1" }, failure: "file-not-found" });
+    expect(await read()).toEqual({ file: { version: "1", kind: "text", text: "one" }, failure: "file-not-found" });
 
     stub.replies[filePath(PATH, "1")] = unchangedReply("1");
-    expect(await read()).toEqual({ file: { text: "one", version: "1" }, failure: undefined });
+    expect(await read()).toEqual({ file: { version: "1", kind: "text", text: "one" }, failure: undefined });
   });
 
   it("gives a failure with no text when there was no good read", async () => {

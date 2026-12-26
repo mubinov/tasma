@@ -16,7 +16,7 @@ import { REMOVED_VARIABLES } from "../src/agents/process.js";
 import type { AnyLiveChat } from "../src/chats/registry.js";
 import { DaemonError } from "../src/http/failure.js";
 import { readHealth } from "../src/http/health.js";
-import type { AnyRouteEntry, RouteEntry } from "../src/http/router.js";
+import type { AnyRouteEntry } from "../src/http/router.js";
 import { createDaemonServer } from "../src/http/server.js";
 import type { DaemonServerOptions } from "../src/http/server.js";
 import { createProjectHost } from "../src/projects/host.js";
@@ -79,7 +79,7 @@ export async function head(server: TestServer, path: string): Promise<Response> 
  * A daemon serving the routes one module declares over a tree, with the host
  * they were built over. Both are closed when the test ends.
  */
-export async function serving(root: string, routesOf: (host: ProjectHost) => RouteEntry[]): Promise<TestServer> {
+export async function serving(root: string, routesOf: (host: ProjectHost) => AnyRouteEntry[]): Promise<TestServer> {
   const host = createProjectHost({ root });
   onTestFinished(() => host.close());
   return startTestServer(routesOf(host));

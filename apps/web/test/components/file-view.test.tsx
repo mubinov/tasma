@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FileView, type FileViewProps } from "../../src/components/file-view";
 import { codeColorClient } from "../../src/lib/shiki-client";
 import { announced, EDGE, LINE, numbered, stubCodeLayout, stubColors } from "../file-view-fixtures";
+import { endLoad, shownPicture, stubMeasures, svgAddress } from "../picture-fixtures";
 
 vi.mock(import("../../src/api/app"), async (importOriginal) => ({ ...(await importOriginal()), appAvailable: () => true }));
 
@@ -207,4 +208,189 @@ it("shows the metadata at the top as a code block, also when it has a code fence
   expect(container.querySelector("pre")!.textContent).toBe("title: Cart\n````\n");
   expect(container.querySelector("hr")).toBeNull();
   expect(screen.getAllByRole("heading")).toHaveLength(1);
+});
+
+describe("an SVG", () => {
+  const TEXT = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"12\"/>";
+  const BROKEN = "icon.svg cannot be shown.";
+  const picture = () => screen.queryByRole("group", { name: "icon.svg, picture" });
+  const svgSource = () => screen.queryByRole("group", { name: "icon.svg, source" });
+
+  it.each(["icon.svg", "ICON.SVG"])("opens %s as a picture from its text, and puts no part of the text into the page", (name) => {
+    const measures = stubMeasures();
+    const { container } = setUp({ name, text: TEXT });
+    const region = screen.getByRole("group", { name: `${name}, picture` });
+    measures[0]!.load(24, 12);
+    endLoad(region, true);
+
+    expect(shownPicture(region)!.getAttribute("src")).toBe(svgAddress(TEXT));
+    expect(container.querySelector("svg")).toBeNull();
+    expect(jobs).toEqual([]);
+  });
+
+  it("changes the view with one button, which keeps the focus", () => {
+    stubMeasures();
+    setUp({ name: "icon.svg", text: TEXT });
+    const button = screen.getByRole("button", { name: "Show source" });
+    button.focus();
+
+    fireEvent.click(button);
+    expect(svgSource()!.textContent).toContain(TEXT);
+    expect(picture()).toBeNull();
+    expect(button.textContent).toBe("Show picture");
+
+    fireEvent.click(button);
+    expect(picture()).not.toBeNull();
+    expect(svgSource()).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("opens at a line in the source, and a new line moves the picture and its focus to the source", () => {
+    stubMeasures();
+    const { update } = setUp({ name: "icon.svg", text: `<svg xmlns="http://www.w3.org/2000/svg">${numbered(100)}</svg>`, target: { line: 42 } });
+    expect(svgSource()!.scrollTop).toBe(EDGE + 41.5 * LINE - 200);
+    fireEvent.click(screen.getByRole("button", { name: "Show picture" }));
+    picture()!.focus();
+
+    update({ target: { line: 42 } });
+
+    expect(svgSource()!.scrollTop).toBe(EDGE + 41.5 * LINE - 200);
+    expect(document.activeElement).toBe(svgSource());
+  });
+
+  it("starts in the view that the user chose", () => {
+    stubMeasures();
+    setUp({ name: "icon.svg", text: TEXT, target: { line: 1 }, start: { scrollTop: 0, scrollLeft: 0, source: false } });
+
+    expect(picture()).not.toBeNull();
+  });
+
+  it("has a picture for a text that is too long for formatted text", () => {
+    setUp({ name: "icon.svg", text: `<svg xmlns="http://www.w3.org/2000/svg"><desc>${"a".repeat(200_001)}</desc></svg>` });
+
+    expect(picture()).not.toBeNull();
+  });
+
+  it("that cannot be shown says it one time, still has its source, and says when it shows again", async () => {
+    const measures = stubMeasures();
+    const { update } = setUp({ name: "icon.svg", text: `${TEXT}\n` });
+    measures[0]!.fail();
+    expect(picture()!.textContent).toBe(BROKEN);
+    expect(await announced()).toEqual([BROKEN]);
+
+    update({ text: `${TEXT}\n\n` });
+    measures[1]!.fail();
+    expect(await announced()).toEqual([BROKEN]);
+    update({ text: TEXT });
+    measures[2]!.load(24, 12);
+    endLoad(picture()!, true);
+    expect(picture()!.textContent).toBe("");
+    expect(await announced()).toEqual([BROKEN, "icon.svg can be read again."]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show source" }));
+    expect(svgSource()!.textContent).toContain(TEXT);
+  });
+
+  it("that is not well-formed says it, and keeps the words until the next version loads", async () => {
+    const measures = stubMeasures();
+    const { update } = setUp({ name: "icon.svg", text: "<svg>" });
+    expect(picture()!.textContent).toBe(BROKEN);
+    expect(measures).toEqual([]);
+
+    update({ text: TEXT });
+    expect(picture()!.textContent).toBe(BROKEN);
+    measures[0]!.load(24, 12);
+    endLoad(picture()!, true);
+
+    expect(picture()!.textContent).toBe("");
+    expect(await announced()).toEqual([BROKEN, "icon.svg can be read again."]);
+  });
+
+  describe("that is complex", () => {
+    const COMPLEX = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 12\"><style>path{fill:red}</style></svg>";
+    const QUESTION = "icon.svg is complex. Tasma can stop responding while it draws the picture.";
+    const drawButton = () => screen.queryByRole("button", { name: "Draw picture" });
+
+    it("is drawn only after the user agrees, and says the question one time", async () => {
+      setUp({ name: "icon.svg", text: COMPLEX });
+      expect(picture()!.querySelector("p")!.textContent).toBe(QUESTION);
+      expect(picture()!.querySelector("img")).toBeNull();
+
+      fireEvent.click(drawButton()!);
+      expect(picture()!.textContent).toBe("");
+      endLoad(picture()!, true);
+
+      expect(shownPicture(picture()!)!.getAttribute("src")).toBe(svgAddress(COMPLEX));
+      expect(shownPicture(picture()!)!.style.aspectRatio).toBe("24 / 12");
+      expect(await announced()).toEqual([QUESTION]);
+    });
+
+    it("gives the focus of the button to the picture", () => {
+      setUp({ name: "icon.svg", text: COMPLEX });
+      drawButton()!.focus();
+
+      fireEvent.click(drawButton()!);
+
+      expect(document.activeElement).toBe(picture());
+    });
+
+    it("asks again for a new version, in the place of the last picture", async () => {
+      const { update } = setUp({ name: "icon.svg", text: COMPLEX });
+      fireEvent.click(drawButton()!);
+      endLoad(picture()!, true);
+      expect(await announced()).toEqual([QUESTION]);
+
+      update({ text: `${COMPLEX}\n` });
+
+      expect(picture()!.querySelector("img")).toBeNull();
+      expect(drawButton()).not.toBeNull();
+      expect(await announced()).toEqual([QUESTION, QUESTION]);
+      update({ text: `${COMPLEX}\n\n` });
+      expect(await announced()).toHaveLength(2);
+    });
+
+    it("has its source without the draw", () => {
+      setUp({ name: "icon.svg", text: COMPLEX });
+
+      fireEvent.click(screen.getByRole("button", { name: "Show source" }));
+
+      expect(svgSource()!.textContent).toContain(COMPLEX);
+      expect(drawButton()).toBeNull();
+    });
+
+    it("does not ask again after a look at the source", () => {
+      setUp({ name: "icon.svg", text: COMPLEX });
+      fireEvent.click(drawButton()!);
+
+      fireEvent.click(screen.getByRole("button", { name: "Show source" }));
+      fireEvent.click(screen.getByRole("button", { name: "Show picture" }));
+
+      expect(drawButton()).toBeNull();
+      expect(picture()!.querySelector("img")).not.toBeNull();
+    });
+
+    it("says that it cannot be shown when the draw fails, with no button", async () => {
+      setUp({ name: "icon.svg", text: COMPLEX });
+      fireEvent.click(drawButton()!);
+
+      endLoad(picture()!, false);
+
+      expect(picture()!.textContent).toBe(BROKEN);
+      expect(await announced()).toEqual([QUESTION, BROKEN]);
+    });
+
+    it("takes the place of a failure, which does not come back with a simple version", async () => {
+      const measures = stubMeasures();
+      const { update } = setUp({ name: "icon.svg", text: "<svg>" });
+
+      update({ text: COMPLEX });
+      expect(picture()!.querySelector("p")!.textContent).toBe(QUESTION);
+      update({ text: TEXT });
+      expect(picture()!.textContent).toBe("");
+      measures[0]!.load(24, 12);
+      endLoad(picture()!, true);
+
+      expect(await announced()).toEqual([BROKEN, QUESTION]);
+    });
+  });
 });
