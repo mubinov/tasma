@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { chatPlaceText, type ChatPlace } from "../api/queries";
+import type { Zoom } from "../lib/picture-zoom";
 import { targetKey, type PanelTarget } from "../lib/side-panel-targets";
 import { preferenceStorage } from "./storage";
 
@@ -20,6 +21,8 @@ export type ChangesFilter = "chat" | "reply";
 export type TabView = {
   scrollTop?: number;
   scrollLeft?: number;
+  /** The zoom of the picture that `scrollTop` and `scrollLeft` belong to. A text has none. */
+  zoom?: Zoom | undefined;
   /** The user or a jump chose the source of a file that also has another view: Markdown or an SVG. */
   source?: boolean;
   /** The open state of each comment that the user opened or closed, by comment id. */
@@ -28,7 +31,7 @@ export type TabView = {
   /** The list of changes that `scrollTop` belongs to. */
   topKey?: string;
   /** The last target whose place the tab showed. */
-  shownTarget?: PanelTarget;
+  shownTarget?: PanelTarget | undefined;
 };
 
 type SidePanelStore = {

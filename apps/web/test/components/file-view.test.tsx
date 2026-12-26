@@ -3,7 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FileView, type FileViewProps } from "../../src/components/file-view";
 import { codeColorClient } from "../../src/lib/shiki-client";
 import { announced, EDGE, LINE, numbered, stubCodeLayout, stubColors } from "../file-view-fixtures";
-import { endLoad, shownPicture, stubMeasures, svgAddress } from "../picture-fixtures";
+import {
+  endLoad,
+  resizeArea,
+  shownPicture,
+  stubMeasures,
+  svgAddress,
+  zoomBar,
+  zoomButton,
+} from "../picture-fixtures";
 
 vi.mock(import("../../src/api/app"), async (importOriginal) => ({ ...(await importOriginal()), appAvailable: () => true }));
 
@@ -16,13 +24,14 @@ beforeEach(() => {
 afterEach(cleanup);
 
 function setUp(props: Partial<FileViewProps>) {
-  stubCodeLayout();
+  const { resizes } = stubCodeLayout();
   const view = (changes: Partial<FileViewProps>) => (
     <FileView name="cart.md" text="# Cart" folder="/shop/docs" headingBase={3} {...props} {...changes} />
   );
   const { rerender, container } = render(view({}));
   return {
     container,
+    resizes,
     update: (changes: Partial<FileViewProps>) => {
       rerender(view(changes));
     },
@@ -218,13 +227,13 @@ describe("an SVG", () => {
 
   it.each(["icon.svg", "ICON.SVG"])("opens %s as a picture from its text, and puts no part of the text into the page", (name) => {
     const measures = stubMeasures();
-    const { container } = setUp({ name, text: TEXT });
+    setUp({ name, text: TEXT });
     const region = screen.getByRole("group", { name: `${name}, picture` });
     measures[0]!.load(24, 12);
     endLoad(region, true);
 
     expect(shownPicture(region)!.getAttribute("src")).toBe(svgAddress(TEXT));
-    expect(container.querySelector("svg")).toBeNull();
+    expect(region.querySelector("svg")).toBeNull();
     expect(jobs).toEqual([]);
   });
 
@@ -256,6 +265,86 @@ describe("an SVG", () => {
 
     expect(svgSource()!.scrollTop).toBe(EDGE + 41.5 * LINE - 200);
     expect(document.activeElement).toBe(svgSource());
+  });
+
+  describe("with a zoom", () => {
+    /** An SVG of 24 × 12 that shows. */
+    function setUpZoom(props: Partial<FileViewProps> = {}) {
+      const measures = stubMeasures();
+      const view = setUp({ name: "icon.svg", text: TEXT, ...props });
+      const load = () => {
+        measures.at(-1)!.load(24, 12);
+        endLoad(picture()!, true);
+        resizeArea(picture()!, { width: 400, height: 300 }, view.resizes);
+      };
+      load();
+      return { ...view, load };
+    }
+    const width = () => shownPicture(picture()!)!.style.width;
+    const show = (view: string) => {
+      fireEvent.click(screen.getByRole("button", { name: `Show ${view}` }));
+    };
+
+    it("has the bar below the picture and not below the source, and starts at fit after the source", () => {
+      const { load } = setUpZoom();
+      fireEvent.click(zoomButton("100%"));
+      expect(width()).toBe("24px");
+
+      show("source");
+      expect(zoomBar()).toBeNull();
+      show("picture");
+      load();
+      expect(zoomButton("Fit").getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("starts at fit after the source also when it had a start place", () => {
+      const { load } = setUpZoom({ start: { scrollTop: 6, scrollLeft: 12, source: false, zoom: 400 } });
+      expect([width(), picture()!.scrollLeft, picture()!.scrollTop]).toEqual(["96px", 12, 6]);
+
+      show("source");
+      show("picture");
+      load();
+      expect(zoomButton("Fit").getAttribute("aria-pressed")).toBe("true");
+      expect(picture()!.scrollTop).toBe(0);
+    });
+
+    it("keeps it after a version that is not well-formed and one that is complex", () => {
+      const { update, load } = setUpZoom();
+      fireEvent.click(zoomButton("100%"));
+      for (const text of ["<svg>", "<svg xmlns=\"http://www.w3.org/2000/svg\"><style/></svg>"]) {
+        update({ text });
+        expect(zoomBar()).toBeNull();
+        update({ text: TEXT });
+        load();
+        expect(width()).toBe("24px");
+      }
+    });
+
+    it("gives the focus of the bar to the scroll region when the bar leaves", () => {
+      const { update, load } = setUpZoom();
+      zoomButton("Zoom in").focus();
+      update({ text: "<svg>" });
+      expect(document.activeElement).toBe(picture());
+
+      update({ text: TEXT });
+      load();
+      zoomButton("Zoom in").focus();
+      update({ target: { line: 1 } });
+      expect(document.activeElement).toBe(svgSource());
+    });
+
+    it("gives the place of the picture when it leaves, and none for the source", () => {
+      const onLeave = vi.fn<NonNullable<FileViewProps["onLeave"]>>();
+      setUpZoom({ onLeave });
+      fireEvent.click(zoomButton("100%"));
+      picture()!.scrollTop = 6;
+      fireEvent.scroll(picture()!);
+      show("source");
+      expect(onLeave).toHaveBeenLastCalledWith({ scrollTop: 6, scrollLeft: 0, source: false, zoom: 100 });
+
+      cleanup();
+      expect(onLeave.mock.lastCall).toStrictEqual([{ scrollTop: 0, scrollLeft: 0, source: true, zoom: undefined }]);
+    });
   });
 
   it("starts in the view that the user chose", () => {

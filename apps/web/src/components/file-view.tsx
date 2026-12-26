@@ -10,6 +10,7 @@ import {
 import { fileLanguage } from "../lib/file-language";
 import { withMetadataBlock, type HeadingBase } from "../lib/markdown";
 import { notShownWords } from "../lib/not-shown-words";
+import type { Zoom } from "../lib/picture-zoom";
 import { svgPicture } from "../lib/svg-picture";
 import { useCodeColors } from "../lib/use-code-colors";
 import { focusDropped } from "../lib/use-focus-lost";
@@ -18,13 +19,13 @@ import { useStateAnnouncements } from "../lib/use-state-announcements";
 import { CodeLines } from "./code-lines";
 import { BUTTON_CLASS } from "./control-classes";
 import { Markdown } from "./markdown";
-import { PictureArea, PictureView } from "./picture-view";
+import { PictureView, type PictureViewProps } from "./picture-view";
 
 /** The draw of a longer text blocks the page for more than half a second. */
 const MAX_FORMATTED_LENGTH = 200_000;
 
-/** The place in the view that shows, and the choice of source. */
-export type FilePlace = ScrollPlace & { source: boolean };
+/** The place in the view that shows, and the choice of source. Only a picture has a `zoom`. */
+export type FilePlace = ScrollPlace & { source: boolean; zoom?: Zoom | undefined };
 
 export type FileViewProps = {
   /** The file name, with no folder. */
@@ -99,15 +100,16 @@ function FormattedFile({ name, text, folder, tag, headingBase, start, regionRef 
   );
 }
 
-type SvgFileProps = Pick<FileViewProps, "name" | "text"> & Pick<RegionProps, "regionRef"> & {
+type SvgFileProps = Pick<FileViewProps, "name" | "text"> & Pick<PictureViewProps, "start" | "onLeave" | "regionRef"> & {
   /** The user agreed to draw this text, also when it can block the window. */
   accepted: boolean;
   onAccept: () => void;
 };
 
-function SvgFile({ name, text, accepted, onAccept, regionRef }: SvgFileProps): ReactNode {
+function SvgFile({ name, text, accepted, onAccept, start, onLeave, regionRef }: SvgFileProps): ReactNode {
   const [failed, setFailed] = useState(false);
   const picture = svgPicture(text, accepted);
+  const { src, size } = typeof picture === "string" ? {} : picture;
   const asks = picture === "complex";
   const failure = failed ? notShownWords(name) : "";
   const words = asks ? `${name} is complex. Tasma can stop responding while it draws the picture.` : failure;
@@ -119,29 +121,21 @@ function SvgFile({ name, text, accepted, onAccept, regionRef }: SvgFileProps): R
     setFailed(fails);
   }
 
-  if (typeof picture === "string") {
-    return (
-      <PictureArea
-        name={name}
-        words={words}
-        action={asks && (
-          <button type="button" onClick={onAccept} className={`mt-3 ${BUTTON_CLASS}`}>Draw picture</button>
-        )}
-        regionRef={regionRef}
-      />
-    );
-  }
-
   return (
     <PictureView
       name={name}
-      source={picture.src}
+      source={src}
       svg
-      size={picture.size}
+      size={size}
       words={words}
+      action={asks && (
+        <button type="button" onClick={onAccept} className={`mt-3 ${BUTTON_CLASS}`}>Draw picture</button>
+      )}
       onEnd={(loaded) => {
         setFailed(!loaded);
       }}
+      start={start}
+      onLeave={onLeave}
       regionRef={regionRef}
     />
   );
@@ -187,9 +181,12 @@ export function FileView(
   }
 
   const leave = useEffectEvent(() => {
-    // The region of the view that shows now: each view has its own element.
-    const { scrollTop, scrollLeft } = regionRef.current!;
-    onLeave?.({ scrollTop, scrollLeft, source: wantsSource });
+    // A picture gives its place itself.
+    if (view !== "picture") {
+      // The region of the view that shows now: each view has its own element.
+      const { scrollTop, scrollLeft } = regionRef.current!;
+      onLeave?.({ scrollTop, scrollLeft, source: wantsSource, zoom: undefined });
+    }
   });
 
   // The cleanup of a layout effect runs before the DOM goes away.
@@ -237,6 +234,10 @@ export function FileView(
             accepted={text === acceptedText}
             onAccept={() => {
               setAcceptedText(text);
+            }}
+            start={first.start}
+            onLeave={(place) => {
+              onLeave?.({ ...place, source: false });
             }}
             regionRef={regionRef}
           />

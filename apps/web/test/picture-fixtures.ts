@@ -1,5 +1,7 @@
-import { act, fireEvent } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { onTestFinished, vi } from "vitest";
+import type { Size } from "../src/lib/svg-picture";
+import type { stubResizeObservers } from "./helpers";
 
 /** The address of an SVG with this text, which has no declaration of its own. */
 export function svgAddress(text: string): string {
@@ -16,13 +18,48 @@ export function loadingPicture(region: HTMLElement): HTMLImageElement | null {
   return region.querySelector<HTMLImageElement>("img[hidden]");
 }
 
-export function endLoad(region: HTMLElement, loaded: boolean): void {
+/** Ends the running try. `size` is the own size of the picture, which jsdom does not have. */
+export function endLoad(region: HTMLElement, loaded: boolean, size: Size = { width: 100, height: 100 }): void {
   const picture = loadingPicture(region)!;
   if (loaded) {
+    Object.defineProperty(picture, "naturalWidth", { value: size.width });
+    Object.defineProperty(picture, "naturalHeight", { value: size.height });
     fireEvent.load(picture);
   } else {
     fireEvent.error(picture);
   }
+}
+
+/** Gives the picture area a size inside its border, and reports it. A panel does this with each new width. */
+export function resizeArea(
+  region: HTMLElement,
+  { width, height }: Size,
+  resizes: ReturnType<typeof stubResizeObservers>,
+): void {
+  Object.defineProperty(region, "clientWidth", { configurable: true, value: width });
+  Object.defineProperty(region, "clientHeight", { configurable: true, value: height });
+  region.getBoundingClientRect = () => new DOMRect(20, 50, width, height);
+  resizes.report(region);
+}
+
+/** The bar below the picture, or null. */
+export function zoomBar(): HTMLElement | null {
+  return screen.queryByRole("group", { name: "Zoom" });
+}
+
+export function zoomButton(name: string): HTMLElement {
+  return within(zoomBar()!).getByRole("button", { name });
+}
+
+/** Sends an event of a pinch, which jsdom does not know. False when a listener prevented its default action. */
+export function pinch(
+  region: HTMLElement,
+  type: "gesturestart" | "gesturechange" | "gestureend",
+  scale = 1,
+  [clientX, clientY] = [0, 0],
+): boolean {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY });
+  return fireEvent(region, Object.assign(event, { scale }));
 }
 
 type Measure = { src: string; load: (width: number, height: number) => void; fail: () => void };

@@ -22,6 +22,7 @@ import { InfoIcon } from "@phosphor-icons/react/Info";
 import { ListChecksIcon } from "@phosphor-icons/react/ListChecks";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/MagnifyingGlass";
 import { MicrophoneIcon } from "@phosphor-icons/react/Microphone";
+import { MinusIcon } from "@phosphor-icons/react/Minus";
 import { MonitorIcon } from "@phosphor-icons/react/Monitor";
 import { MoonIcon } from "@phosphor-icons/react/Moon";
 import { PencilSimpleIcon } from "@phosphor-icons/react/PencilSimple";
@@ -62,6 +63,7 @@ export {
   ListChecksIcon,
   MagnifyingGlassIcon,
   MicrophoneIcon,
+  MinusIcon,
   MonitorIcon,
   MoonIcon,
   PencilSimpleIcon,

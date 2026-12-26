@@ -226,7 +226,7 @@ describe("the limits", () => {
     expect(isSimple("<g font-size=\"900\" stroke-width=\"900\"><g transform=\"scale(9)\"/></g><path font-size=\"900\" stroke-width=\"900\"/><text stroke-width=\"900\">a</text>")).toBe(true);
   });
 
-  it("need the size of a picture with no viewBox in points, so that one unit is not larger than one point", () => {
+  it("need the size of a picture with no viewBox in points, so that one unit is one point at the zoom 100%", () => {
     expect(isSimple("", "width=\"24\" height=\"1.5px\"")).toBe(true);
     for (const attributes of ["", "width=\"24\"", "width=\"1vw\" height=\"24\"", "width=\"24\" height=\"100%\"", "width=\"24\" height=\".5\""]) {
       expect(isSimple("", attributes)).toBe(false);

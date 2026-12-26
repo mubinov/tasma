@@ -10,10 +10,10 @@ import { useFileState } from "../lib/use-file-state";
 import { useRemovedFocus } from "../lib/use-removed-focus";
 import { useStateAnnouncements } from "../lib/use-state-announcements";
 import { reopenNotice } from "../store/notices";
-import { panelView, useSidePanelStore } from "../store/side-panel";
+import { panelView, useSidePanelStore, type TabView } from "../store/side-panel";
 import { BUTTON_CLASS } from "./control-classes";
 import { FileView, type FilePlace } from "./file-view";
-import { PictureView } from "./picture-view";
+import { PictureView, type PicturePlace } from "./picture-view";
 import type { PanelContentProps } from "./side-panel-kinds";
 
 const READ_INTERVAL_MS = 2000;
@@ -24,8 +24,17 @@ function keptPlace(main: ChatPlace, target: FileTarget): FilePlace | undefined {
 
   // `FileTab` saves the target together with the place.
   return view?.shownTarget === target
-    ? { scrollTop: view.scrollTop!, scrollLeft: view.scrollLeft!, source: view.source! }
+    ? { scrollTop: view.scrollTop!, scrollLeft: view.scrollLeft!, source: view.source!, zoom: view.zoom }
     : undefined;
+}
+
+/** `keptPlace` for a picture that is not a text. It has no lines, so a new link to a line does not move it. */
+function keptPicture(main: ChatPlace, target: FileTarget): PicturePlace | undefined {
+  const view = panelView(main, targetKey(target));
+
+  return view?.zoom === undefined
+    ? undefined
+    : { scrollTop: view.scrollTop!, scrollLeft: view.scrollLeft!, zoom: view.zoom };
 }
 
 function hasLine(target: FileTarget): target is FileTarget & { line: number } {
@@ -47,6 +56,10 @@ export function FileTab({ main, target }: PanelContentProps<FileTarget>): ReactN
 
   useRemovedFocus(rootRef);
   useStateAnnouncements(name, words);
+
+  function save(view: TabView): void {
+    useSidePanelStore.getState().saveView(main, targetKey(target), view);
+  }
 
   /** The header, and the state of a file whose last version is below it. */
   function top(viewButton: ReactNode): ReactNode {
@@ -93,6 +106,11 @@ export function FileTab({ main, target }: PanelContentProps<FileTarget>): ReactN
               attempt={attempt}
               words={last ? "" : words}
               onEnd={onEnd}
+              start={keptPicture(main, target)}
+              onLeave={(place) => {
+                // The place is not one of a text, which the file can become.
+                save({ ...place, shownTarget: undefined });
+              }}
             />
           </div>
         </div>
@@ -107,7 +125,7 @@ export function FileTab({ main, target }: PanelContentProps<FileTarget>): ReactN
           headingBase={3}
           start={keptPlace(main, target)}
           onLeave={(place) => {
-            useSidePanelStore.getState().saveView(main, targetKey(target), { ...place, shownTarget: target });
+            save({ ...place, shownTarget: target });
           }}
           renderHeader={top}
         />

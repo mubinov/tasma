@@ -87,7 +87,7 @@ const VIEW_BOX_GAP = "(?:[ \\t\\r\\n]+|[ \\t\\r\\n]*,[ \\t\\r\\n]*)";
 const VIEW_BOX = new RegExp(`^-?${VIEW_BOX_NUMBER}${VIEW_BOX_GAP}-?${VIEW_BOX_NUMBER}${VIEW_BOX_GAP}${VIEW_BOX_NUMBER}${VIEW_BOX_GAP}${VIEW_BOX_NUMBER}$`);
 /** In no other unit: with `vw`, a browser can draw one unit of a shape larger than the panel. */
 const OWN_SIZE = /^[1-9]\d{0,8}(?:\.\d+)?(?:px)?$/;
-/** One unit of a picture with no `viewBox` is not larger than one point, so this is a full panel. */
+/** One unit of a picture with no `viewBox` is one point at the zoom 100%, so this is a full panel. */
 const SIDE_WITH_NO_VIEW_BOX = 1000;
 
 const patterns = (rows: [names: string, pattern: RegExp][]): ReadonlyMap<string, RegExp> =>

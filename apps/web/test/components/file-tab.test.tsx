@@ -21,7 +21,7 @@ import {
   stubColors,
 } from "../file-view-fixtures";
 import { heldBack, stubScrollIntoView, stubThreadDom, successReply, taskEvent } from "../helpers";
-import { endLoad, loadingPicture, shownPicture, stubMeasures } from "../picture-fixtures";
+import { endLoad, loadingPicture, shownPicture, stubMeasures, zoomBar, zoomButton } from "../picture-fixtures";
 import { frame } from "../setup/notice-store";
 import {
   closeButton,
@@ -141,7 +141,7 @@ const content = () => within(panel()).getByRole("tabpanel");
 const inTab = () => within(content());
 const source = () => inTab().queryByRole("group", { name: "cart.ts, source" });
 const editorButton = () => inTab().queryByRole("button", { name: "Open in editor" });
-const buttonNames = () => inTab().getAllByRole("button").map((one) => one.textContent);
+const buttonNames = () => inTab().getAllByRole("button").map((one) => one.getAttribute("aria-label") ?? one.textContent);
 const said = (words: string) => spoken().filter((one) => one === words).length;
 
 describe("the header", () => {
@@ -759,7 +759,7 @@ describe("a picture", () => {
     expect(inTab().getByRole("img", { name: "chart.png" })).toBeTruthy();
     expect(inTab().getByText("docs/chart.png")).toBeTruthy();
     expect(inTab().getByText("Read-only")).toBeTruthy();
-    expect(buttonNames()).toEqual(["Open in editor"]);
+    expect(buttonNames()).toEqual(["Open in editor", "Zoom out", "Zoom in", "Fit", "100%"]);
     expect(words()).toEqual(NO_WORDS);
     expect(announcedStates()).toEqual([]);
   });
@@ -951,7 +951,7 @@ describe("a picture", () => {
     });
 
     act(() => {
-      region().focus();
+      zoomButton("Zoom in").focus();
     });
     await change(fileReply("two", "1"));
     expect(text()!.textContent).toContain("two");
@@ -959,6 +959,93 @@ describe("a picture", () => {
     await waitFor(() => {
       expect(focused()).toBe(content());
     });
+  });
+});
+
+/** The width and the scroll position of the picture that shows in a region. */
+const zoomedPlace = (region: HTMLElement) => [shownPicture(region)!.style.width, region.scrollLeft, region.scrollTop];
+
+/** Goes to 150%, which is 1,500 px of a picture of 1,000 px, and scrolls there. */
+function zoomAndScroll(region: HTMLElement): void {
+  fireEvent.click(zoomButton("100%"));
+  fireEvent.click(zoomButton("Zoom in"));
+  region.scrollLeft = 120;
+  region.scrollTop = 60;
+  fireEvent.scroll(region);
+}
+
+describe("the zoom of a picture", () => {
+  const CHART: FileTarget = { ...CART, path: "/repos/saga/docs/chart.png" };
+  const SIZE = { width: 1000, height: 600 };
+  const region = () => inTab().getByRole("group", { name: "chart.png, picture" });
+
+  it("stays with the place after a visit to another tab, also when a new link names a line", async () => {
+    const { settled } = await renderTab(pictureReply("1"), { target: CHART });
+    endLoad(region(), true, SIZE);
+    zoomAndScroll(region());
+
+    for (const target of [CHART, { ...CHART, line: 3 }]) {
+      openTabs([TASK]);
+      openTabs([target]);
+      await settled();
+      endLoad(region(), true, SIZE);
+      expect(zoomedPlace(region())).toEqual(["1500px", 120, 60]);
+    }
+  });
+
+  it("stays with the place when the tab left the page before the picture loaded", async () => {
+    const { settled } = await renderTab(pictureReply("1"), { target: CHART });
+    endLoad(region(), true, SIZE);
+    zoomAndScroll(region());
+
+    for (const loads of [false, true]) {
+      openTabs([TASK]);
+      openTabs([CHART]);
+      await settled();
+      expect(zoomBar()).toBeNull();
+      if (loads) {
+        endLoad(region(), true, SIZE);
+      }
+    }
+    expect(zoomedPlace(region())).toEqual(["1500px", 120, 60]);
+  });
+
+  it("starts at fit after a close of the tab", async () => {
+    const { settled } = await renderTab(pictureReply("1"), { target: CHART });
+    endLoad(region(), true, SIZE);
+    zoomAndScroll(region());
+    act(() => {
+      useSidePanelStore.getState().closeTab(MAIN, "file:SAGA:/repos/saga/docs/chart.png");
+    });
+    openTabs([CHART]);
+    await settled();
+    endLoad(region(), true, SIZE);
+
+    expect(zoomButton("Fit").getAttribute("aria-pressed")).toBe("true");
+    expect([region().scrollLeft, region().scrollTop]).toEqual([0, 0]);
+  });
+
+  it("and its place are not those of a text when the file changes its kind while the tab is away", async () => {
+    const { answer, settled } = await renderTab(fileReply(numbered(100), "1"), { target: CHART });
+    const text = () => inTab().getByRole("group", { name: "chart.png, source" });
+    async function comeBackTo(reply: Reply): Promise<void> {
+      openTabs([TASK]);
+      answer(reply);
+      openTabs([CHART]);
+      await settled();
+      runIntervals();
+      await settled();
+    }
+
+    text().scrollTop = 500;
+    await comeBackTo(pictureReply("2"));
+    endLoad(region(), true, SIZE);
+    expect(zoomButton("Fit").getAttribute("aria-pressed")).toBe("true");
+    expect(region().scrollTop).toBe(0);
+
+    zoomAndScroll(region());
+    await comeBackTo(fileReply(numbered(100), "1"));
+    expect([text().scrollLeft, text().scrollTop]).toEqual([0, 0]);
   });
 });
 
@@ -984,6 +1071,26 @@ describe("an SVG", () => {
     openTabs([ICON]);
     await settled();
     expect(picture()).not.toBeNull();
+  });
+
+  it("keeps the zoom and the place after a return to its tab, also when no picture showed at the last visit", async () => {
+    const measures = stubMeasures();
+    const { settled } = await renderTab(text, { target: ICON });
+    measures[0]!.load(1000, 600);
+    endLoad(picture()!, true);
+    zoomAndScroll(picture()!);
+
+    for (const loads of [false, true]) {
+      openTabs([TASK]);
+      openTabs([ICON]);
+      await settled();
+      expect(zoomBar()).toBeNull();
+      if (loads) {
+        measures.at(-1)!.load(1000, 600);
+        endLoad(picture()!, true);
+      }
+    }
+    expect(zoomedPlace(picture()!)).toEqual(["1500px", 120, 60]);
   });
 
   it("moves to its source for a new link to a line", async () => {

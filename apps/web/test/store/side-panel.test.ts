@@ -128,7 +128,7 @@ describe("saveView", () => {
 
   it("does nothing for a tab that is closed, and the close removes what the tab kept", () => {
     openAll();
-    store().saveView(MAIN, FILE_KEY, { scrollTop: 120 });
+    store().saveView(MAIN, FILE_KEY, { scrollTop: 120, zoom: 150 });
     store().saveView(MAIN, CHANGES_KEY, { scrollTop: 60 });
     store().closeTab(MAIN, FILE_KEY);
     store().saveView(MAIN, FILE_KEY, { scrollTop: 120 });
