@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { RequestError } from "@agentclientprotocol/sdk";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
 import type { ChatEvent } from "@tasma/protocol";
+import type { AgentAdapter } from "../../src/agents/adapter.js";
 import type { LiveChat } from "../../src/chats/registry.js";
 import type { ChatRunner } from "../../src/chats/runner.js";
 import { logOf, logUntil, until } from "../helpers.js";
@@ -12,6 +13,7 @@ import { forever, PERMISSION, SESSION, text } from "../agents/fake-agent.js";
 import type { FakeProcess, Script } from "../agents/fake-agent.js";
 import {
   endedByRunner,
+  fakeAdapter,
   FILED,
   gate,
   heldTurns,
@@ -317,6 +319,41 @@ describe("createChatRunner.message", () => {
       expect(await logUntil(live, "turn-end")).toEqual([USER, userOf(NEXT), userOf(LATER), TURN_END]);
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(processes[0]?.prompts).toHaveLength(1);
+    });
+
+    it("waits for the steering answer of a message that comes during the background check, and sends no next prompt for an injected text", async () => {
+      const check = gate();
+      const answer = gate();
+      let checks = 0;
+      const adapter: AgentAdapter = {
+        ...fakeAdapter().adapter,
+        backgroundCommands: () => ({
+          note: () => undefined,
+          async running() {
+            checks += 1;
+            await check.opened;
+            return { running: [], jobsEnded: 0 };
+          },
+        }),
+      };
+      const { script, finish } = heldTurns();
+      const { runner, processes } = await world({
+        adapter,
+        script: { ...script, steer: () => answer.opened.then(() => INJECTED) },
+      });
+      const live = await runner.start(START);
+      await until(() => processes[0]?.prompts.length === 1, "the turn started");
+      finish();
+      await until(() => checks === 1, "the check started");
+
+      await runner.message(live, NEXT);
+      await until(() => processes[0]?.steers.length === 1, "the agent got the steer");
+      check.open();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      answer.open();
+
+      expect(await logUntil(live, "turn-end")).toEqual([USER, userOf(NEXT), TURN_END]);
+      expect(promptsOf(processes[0])).toEqual([START.text]);
     });
 
     it("sends no steer after a Stop, and sends the text as the next prompt with no cancelled turn end", async () => {

@@ -39,6 +39,13 @@ const IDLE_COMPACT_DELAY_MS = "2147483647";
  */
 const NO_REMOTE_CONTROL = { extraArgs: { settings: JSON.stringify({ remoteControlAtStartup: false }) } };
 
+/**
+ * The options of the session of each chat. The adapter sets
+ * `perTaskStopAffordance` to true, and then a cancel of the session spares the
+ * background subagents, and each subagent that is stopped alone starts a turn of Claude.
+ */
+const CHAT_OPTIONS = { ...NO_REMOTE_CONTROL, perTaskStopAffordance: false };
+
 /** The largest `_meta.claudeCode.toolResponse` an update keeps, in bytes of JSON. */
 const TOOL_RESPONSE_LIMIT = 8 * 1024;
 
@@ -108,11 +115,11 @@ export function createClaudeAdapter(
   return {
     agent: "claude",
     sessionMeta: {
-      claudeCode: { options: NO_REMOTE_CONTROL },
+      claudeCode: { options: CHAT_OPTIONS },
       systemPrompt: { append: `${CLAUDE_BACKGROUND_RULE}\n\n${FILE_LINK_RULE}` },
     },
     projectSessionMeta: (tag) => ({
-      claudeCode: { options: NO_REMOTE_CONTROL },
+      claudeCode: { options: CHAT_OPTIONS },
       systemPrompt: { append: `${CLAUDE_BACKGROUND_RULE}\n\n${FILE_LINK_RULE}\n\n${projectChatContext(tag)}` },
     }),
     optionsSessionMeta: {
@@ -121,6 +128,7 @@ export function createClaudeAdapter(
     backgroundCommands: (log) => claudeBackground({ log, lsof, timeoutMs: lsofTimeoutMs }),
     subagentRoles: true,
     continuesAfterSubagents: true,
+    cancelStopsSubagents: true,
     limits: () => claudeLimits(),
     notLoggedIn: 'Claude is not logged in. Run "claude /login" in a terminal.',
     sessionGone: "Claude no longer has the conversation of this chat. Start a new chat for this step.",

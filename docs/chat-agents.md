@@ -135,7 +135,7 @@ fi
 - A `[job]` keeps the agent for at most 2 hours after the last activity in the chat, and the time that the Mac sleeps does not count. Then the chat fails.
 - While subagents of the agent work, the composer shows a button with their number, for example `2 agents`. A press on the button opens the list: the name of each subagent, its role in a Claude chat, and the time since it started. The chat does not show the steps of a subagent. It shows the permission requests and the questions of a subagent.
 - While a subagent works, the chat shows that the agent works, also after the answer of the agent, and Tasma does not stop the agent. Subagents keep the agent for at most 2 hours after the last activity in the chat. Then the chat fails.
-- Stop also ends the subagents.
+- Stop also ends the subagents. In a Claude chat, it also ends the commands that the subagents started in the background, and Claude does not continue after it. There is one exception: when a subagent or a background command ended before the stop, or a background command ends after it, Claude can report the result by itself. A second stop ends that report.
 - When you send a message while Claude works, Claude does not stop. It reads the message after the command that runs or the reply that it writes. To end the work at once, stop the agent. A message that Claude has not read when you stop it, when it crashes or when Tasma updates does not reach Claude. Send it again.
 - The next message starts the agent again, and the agent keeps the conversation.
 - A stop of the daemon, for example at an update of the app, interrupts a running answer. Send a message to continue.

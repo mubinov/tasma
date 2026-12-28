@@ -38,6 +38,8 @@ type Command = {
   expires?: number | null;
   /** Set once a check has logged that it cannot tell whether the command runs. */
   logged: boolean;
+  /** Whether a subagent started the command. */
+  subagent: boolean;
 };
 
 type Detached = Command & { id: string };
@@ -147,7 +149,7 @@ export function claudeBackground(options: Options): BackgroundCommands {
   }
 
   return {
-    note(update: AcpObject) {
+    note(update: AcpObject, subagent = false) {
       const { toolCallId } = update;
       if (typeof toolCallId !== "string") return;
       const meta = isRecord(update._meta) ? update._meta : {};
@@ -157,7 +159,7 @@ export function claudeBackground(options: Options): BackgroundCommands {
         // The later updates of a call also name its tool, after the result that drops a foreground call too.
         const tool = claudeCode.toolName;
         if (update.sessionUpdate !== "tool_call" || (tool !== "Bash" && tool !== "Monitor")) return;
-        command = { tool, logged: false };
+        command = { tool, logged: false, subagent };
         commands.set(toolCallId, command);
       }
       if (isRecord(update.rawInput)) {
@@ -183,6 +185,8 @@ export function claudeBackground(options: Options): BackgroundCommands {
       const now = Date.now();
       const state: BackgroundState = { running: [], jobsEnded: 0 };
       for (const [toolCallId, command] of listed) {
+        // Another call of `running()` or `dropSubagentCommands` can have dropped it during this check.
+        if (!commands.has(toolCallId)) continue;
         let status: Status;
         if (command.tool === "Monitor") {
           if (command.expires === undefined) status = uncheckable(command, "time limit");
@@ -193,11 +197,20 @@ export function claudeBackground(options: Options): BackgroundCommands {
           status = bashStatuses.get(command) ?? "unknown";
         }
         const { mark, name } = described(command);
-        if (status === "running") state.running.push({ mark, name });
-        // A call of `running()` that runs at the same time can have dropped it.
-        else if (status === "ended" && commands.delete(toolCallId) && mark === "job") state.jobsEnded += 1;
+        if (status === "running") {
+          state.running.push({ mark, name });
+        } else if (status === "ended") {
+          commands.delete(toolCallId);
+          if (mark === "job") state.jobsEnded += 1;
+        }
       }
       return state;
+    },
+
+    dropSubagentCommands() {
+      for (const [toolCallId, { subagent }] of commands) {
+        if (subagent) commands.delete(toolCallId);
+      }
     },
 
     // Of the usage updates of the adapter, only the one of a turn result has a cost.

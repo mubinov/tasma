@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import type { AcpObject, ChatEvent, ChatSubagent } from "@tasma/protocol";
-import type { AgentAdapter, BackgroundState } from "../../src/agents/adapter.js";
+import type { AgentAdapter, BackgroundState, RunningCommand } from "../../src/agents/adapter.js";
 import { holdReason, subagentsReason } from "../../src/chats/idle.js";
 import type { LiveChat } from "../../src/chats/registry.js";
-import { logOf, requestsOf, until } from "../helpers.js";
+import { logOf, requestsOf, storeFile, until } from "../helpers.js";
 import { modeOption, SESSION, text } from "../agents/fake-agent.js";
 import {
   CANCEL,
@@ -14,10 +14,12 @@ import {
   fakeAdapter,
   filtered,
   gate,
+  heldReads,
   JOB,
   MARKER,
   NEXT,
   PLAN,
+  PNG,
   START,
   world,
 } from "./runner-world.js";
@@ -34,6 +36,11 @@ const OWN_TURN_END: ChatEvent = { kind: "background", job: false, ownTurn: false
 const NO_SUBAGENTS: ChatEvent = { kind: "subagents", subagents: [] };
 
 const STOPPED: ChatEvent = { ...NO_SUBAGENTS, stopReason: "cancelled" };
+
+const JOB_WAIT: ChatEvent = { kind: "background", job: true, ownTurn: false };
+
+/** The call with which a subagent starts `JOB` in the background. */
+const CHILD_JOB = { sessionUpdate: "tool_call", toolCallId: "call-8", title: "Test loop" } as const satisfies SessionUpdate;
 
 /** A wait for the own turn that no test reaches the end of. */
 const LONG_WAIT = { subagentWaitMs: 60_000 };
@@ -57,7 +64,10 @@ function list(...subagents: ChatSubagent[]): ChatEvent {
 }
 
 type Control = {
+  /** What each check gives, with `subagentJobs`. */
   state: BackgroundState;
+  /** The jobs that the subagents started and that no stop dropped. */
+  subagentJobs: RunningCommand[];
   /** What each check waits for. */
   hold: Promise<void>;
   checks: number;
@@ -69,6 +79,7 @@ type Control = {
 function subagentAdapter(codex: boolean): { adapter: AgentAdapter; control: Control } {
   const control: Control = {
     state: { running: [], jobsEnded: 0 },
+    subagentJobs: [],
     hold: Promise.resolve(),
     checks: 0,
     notes: [],
@@ -76,7 +87,7 @@ function subagentAdapter(codex: boolean): { adapter: AgentAdapter; control: Cont
   };
   const adapter: AgentAdapter = {
     ...fakeAdapter().adapter,
-    ...(codex ? {} : { subagentRoles: true, continuesAfterSubagents: true }),
+    ...(codex ? {} : { subagentRoles: true, continuesAfterSubagents: true, cancelStopsSubagents: true }),
     limits: () => ({
       update(update) {
         control.limited.push(update);
@@ -85,15 +96,21 @@ function subagentAdapter(codex: boolean): { adapter: AgentAdapter; control: Cont
       failure: () => undefined,
     }),
     backgroundCommands: () => ({
-      note: (update) => control.notes.push(update),
+      note(update, subagent) {
+        control.notes.push(update);
+        if (subagent === true && update.toolCallId === CHILD_JOB.toolCallId) control.subagentJobs.push(JOB);
+      },
       async running() {
         control.checks += 1;
         await control.hold;
-        return control.state;
+        return { ...control.state, running: [...control.state.running, ...control.subagentJobs] };
       },
       ...(codex
         ? { commandEnded: (update: AcpObject) => update.toolCallId === COMMAND_END.toolCallId }
-        : { ownTurnEnded: (update: AcpObject) => update.sessionUpdate === "usage_update" }),
+        : {
+            ownTurnEnded: (update: AcpObject) => update.sessionUpdate === "usage_update",
+            dropSubagentCommands: () => void (control.subagentJobs = []),
+          }),
     }),
   };
   return { adapter, control };
@@ -193,6 +210,13 @@ async function heldCheck(setup: InTurn, endPrompt: () => unknown): Promise<{ end
       return endsWith(setup.live, "turn-end");
     },
   };
+}
+
+/** Sends a message whose prompt waits for the read of its image, and gives the function that ends the wait. */
+async function heldBuild(setup: Setup, reads: ReturnType<typeof heldReads>): Promise<() => void> {
+  await setup.runner.message(setup.live, { ...NEXT, files: [await storeFile(setup.root, "square.png", PNG)] });
+  await until(() => reads.started() === 1, "the build of the prompt started");
+  return reads.release;
 }
 
 function needsYou(setup: World): number {
@@ -471,33 +495,33 @@ describe("the idle stop with subagents", () => {
 });
 
 describe("a stop with subagents", () => {
-  it("cancels the turn and then each subagent, and the list stays until the agent reports the end", async () => {
+  it("cancels the main session one time during a turn, and the list stays until the agent reports the end", async () => {
     const setup = await inTurn();
     await sends(setup, [running()], [running(OTHER, "Read the printer")]);
 
     await setup.runner.cancel(setup.live, CANCEL);
     const log = await endsWith(setup.live, "turn-end");
 
-    expect(cancelled(setup)).toEqual([SESSION, CHILD, OTHER]);
     expect(log.at(-1)).toEqual({ kind: "turn-end", stopReason: "cancelled" });
     expect(setup.live.fold.subagents).toEqual([listed(), listed(OTHER, "Read the printer")]);
 
     const ended = await sends(setup, [idle()], [idle(OTHER)]);
     expect(ended.slice(-2)).toEqual([list(listed(OTHER, "Read the printer")), NO_SUBAGENTS]);
+    expect(cancelled(setup)).toEqual([SESSION]);
   });
 
-  it("cancels the own turn and then each subagent, with no wait and no second stop reason", async () => {
+  it("cancels the main session one time during an own turn, with no wait and no second stop reason", async () => {
     const setup = await waiting();
     await sends(setup, [text("Still reading")]);
 
     await setup.runner.cancel(setup.live, CANCEL);
     const log = await sends(setup, [idle()]);
 
-    expect(cancelled(setup)).toEqual([SESSION, CHILD]);
+    expect(cancelled(setup)).toEqual([SESSION]);
     expect(log.slice(-2)).toEqual([{ ...OWN_TURN_END, stopReason: "cancelled" }, NO_SUBAGENTS]);
   });
 
-  it("cancels only the subagents and their requests when no turn runs, and marks the empty list", async () => {
+  it("cancels the main session and the requests of the subagents when no turn runs, and marks the empty list", async () => {
     const setup = await inTurn();
     await sends(setup, [running()]);
     const answered = setup.processes[0]!.permission({ sessionId: CHILD });
@@ -506,7 +530,7 @@ describe("a stop with subagents", () => {
 
     await setup.runner.cancel(setup.live, CANCEL);
     expect(await answered).toEqual({ outcome: { outcome: "cancelled" } });
-    expect(cancelled(setup)).toEqual([CHILD]);
+    expect(cancelled(setup)).toEqual([SESSION]);
     expect(setup.live.chat.state).toBe("working");
 
     const ended = await sends(setup, [idle()]);
@@ -516,7 +540,7 @@ describe("a stop with subagents", () => {
     ]);
   });
 
-  it("stops the subagents and their requests during the check after the prompt returned, and marks the empty list", async () => {
+  it("cancels the main session and the requests of the subagents during the check after the prompt returned, and marks the empty list", async () => {
     const setup = await inTurn();
     await sends(setup, [running()]);
     const answered = setup.processes[0]!.permission({ sessionId: CHILD });
@@ -531,8 +555,63 @@ describe("a stop with subagents", () => {
       { kind: "permission-resolved", request: requestsOf(log)[0], outcome: { outcome: "cancelled" }, client: "web" },
       { kind: "turn-end", stopReason: "end_turn" },
     ]);
-    expect(cancelled(setup)).toEqual([CHILD]);
+    expect(cancelled(setup)).toEqual([SESSION]);
     expect(subagentEvents(await sends(setup, [idle()])).at(-1)).toEqual(STOPPED);
+  });
+
+  it("sends no cancel during the check after the prompt returned when no subagent works", async () => {
+    const setup = await inTurn();
+    await sends(setup, [running()], [idle()]);
+    const check = await heldCheck(setup, () => void setup.finish());
+
+    await setup.runner.cancel(setup.live, CANCEL);
+    await check.end();
+
+    await sends(setup);
+    expect(cancelled(setup)).toEqual([]);
+  });
+
+  it("cancels the main session while a prompt is built, and sends no prompt", async () => {
+    const reads = heldReads();
+    const setup = await waiting({ readAttachment: reads.read });
+    const release = await heldBuild(setup, reads);
+
+    await setup.runner.cancel(setup.live, CANCEL);
+    release();
+    const log = await endsWith(setup.live, "turn-end");
+
+    expect(log.at(-1)).toEqual({ kind: "turn-end", stopReason: "cancelled" });
+    expect(subagentEvents(await sends(setup, [idle()])).at(-1)).toEqual(NO_SUBAGENTS);
+    expect(cancelled(setup)).toEqual([SESSION]);
+    expect(setup.processes[0]!.prompts).toHaveLength(1);
+  });
+
+  it.each<[string, string[], (setup: InTurn, reads: ReturnType<typeof heldReads>) => Promise<() => unknown>]>([
+    ["the turn and then each subagent during a turn", [SESSION, CHILD, OTHER], async () => () => undefined],
+    ["each subagent alone while a prompt is built", [CHILD, OTHER], async (setup, reads) => {
+      await setup.finish();
+      return heldBuild(setup, reads);
+    }],
+    ["each subagent alone during the check after the prompt returned", [CHILD, OTHER], async (setup) => {
+      const check = await heldCheck(setup, () => void setup.finish());
+      return () => check.end();
+    }],
+    ["each subagent alone when no turn runs", [CHILD, OTHER], async (setup) => {
+      await setup.finish();
+      return () => undefined;
+    }],
+  ])("cancels %s with an agent whose cancel does not stop its subagents", async (_case, cancels, reach) => {
+    const reads = heldReads();
+    const setup = await inTurn({ codex: true, readAttachment: reads.read });
+    await sends(setup, [running()], [running(OTHER, "Read the printer")]);
+    const release = await reach(setup, reads);
+
+    await setup.runner.cancel(setup.live, CANCEL);
+    await release();
+    await endsWith(setup.live, "turn-end");
+
+    await sends(setup);
+    expect(cancelled(setup)).toEqual(cancels);
   });
 
   it("gives one stop reason for a second stop during the check of the cancelled turn", async () => {
@@ -588,7 +667,95 @@ describe("a stop with subagents", () => {
     expect(subagentEvents(await sends(setup, [idle()])).at(-1)).toEqual(STOPPED);
   });
 
-  it("cancels a subagent that starts after the stop, and one that then gets the capability", async () => {
+  it("sends no second cancel when a subagent that worked at the stop works on, or works again after its end", async () => {
+    const setup = await waiting();
+    await setup.runner.cancel(setup.live, CANCEL);
+
+    const log = await sends(setup, [running()], [idle()], [running()]);
+
+    expect(cancelled(setup)).toEqual([SESSION]);
+    expect(log.slice(setup.log.length)).toEqual([STOPPED, list(listed())]);
+  });
+
+  it("does not cancel an own turn after the stop that starts a subagent before its first output", async () => {
+    const setup = await inTurn();
+    await setup.runner.cancel(setup.live, CANCEL);
+    const { length } = await endsWith(setup.live, "turn-end");
+
+    const log = await sends(setup, [running()], [text("The tests passed")]);
+
+    expect(cancelled(setup)).toEqual([SESSION]);
+    expect(log.slice(length)).toEqual([list(listed()), OWN_TURN, filtered(text("The tests passed"))]);
+  });
+
+  it.each<[string, (setup: InTurn, reads: ReturnType<typeof heldReads>) => Promise<() => unknown>]>([
+    ["after the end of the stopped turn", async (setup) => {
+      await setup.runner.cancel(setup.live, CANCEL);
+      await endsWith(setup.live, "turn-end");
+      return () => undefined;
+    }],
+    ["after a stop during the check of a returned prompt", async (setup) => {
+      const check = await heldCheck(setup, () => void setup.finish());
+      await setup.runner.cancel(setup.live, CANCEL);
+      await check.end();
+      return () => undefined;
+    }],
+    ["after a stop during the check of a returned prompt, before the check ends", async (setup) => {
+      const check = await heldCheck(setup, () => void setup.finish());
+      await setup.runner.cancel(setup.live, CANCEL);
+      return () => check.end();
+    }],
+    ["after a stop during the build of a prompt, before the build ends", async (setup, reads) => {
+      await setup.finish();
+      const release = await heldBuild(setup, reads);
+      await setup.runner.cancel(setup.live, CANCEL);
+      return async () => {
+        release();
+        await endsWith(setup.live, "turn-end");
+      };
+    }],
+    ["after the end of a stopped own turn", async (setup) => {
+      await setup.finish();
+      await sends(setup, [text("Still reading")]);
+      await setup.runner.cancel(setup.live, CANCEL);
+      await sends(setup, [MARKER]);
+      return () => undefined;
+    }],
+  ])("does not take a subagent for a stopped one when it starts an own turn %s", async (_case, stop) => {
+    const reads = heldReads();
+    const setup = await inTurn({ readAttachment: reads.read });
+    const release = await stop(setup, reads);
+    await sends(setup, [running()]);
+    await release();
+    const log = await sends(setup);
+
+    expect(await sends(setup, [idle()])).toEqual(log);
+    expect(setup.live.chat.state).toBe("working");
+    expect((await sends(setup, [text("The tests passed")])).slice(log.length))
+      .toEqual([OWN_TURN, NO_SUBAGENTS, filtered(text("The tests passed"))]);
+  });
+
+  it("marks the empty list of a subagent that starts between the stop and the end of a turn that ended by itself", async () => {
+    const setup = await inTurn({ script: { cancel: () => undefined } });
+    await setup.runner.cancel(setup.live, CANCEL);
+    await sends(setup, [running()]);
+
+    expect((await setup.finish()).at(-1)).toEqual({ kind: "turn-end", stopReason: "end_turn" });
+    expect(subagentEvents(await sends(setup, [idle()])).at(-1)).toEqual(STOPPED);
+  });
+
+  it("writes the empty list at once for a subagent that a stopped own turn starts before its end", async () => {
+    const setup = await waiting();
+    await sends(setup, [text("Still reading")]);
+    await setup.runner.cancel(setup.live, CANCEL);
+    const { length } = await sends(setup, [idle()]);
+
+    const log = await sends(setup, [running(OTHER)], [idle(OTHER)]);
+
+    expect(log.slice(length)).toEqual([list(listed(OTHER)), NO_SUBAGENTS]);
+  });
+
+  it("cancels a subagent that starts after the stop, and one that then gets the capability, with an agent whose cancel does not stop its subagents", async () => {
     const setup = await waiting({ codex: true });
     await setup.runner.cancel(setup.live, CANCEL);
 
@@ -617,7 +784,7 @@ describe("a stop with subagents", () => {
     await setup.runner.message(setup.live, NEXT);
     await sends(setup, [running(OTHER)]);
 
-    expect(cancelled(setup)).toEqual([CHILD]);
+    expect(cancelled(setup)).toEqual([SESSION]);
   });
 
   it("does not cancel a subagent that starts after a message that joins the stopped turn", async () => {
@@ -636,9 +803,91 @@ describe("a stop with subagents", () => {
 
     const log = await sends(setup, [text("The subagent was stopped")], [idle()], [running(OTHER)]);
 
-    expect(cancelled(setup)).toEqual([CHILD]);
+    expect(cancelled(setup)).toEqual([SESSION]);
     expect(log.slice(setup.log.length, setup.log.length + 3))
       .toEqual([OWN_TURN, filtered(text("The subagent was stopped")), NO_SUBAGENTS]);
+  });
+});
+
+describe("a stop with a job of a subagent that ended its turn, while another subagent works", () => {
+  /** Runs `stop` in a chat in a turn, with the job of the first subagent. */
+  async function stopped(
+    options: Parameters<typeof inTurn>[0],
+    stop: (setup: InTurn) => Promise<unknown>,
+  ): Promise<InTurn> {
+    const setup = await inTurn(options);
+    await sends(setup, [running()], [CHILD_JOB, CHILD], [idle()], [running(OTHER, "Read the printer")]);
+    await stop(setup);
+    return setup;
+  }
+
+  function backgroundEvents(log: ChatEvent[]): ChatEvent[] {
+    return log.filter((event) => event.kind === "background");
+  }
+
+  it.each<[string, ChatEvent[], (setup: InTurn, steer: ReturnType<typeof gate>) => Promise<unknown>]>([
+    ["with no turn", [JOB_WAIT, OWN_TURN_END], async (setup) => {
+      await setup.finish();
+      await setup.runner.cancel(setup.live, CANCEL);
+    }],
+    ["during an own turn", [JOB_WAIT, { ...OWN_TURN, job: true }, { ...OWN_TURN_END, stopReason: "cancelled" }], async (setup) => {
+      await setup.finish();
+      await sends(setup, [text("Still reading")]);
+      await setup.runner.cancel(setup.live, CANCEL);
+    }],
+    ["during a turn", [], async (setup) => {
+      await setup.runner.cancel(setup.live, CANCEL);
+      await endsWith(setup.live, "turn-end");
+    }],
+    ["during the check after the prompt returned", [], async (setup) => {
+      const check = await heldCheck(setup, () => void setup.finish());
+      await setup.runner.cancel(setup.live, CANCEL);
+      await check.end();
+    }],
+    ["while the turn waits for the answer of a steer after its prompt returned", [], async (setup, steer) => {
+      await setup.runner.message(setup.live, NEXT);
+      await until(() => setup.processes[0]!.steers.length === 1, "the agent got the steer");
+      const ended = setup.finish();
+      await sleep(20);
+      await setup.runner.cancel(setup.live, CANCEL);
+      steer.open();
+      await ended;
+    }],
+  ])("needs the user after the last subagent ended, %s", async (_case, background, stop) => {
+    const steer = gate();
+    const script = { steer: () => steer.opened.then(() => ({ outcome: "injected" as const })) };
+    const setup = await stopped({ script }, (started) => stop(started, steer));
+
+    const log = await sends(setup, [idle(OTHER)]);
+
+    expect(cancelled(setup)).toEqual([SESSION]);
+    expect(backgroundEvents(log)).toEqual(background);
+    expect(log.at(-1)).toMatchObject(NO_SUBAGENTS);
+    expect(setup.live.chat.state).toBe("needs-you");
+  });
+
+  it("keeps the chat working for a job of the main agent", async () => {
+    const setup = await stopped({}, async ({ control, finish, runner, live }) => {
+      control.state = { running: [JOB], jobsEnded: 0 };
+      await finish();
+      await runner.cancel(live, CANCEL);
+    });
+
+    const log = await sends(setup, [idle(OTHER)]);
+
+    expect(backgroundEvents(log)).toEqual([JOB_WAIT]);
+    expect(log.at(-1)).toEqual(STOPPED);
+    expect(setup.live.chat.state).toBe("working");
+  });
+
+  it("runs no check with an agent whose cancel does not stop its subagents", async () => {
+    const setup = await stopped({ codex: true }, ({ finish }) => finish());
+    const { checks } = setup.control;
+
+    await setup.runner.cancel(setup.live, CANCEL);
+
+    expect(backgroundEvents(await sends(setup, [idle(OTHER)]))).toEqual([JOB_WAIT]);
+    expect(setup.control.checks).toBe(checks);
   });
 });
 

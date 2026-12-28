@@ -46,17 +46,28 @@ function tracker(options: { lsof?: string; timeoutMs?: number } = {}) {
 }
 
 /** Records one background Bash command whose output goes to `output`. */
-function bash(background: ReturnType<typeof tracker>["background"], toolCallId: string, description: string, output: string): void {
-  background.note(toolCall(toolCallId, "Bash", { command: "pnpm test", description, run_in_background: true }));
-  background.note(response(toolCallId, "Bash", { backgroundTaskId: `task-${toolCallId}`, stdout: "", stderr: "" }));
-  background.note(terminal(toolCallId, notice(output)));
-  background.note(finished(toolCallId, "Bash"));
+function bash(
+  background: ReturnType<typeof tracker>["background"],
+  toolCallId: string,
+  description: string,
+  output: string,
+  subagent = false,
+): void {
+  background.note(toolCall(toolCallId, "Bash", { command: "pnpm test", description, run_in_background: true }), subagent);
+  background.note(response(toolCallId, "Bash", { backgroundTaskId: `task-${toolCallId}`, stdout: "", stderr: "" }), subagent);
+  background.note(terminal(toolCallId, notice(output)), subagent);
+  background.note(finished(toolCallId, "Bash"), subagent);
 }
 
 /** Records one persistent Monitor, which runs with no check of a file. */
-function watch(background: ReturnType<typeof tracker>["background"], toolCallId: string, rawInput: AcpObject): void {
-  background.note(toolCall(toolCallId, "Monitor", rawInput));
-  background.note(response(toolCallId, "Monitor", { taskId: `task-${toolCallId}`, persistent: true }));
+function watch(
+  background: ReturnType<typeof tracker>["background"],
+  toolCallId: string,
+  rawInput: AcpObject,
+  subagent = false,
+): void {
+  background.note(toolCall(toolCallId, "Monitor", rawInput), subagent);
+  background.note(response(toolCallId, "Monitor", { taskId: `task-${toolCallId}`, persistent: true }), subagent);
 }
 
 /** Runs `sleep` with `path` open through `redirect` until `end`, and gives it once the file is open. */
@@ -374,6 +385,49 @@ describe("claudeBackground.running", () => {
 
     expect(await background.running()).toEqual({ running: [{ mark: "service", name: "Watch" }], jobsEnded: 0 });
     expect(logged).toEqual([]);
+  });
+});
+
+describe("claudeBackground.dropSubagentCommands", () => {
+  it("drops the commands of the subagents that still run, counts none as ended, and keeps those of the main agent", async () => {
+    const folder = await target();
+    const { background } = tracker();
+    const [own, child] = [join(folder, "own.output"), join(folder, "child.output")];
+    await Promise.all([holding(own), holding(child)]);
+    bash(background, "call-1", "[job] Own tests", own);
+    watch(background, "call-2", { description: "[service] Own watcher" });
+    bash(background, "call-3", "[job] Tests of a subagent", child, true);
+    watch(background, "call-4", { description: "[job] Watcher of a subagent" }, true);
+
+    background.dropSubagentCommands?.();
+
+    expect(await background.running()).toEqual({
+      running: [{ mark: "job", name: "Own tests" }, { mark: "service", name: "Own watcher" }],
+      jobsEnded: 0,
+    });
+  });
+
+  it("drops a command from a check that already runs", async () => {
+    const folder = await target();
+    const { background } = tracker();
+    const output = join(folder, "child.output");
+    await holding(output);
+    bash(background, "call-1", "[job] Tests of a subagent", output, true);
+
+    const checked = background.running();
+    background.dropSubagentCommands?.();
+
+    expect(await checked).toEqual({ running: [], jobsEnded: 0 });
+  });
+
+  it("records no command of a call whose result comes after the drop", async () => {
+    const { background } = tracker();
+    background.note(toolCall("call-1", "Monitor", { description: "[job] Watcher of a subagent" }), true);
+
+    background.dropSubagentCommands?.();
+    background.note(response("call-1", "Monitor", { taskId: "task-1", persistent: true }), true);
+
+    expect(await background.running()).toEqual({ running: [], jobsEnded: 0 });
   });
 });
 

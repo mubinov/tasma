@@ -33,8 +33,11 @@ export type RunningCommand = { mark: "job" | "service" | undefined; name: string
 export type BackgroundState = { running: RunningCommand[]; jobsEnded: number };
 
 export type BackgroundCommands = {
-  /** Reads one session update of the agent, before `filterUpdate` drops a part of it. */
-  note(update: AcpObject): void;
+  /**
+   * Reads one session update of the agent, before `filterUpdate` drops a part
+   * of it. `subagent` is true for an update of a subagent.
+   */
+  note(update: AcpObject, subagent?: boolean): void;
   /**
    * A command that it cannot check counts as not running. The runner calls it
    * only while no prompt is open, so a command that is open at a call runs in
@@ -48,6 +51,12 @@ export type BackgroundCommands = {
   ownTurnEnded?(update: AcpObject): boolean;
   /** Whether the update ended a command that a call of `running()` found running. The runner calls it after `note`. */
   commandEnded?(update: AcpObject): boolean;
+  /**
+   * Drops the commands that subagents started, also from a call of `running()`
+   * that has not ended. Only for an agent with `cancelStopsSubagents`: its
+   * cancel ends these commands, also those of a subagent that ended before.
+   */
+  dropSubagentCommands?(): void;
 };
 
 /** What a limit watch gives for one update: a limit message, other output of the main agent, or nothing. */
@@ -124,6 +133,8 @@ export type AgentAdapter = {
   subagentRoles?: true;
   /** The agent starts an own turn by itself after its last background subagent ends. */
   continuesAfterSubagents?: true;
+  /** A cancel of the session also stops its subagents. Without it, the runner cancels each subagent. */
+  cancelStopsSubagents?: true;
   /** One watch for each agent process. */
   limits?(): LimitWatch;
   /**

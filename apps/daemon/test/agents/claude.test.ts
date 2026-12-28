@@ -26,6 +26,9 @@ vi.mock("@agentclientprotocol/claude-agent-acp", () => ({ serveAcp: packages.ser
 /** The `_meta.claudeCode.options` that keep Remote Control off. */
 const NO_REMOTE_CONTROL = { extraArgs: { settings: '{"remoteControlAtStartup":false}' } };
 
+/** The options of the session of each chat. */
+const CHAT_OPTIONS = { ...NO_REMOTE_CONTROL, perTaskStopAffordance: false };
+
 const IDLE_COMPACT_DELAY = { CLAUDE_AGENT_ACP_IDLE_COMPACT_DELAY_MS: "2147483647" };
 
 /** A child that the next spawn gives in place of a real one. */
@@ -352,9 +355,10 @@ describe("claudeAdapter.serve", () => {
 });
 
 describe("claudeAdapter with subagents", () => {
-  it("gives roles to its subagents, and continues by itself after them", () => {
+  it("gives roles to its subagents, continues by itself after them, and stops them with a cancel of the session", () => {
     expect(claudeAdapter.subagentRoles).toBe(true);
     expect(claudeAdapter.continuesAfterSubagents).toBe(true);
+    expect(claudeAdapter.cancelStopsSubagents).toBe(true);
   });
 });
 
@@ -704,7 +708,7 @@ describe("claudeAdapter.skillListed", () => {
 describe("claudeAdapter.projectSessionMeta", () => {
   it("appends the background rule, the file link rule and the context of the project to the system prompt of a project chat", () => {
     expect(claudeAdapter.projectSessionMeta?.("ALPHA")).toEqual({
-      claudeCode: { options: NO_REMOTE_CONTROL },
+      claudeCode: { options: CHAT_OPTIONS },
       systemPrompt: {
         append: `${CLAUDE_BACKGROUND_RULE}\n\n${FILE_LINK_RULE}\n\n`
           + "This chat runs in the Tasma app, a local task manager. The chat belongs to the Tasma project with the tag "
@@ -733,7 +737,7 @@ describe("claudeAdapter.optionsSessionMeta", () => {
 describe("claudeAdapter background commands", () => {
   it("appends the rule of the two marks and then the file link rule to the system prompt of each step chat", () => {
     expect(claudeAdapter.sessionMeta).toEqual({
-      claudeCode: { options: NO_REMOTE_CONTROL },
+      claudeCode: { options: CHAT_OPTIONS },
       systemPrompt: {
         append: "Rule of this application: every time you start a command in the background (the Bash tool with "
           + "run_in_background, or the Monitor tool), give it a description that begins with one of two marks. Use [job] "

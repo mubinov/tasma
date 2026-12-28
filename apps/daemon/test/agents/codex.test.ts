@@ -118,9 +118,10 @@ describe("codexAdapter", () => {
     expect(codexAdapter.closeBeforeEnd).toBe(true);
   });
 
-  it("gives no role to its subagents, and does not continue by itself after them", () => {
+  it("gives no role to its subagents, does not continue by itself after them, and needs a cancel of each one", () => {
     expect(codexAdapter.subagentRoles).toBeUndefined();
     expect(codexAdapter.continuesAfterSubagents).toBeUndefined();
+    expect(codexAdapter.cancelStopsSubagents).toBeUndefined();
   });
 
   it("does not take an invalid request at a prompt for the refusal of a command", () => {

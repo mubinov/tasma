@@ -222,13 +222,16 @@ export type ChatRunner = {
   /**
    * Cancels the turn that runs, also an own turn, and each subagent that works,
    * also with no turn, and resolves the open requests in the name of `client`.
-   * A subagent that starts later is cancelled too, until the next message or
-   * own turn. Each message that the agent has not got yet is dropped, except in
+   * Each message that the agent has not got yet is dropped, except in
    * a chat with no answer of the agent, before the first prompt and while a
    * prompt is built, as `LiveChat.unanswered` keeps them. Sends no cancel of
    * the turn to the agent when no turn runs, while a prompt is built, during
    * the check after the prompt of a turn returned, and while a pick starts the
-   * agent again and no message has joined that start.
+   * agent again and no message has joined that start. An agent with
+   * `cancelStopsSubagents` gets one cancel of the session for the turn and all
+   * its subagents, so a subagent that works makes the runner send it also with
+   * no turn, during a build and during the check. For every other agent, a
+   * subagent that starts later is cancelled too, until the next message or own turn.
    */
   cancel(live: AnyLiveChat, input: ChatCancelInput): Promise<void>;
   answerPermission(live: AnyLiveChat, request: string, answer: PermissionAnswer): Promise<void>;
@@ -372,7 +375,8 @@ type Run = RunningChat & {
   /** Set while the write of an empty list waits for the own turn that follows the last subagent. */
   subagentWait: NodeJS.Timeout | undefined;
   /**
-   * Set by a stop until the next message or the start of an own turn: each
+   * Set by a stop until the next message or the start of an own turn, which
+   * can be the start of a subagent. Without `cancelStopsSubagents`, each
    * subagent that starts or changes is then cancelled. With `unlogged`, no
    * event has the stop yet, so the next empty list gets the stop reason.
    */
@@ -1011,9 +1015,13 @@ export function createChatRunner(options: {
     run.returnedStopReason = result.stopReason;
     // The turn ended before the cancel reached it, so its end does not log the stop.
     if (run.subagentStop === "logged" && result.stopReason !== "cancelled") run.subagentStop = "unlogged";
-    const state = await backgroundState(run);
-    // An injected message leaves `unsent` at the answer of its steer, which can come after the prompt result.
-    await steersAnswered(run);
+    let state: BackgroundState | undefined;
+    do {
+      // An injected message leaves `unsent` at the answer of its steer, which can come after the prompt result.
+      await steersAnswered(run);
+      // After the wait, because a stop during it can end commands.
+      state = await backgroundState(run);
+    } while (run.steering.size > 0);
     run.returnedStopReason = undefined;
     if (!run.commandPrompt && run.limitWatch?.turnEndFrees === true && result.stopReason !== "cancelled") {
       agentLimits?.noteOutput(run.live.chat.agent);
@@ -1061,28 +1069,47 @@ export function createChatRunner(options: {
   }
 
   /**
-   * Cancels each subagent that works. `stop` is as in `Run`, and a stop that an
-   * event has stays logged. The list stays until the agent reports the ends.
+   * Cancels the turn of the agent when `turn` is set, and each subagent that
+   * works. `stop` is as in `Run`, and a stop that an event has stays logged.
+   * The list stays until the agent reports the ends.
    */
-  function stopSubagents(run: Run, stop: "logged" | "unlogged"): void {
+  function stopWork(run: Run, stop: "logged" | "unlogged", turn: boolean): void {
     if (run.subagentStop !== "logged") run.subagentStop = stop;
-    for (const { id } of run.subagents!.working()) run.session!.cancelSubagent(id);
+    const working = run.subagents!.working();
+    const together = run.adapter!.cancelStopsSubagents === true;
+    if (turn || (together && working.length > 0)) {
+      run.session!.cancel();
+      // The commands end a moment after the cancel, and no update tells it.
+      run.background?.dropSubagentCommands?.();
+    }
+    if (!together) for (const { id } of working) run.session!.cancelSubagent(id);
+  }
+
+  /** Whether a prompt is at the agent. A turn also has the build before its prompt and the check after it. */
+  function promptRuns(run: Run): boolean {
+    return run.turning && !run.building && run.returnedStopReason === undefined;
   }
 
   /** Reads an update that is about a subagent, or of one. Gives false for every other update. */
   function takeSubagentUpdate(run: Run, adapter: AgentAdapter, update: AcpObject, sessionId: string): boolean {
     const subagents = run.subagents!;
     if (update.sessionUpdate === "subagent_update") {
+      const together = adapter.cancelStopsSubagents === true;
+      // The stop is complete then. An own turn can start a subagent before its first output.
+      if (together && subagents.working().length === 0 && !promptRuns(run) && !run.ownTurnStopped) {
+        run.subagentStop = undefined;
+      }
       if (subagents.note(update)) noteSubagents(run, adapter);
       const id = update.sessionId as string;
-      if (run.subagentStop !== undefined && subagents.working().some((one) => one.id === id)) {
+      // With `together`, a cancel would also end that own turn.
+      if (!together && run.subagentStop !== undefined && subagents.working().some((one) => one.id === id)) {
         run.session!.cancelSubagent(id);
       }
       return true;
     }
     if (SESSION_MESSAGES.has(update.sessionUpdate)) return true;
     if (!subagents.isSubagent(sessionId)) return false;
-    run.background?.note(update);
+    run.background?.note(update, true);
     if (run.askedCalls.has(update.toolCallId)) void append(run, { kind: "update", update: adapter.filterUpdate(update) });
     noteCommandEnd(run, update);
     return true;
@@ -1104,7 +1131,7 @@ export function createChatRunner(options: {
     await setBackground(run, jobRuns(state), false, stopReason);
   }
 
-  /** Writes the job after a command that a check found running ended outside a turn. */
+  /** Writes whether a job runs, after a command ended outside a turn. */
   async function settleJob(run: Run): Promise<void> {
     const { messages } = run;
     const state = await backgroundState(run);
@@ -1905,24 +1932,25 @@ export function createChatRunner(options: {
       if (run?.ownTurn && !run.turning) {
         run.ownTurnStopped = true;
         // ACP wants `session/cancel` before the cancelled responses.
-        run.session!.cancel();
-        stopSubagents(run, "logged");
+        stopWork(run, "logged", true);
         await Promise.all([...cancelOpen(run, client), settleBackground(run, "cancelled")]);
         return;
       }
       if (run !== undefined && !run.turning && run.loggedSubagents.length > 0) {
-        stopSubagents(run, "unlogged");
-        await Promise.all([...cancelOpen(run, client), writeSubagents(run)]);
+        stopWork(run, "unlogged", false);
+        const settled = run.adapter!.cancelStopsSubagents === true ? settleJob(run) : undefined;
+        await Promise.all([...cancelOpen(run, client), writeSubagents(run), settled]);
         return;
       }
       // A pick relaunch that no message joined has no turn of a message to cancel.
       if (!run?.turning || run.pickRelaunch) return;
       if (run.cancelReachesAgent) {
-        // ACP wants `session/cancel` before the cancelled responses.
+        const returned = run.returnedStopReason;
         // After the prompt has returned, a `session/cancel` can lose the later report of a job.
-        if (askCancel(run) && run.returnedStopReason === undefined) run.session!.cancel();
+        const turn = askCancel(run) && returned === undefined;
+        // ACP wants `session/cancel` before the cancelled responses.
         // The end of the turn logs the stop only when it is `cancelled`.
-        stopSubagents(run, run.returnedStopReason === undefined || run.returnedStopReason === "cancelled" ? "logged" : "unlogged");
+        stopWork(run, returned === undefined || returned === "cancelled" ? "logged" : "unlogged", turn);
       } else {
         run.cancelledEarly = true;
         run.earlyCancels += 1;

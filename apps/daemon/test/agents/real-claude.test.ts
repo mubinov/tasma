@@ -161,6 +161,17 @@ async function answered(live: LiveChat): Promise<ChatEvent[]> {
   return log;
 }
 
+/** Stops the chat, and checks that its subagents end and that no own turn starts in the 10 seconds after them. */
+async function stopsQuietly(runner: ChatRunner, live: LiveChat, command: string): Promise<void> {
+  const { length } = await logOf(live);
+
+  await runner.cancel(live, { client: "test" });
+
+  expect(await within(15_000, async () => live.fold.subagents.length === 0 && !(await runs(command)))).toBe(true);
+  const ownTurn = async () => (await logOf(live)).slice(length).some((event) => event.kind === "background" && event.ownTurn);
+  expect(await within(10_000, ownTurn)).toBe(false);
+}
+
 describe.skipIf(process.env.TASMA_REAL_CLAUDE !== "1")("a chat with the real Claude", () => {
   it("answers two messages in one conversation, and claude --resume continues it", async () => {
     const env = { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token() };
@@ -398,20 +409,67 @@ describe.skipIf(process.env.TASMA_REAL_CLAUDE !== "1")("a chat with the real Cla
     })).toBe(true);
   }, 4 * TURN_MS);
 
-  it("ends two background subagents at a stop", async () => {
+  it("ends two background subagents at a stop with no turn, and Claude does not continue", async () => {
     const command = `ping -c 120 -W ${String(1000 + Math.floor(Math.random() * 9000))} 127.0.0.1`;
     const { runner } = await world(claudeAdapter, { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token() });
     const live = await runner.start({
       tag: "ALPHA", task: "ALPHA-1", step: "dev:build", agent: "claude", text: subagentsPrompt(command), client: "test",
     });
     expect(await within(2 * TURN_MS, async () => {
-      await allowOpen(runner, live);
-      return live.fold.subagents.length === 2 && await runs(command);
+      const log = await allowOpen(runner, live);
+      return log.some((event) => event.kind === "turn-end") && live.fold.subagents.length === 2 && await runs(command);
     })).toBe(true);
 
-    await runner.cancel(live, { client: "test" });
+    await stopsQuietly(runner, live, command);
+  }, 3 * TURN_MS);
 
-    expect(await within(15_000, async () => live.fold.subagents.length === 0 && !(await runs(command)))).toBe(true);
+  it("ends a turn and its two background subagents at one stop, and Claude does not continue", async () => {
+    const wait = String(1000 + Math.floor(Math.random() * 9000));
+    const command = `ping -c 120 -W ${wait} 127.0.0.1`;
+    const foreground = `ping -c 121 -W ${wait} 127.0.0.1`;
+    const { runner } = await world(claudeAdapter, { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token() });
+    const live = await runner.start({
+      tag: "ALPHA",
+      task: "ALPHA-1",
+      step: "dev:build",
+      agent: "claude",
+      text: `Start 2 subagents in the background. Each subagent runs the shell command \`${command}\` in the foreground, waits until it ends, and then replies with the single word: finished. Right after you start them, run \`${foreground}\` yourself with the Bash tool in the foreground, and wait until it ends.`,
+      client: "test",
+    });
+    expect(await within(2 * TURN_MS, async () => {
+      await allowOpen(runner, live);
+      return live.fold.subagents.length === 2 && await runs(command) && await runs(foreground);
+    })).toBe(true);
+
+    await stopsQuietly(runner, live, command);
+
+    expect(await runs(foreground)).toBe(false);
+    expect((await logOf(live)).filter((event) => event.kind === "turn-end")).toEqual([{ kind: "turn-end", stopReason: "cancelled" }]);
+  }, 3 * TURN_MS);
+
+  it("ends the job of a subagent that ended its turn at a stop with no turn, and the chat needs the user", async () => {
+    const wait = String(1000 + Math.floor(Math.random() * 9000));
+    const job = `ping -c 600 -W ${wait} 127.0.0.1`;
+    const foreground = `ping -c 601 -W ${wait} 127.0.0.1`;
+    const { runner } = await world(claudeAdapter, { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: token() });
+    const live = await runner.start({
+      tag: "ALPHA",
+      task: "ALPHA-1",
+      step: "dev:build",
+      agent: "claude",
+      text: `Start 2 subagents in the background. Subagent 1 runs the shell command \`${job}\` with the Bash tool with run_in_background true and a description that begins with [job], and then replies at once with the single word: started. It does not wait for the command. Subagent 2 runs the shell command \`${foreground}\` in the foreground with a timeout of 600000 ms, waits until it ends, and then replies with the single word: finished. Right after you start them, reply with the single word: started, and end your turn. Do not wait for them.`,
+      client: "test",
+    });
+    expect(await within(2 * TURN_MS, async () => {
+      await allowOpen(runner, live);
+      const { job: jobRuns, ownTurn, subagents } = live.fold;
+      return jobRuns && !ownTurn && subagents.length === 1 && await runs(job) && await runs(foreground);
+    })).toBe(true);
+
+    await stopsQuietly(runner, live, job);
+
+    expect(await runs(foreground)).toBe(false);
+    expect(live.chat.state).toBe("needs-you");
   }, 3 * TURN_MS);
 
   it("starts a new chat in the mode that the defaults of the agent hold", async () => {
