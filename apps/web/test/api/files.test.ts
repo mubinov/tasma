@@ -1,5 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { FileActionError, listEditors, openFile, revealFile, type Editor } from "../../src/api/files";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  browseFile,
+  browseFileOutsideRepository,
+  FileActionError,
+  listEditors,
+  openFile,
+  revealFile,
+  type Editor,
+} from "../../src/api/files";
 
 const EDITORS: Editor[] = [
   { id: "com.example.editor", name: "Example Editor" },
@@ -7,6 +15,7 @@ const EDITORS: Editor[] = [
 ];
 
 const FILE = "/Users/someone/proj/a b.ts";
+const PAGE = "/Users/someone/mockups/a b.html";
 
 function inTheApp() {
   vi.stubGlobal("location", { protocol: "tasma-app:" });
@@ -86,12 +95,20 @@ describe.each([
   ["the open of a file", () => openFile(FILE), "/app/files/open", { path: FILE }],
   ["the open of a file at a line", () => openFile(FILE, 42), "/app/files/open", { path: FILE, line: 42 }],
   ["the reveal of a file", () => revealFile(FILE), "/app/files/reveal", { path: FILE }],
-])("%s", (_, call, route, sent) => {
+  ["the open of a page", () => browseFile(PAGE), "/app/files/browse", { path: PAGE }],
+  [
+    "the open of a page outside a repository",
+    () => browseFileOutsideRepository(PAGE),
+    "/app/files/browse",
+    { path: PAGE, outsideRepository: true },
+    true,
+  ],
+])("%s", (_, call, route, sent, opened = undefined) => {
   it("sends the path to the app", async () => {
     inTheApp();
     const fetch = answering(new Response(null, { status: 204 }));
 
-    await expect(call()).resolves.toBeUndefined();
+    await expect(call()).resolves.toBe(opened);
     expect(fetch).toHaveBeenCalledExactlyOnceWith(route, { method: "POST", body: JSON.stringify(sent) });
   });
 
@@ -110,7 +127,7 @@ describe.each([
     await expect(call()).rejects.toMatchObject({ name: "FileActionError", status: null, cause: failure });
   });
 
-  it.each([200, 400, 404, 500])("rejects on status %i with that status", async (status) => {
+  it.each([200, 400, 405, 500])("rejects on status %i with that status", async (status) => {
     inTheApp();
     answering(new Response(null, { status }));
 
@@ -119,5 +136,24 @@ describe.each([
     await expect(calling).rejects.toBeInstanceOf(FileActionError);
     await expect(calling).rejects.toMatchObject({ status });
     await expect(calling).rejects.toThrow(`status ${status}`);
+  });
+});
+
+describe.each([404, 409])("status %i", (status) => {
+  beforeEach(() => {
+    inTheApp();
+    answering(new Response(null, { status }));
+  });
+
+  it.each([
+    ["the open of a file", () => openFile(FILE)],
+    ["the reveal of a file", () => revealFile(FILE)],
+    ["the open of a page", () => browseFile(PAGE)],
+  ])("rejects %s", async (_name, call) => {
+    await expect(call()).rejects.toMatchObject({ name: "FileActionError", status });
+  });
+
+  it("says that a page outside a repository did not open", async () => {
+    await expect(browseFileOutsideRepository(PAGE)).resolves.toBe(false);
   });
 });

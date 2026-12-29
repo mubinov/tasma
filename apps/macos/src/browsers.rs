@@ -1,5 +1,5 @@
-//! The browsers installed on this Mac, the rule that chooses one for a web
-//! link, and `GET /app/browsers`.
+//! The browsers installed on this Mac, the rule that chooses one for a web link
+//! or an HTML page, and `GET /app/browsers`.
 
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSWorkspace;
@@ -124,8 +124,9 @@ fn is_development(url: &Url, dev_domains: &[String]) -> bool {
     }
 }
 
-/// The browser a web link opens in, or `None` for the macOS default browser. A
-/// setting that names no installed browser counts as empty.
+/// The browser that a web link or the file URL of a page opens in, or `None` for
+/// the macOS default browser. A setting that names no installed browser counts
+/// as empty. A file URL has no host, so the development browser gets no page.
 pub(crate) fn choose<'a>(
     url: &Url,
     settings: &Settings,

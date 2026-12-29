@@ -167,19 +167,7 @@ impl Selected {
 
 /// Whether an `Info.plist` declares the URL scheme `scheme`.
 fn declares(info: &plist::Value, scheme: &str) -> bool {
-    fn list<'a>(value: &'a plist::Value, key: &str) -> Option<&'a Vec<plist::Value>> {
-        value.as_dictionary()?.get(key)?.as_array()
-    }
-
-    list(info, "CFBundleURLTypes")
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| list(entry, "CFBundleURLSchemes"))
-        .flatten()
-        .any(|name| {
-            name.as_string()
-                .is_some_and(|name| name.eq_ignore_ascii_case(scheme))
-        })
+    apps::declares(info, "CFBundleURLTypes", "CFBundleURLSchemes", scheme)
 }
 
 /// Whether the app bundle at `app` declares the URL scheme `scheme`.

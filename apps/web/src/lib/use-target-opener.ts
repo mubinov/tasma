@@ -3,13 +3,14 @@ import { useRouter } from "@tanstack/react-router";
 import { chatItemOf, chatItemPlace, type ChatItemPlace } from "./chat-place";
 import { useMainChat, useTaskPageChat } from "./main-chat";
 import { moveFileToChats, moveToChats } from "./move-to-chats";
-import { openFileInPanel } from "./open-file-in-panel";
+import { openClickedFile } from "./open-file-in-panel";
 import { openInSidePanel } from "./open-in-side-panel";
 import type { FileTarget, PanelTarget } from "./side-panel-targets";
 
 /** Opens a target from an element with a `chatItemMark`. */
 export type TargetOpener = {
   open: (target: PanelTarget, element: HTMLElement) => void;
+  /** For a click on a file link, which can open an HTML page in the browser. */
   openFile: (target: FileTarget, element: HTMLElement) => void;
 };
 
@@ -31,7 +32,9 @@ export function useTargetOpener(): TargetOpener | undefined {
         openInSidePanel(main, target);
       },
       openFile: (target) => {
-        void openFileInPanel(router.options.context, main, target);
+        void openClickedFile(router.options.context, target, (checked) => {
+          openInSidePanel(main, checked);
+        });
       },
     };
   }

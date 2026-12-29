@@ -3,7 +3,7 @@ import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within }
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { appAvailable } from "../../src/api/app";
-import { FileActionError, openFile, revealFile } from "../../src/api/files";
+import { browseFileOutsideRepository, FileActionError, openFile, revealFile } from "../../src/api/files";
 import { MarkdownLink } from "../../src/components/markdown";
 import { codeColorClient } from "../../src/lib/shiki-client";
 import { useNoticeStore } from "../../src/store/notices";
@@ -25,11 +25,13 @@ vi.mock(import("../../src/api/files"), async (importOriginal) => ({
   ...await importOriginal(),
   openFile: vi.fn(),
   revealFile: vi.fn(),
+  browseFileOutsideRepository: vi.fn(),
 }));
 
 const PATH = "/repos/saga/src/cart.ts";
 const OUTSIDE = "/tmp/notes.txt";
 const INVOICE = "/tmp/invoice.pdf";
+const MOCKUP = "/tmp/mockup.html";
 const TASK_PAGE = "/tasks/SAGA/SAGA-3?chat=2";
 const EDITOR_ITEMS = ["Open in editor", "Show in Finder", "Copy path"];
 
@@ -38,6 +40,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   vi.mocked(appAvailable).mockReturnValue(true);
   vi.mocked(openFile).mockReset().mockResolvedValue();
+  vi.mocked(browseFileOutsideRepository).mockReset().mockResolvedValue(true);
   stubThreadDom();
   stubLayout();
   stubScrollIntoView();
@@ -192,14 +195,14 @@ it("opens nothing after a click that an earlier handler prevented", async () => 
 const [[, click]] = FILE_LINK_WAYS as [typeof FILE_LINK_WAYS[number]];
 
 /**
- * The chat with links to two lines of cart.ts, to it through `linked/..`, to README.md, and to a text file and a PDF
- * outside the project.
+ * The chat with links to two lines of cart.ts, to it through `linked/..`, to README.md, and to a text file, a PDF and
+ * an HTML page outside the project.
  */
 async function renderChat(path: string) {
   const entries = chatEntries([
     userMessage("Where is the merge?"),
     textChunk(
-      `In [the merge](src/cart.ts#L2), [the count](src/cart.ts#L3), [the rules](README.md), [the linked file](linked/../src/cart.ts), [the notes](${OUTSIDE}#L4) and [the invoice](${INVOICE}).`,
+      `In [the merge](src/cart.ts#L2), [the count](src/cart.ts#L3), [the rules](README.md), [the linked file](linked/../src/cart.ts), [the notes](${OUTSIDE}#L4), [the invoice](${INVOICE}) and [the mockup](${MOCKUP}).`,
     ),
     turnEnd(),
   ]);
@@ -211,6 +214,7 @@ async function renderChat(path: string) {
     [filePath("/repos/saga/README.md")]: fileReply("# Rules", "1"),
     [filePath(OUTSIDE)]: fileReply("a\nb\nc\nd", "1"),
     [filePath(INVOICE)]: fileRefusal("file-not-text"),
+    [filePath(MOCKUP)]: fileReply("<p>One</p>", "1"),
   });
   stub.serve(0, { cursor: entries.length, entries });
   const router = await renderDashboard(stub, path);
@@ -286,6 +290,23 @@ describe("a link in the text of the agent", () => {
     expect(openFile).toHaveBeenCalledExactlyOnceWith(INVOICE, undefined);
     expect(panels().size).toBe(0);
     expect(document.activeElement).toBe(await link("the invoice"));
+  });
+
+  it("opens a page in the browser, with no tab, and keeps the focus", async () => {
+    const { link, open } = await renderChat(OPEN_PATH);
+    await open("the mockup");
+
+    expect(browseFileOutsideRepository).toHaveBeenCalledExactlyOnceWith(MOCKUP);
+    expect(panels().size).toBe(0);
+    expect(document.activeElement).toBe(await link("the mockup"));
+  });
+
+  it("opens the tab of a page in a repository", async () => {
+    vi.mocked(browseFileOutsideRepository).mockResolvedValue(false);
+    const { open } = await renderChat(OPEN_PATH);
+    await open("the mockup");
+
+    expect(panels().get("SAGA/SAGA-3/2")!.tabs).toEqual([{ kind: "file", tag: "SAGA", path: MOCKUP }]);
   });
 
   it("opens the side panel of the Chats screen from the task page", async () => {

@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { appAvailable } from "../../src/api/app";
 import { BrowserError, listBrowsers, openInBrowser, type Browser } from "../../src/api/browsers";
 import { createAppQueryClient } from "../../src/api/client";
-import { FileActionError, openFile, revealFile } from "../../src/api/files";
+import { browseFile, FileActionError, openFile, revealFile } from "../../src/api/files";
 import { LinkMenuKeys } from "../../src/components/link-menu";
 import { Markdown } from "../../src/components/markdown";
 import { DEFAULT_LINK_SETTINGS } from "../../src/lib/link-settings";
@@ -37,6 +37,7 @@ vi.mock(import("../../src/api/files"), async (importOriginal) => ({
   ...await importOriginal(),
   openFile: vi.fn(),
   revealFile: vi.fn(),
+  browseFile: vi.fn(),
 }));
 
 const FOLDER = "/work/saga";
@@ -137,6 +138,7 @@ beforeEach(() => {
   vi.mocked(openInBrowser).mockResolvedValue();
   vi.mocked(openFile).mockResolvedValue();
   vi.mocked(revealFile).mockResolvedValue();
+  vi.mocked(browseFile).mockResolvedValue();
   useUiStore.setState({ linkSettings: { ...DEFAULT_LINK_SETTINGS, devBrowser: CHROME.id } });
 });
 
@@ -164,9 +166,11 @@ describe("the link menu", () => {
   it.each([
     { text: "[the task](tasma://task/AB-1)", name: "Task link", items: ["Open task", "Copy link"] },
     { text: "[spec](.specs/AB-1.md)", name: "File link", items: ["Open in editor", "Show in Finder", "Copy path"] },
+    { text: "[page](page.html)", name: "File link", items: ["Open in browser", "Open in editor", "Show in Finder", "Copy path"] },
+    { text: "[page](PAGE.HTM#L12)", name: "File link", items: ["Open in browser", "Open in editor", "Show in Finder", "Copy path"] },
     { text: "[open](vscode://file/Users/x/proj/a.ts:3)", name: "Editor link", items: ["Open", "Copy link"] },
     { text: "[write](mailto:someone@example.com)", name: "Mail link", items: ["Open", "Copy link"] },
-  ])("of a $name lists its items, and has the name of its kind", async ({ text, name, items }) => {
+  ])("of a $name lists its items, and has the name of its kind: $text", async ({ text, name, items }) => {
     await renderLinks(text);
 
     const menu = await openMenu();
@@ -399,6 +403,22 @@ describe("the items of a file link", () => {
     expect(openFile).toHaveBeenCalledExactlyOnceWith("/work/saga/src/a.ts", 42);
     expect(revealFile).toHaveBeenCalledExactlyOnceWith("/work/saga/src/a.ts");
   });
+
+  it("open a page in the browser, also from a link with a line, and return the focus to the link", async () => {
+    const user = userEvent.setup();
+    await renderLinks("[page](docs/page.html#L12)");
+    const link = screen.getByRole("link");
+    link.focus();
+
+    await user.click(within(await openMenu(link)).getByRole("menuitem", { name: "Open in browser" }));
+
+    expect(browseFile).toHaveBeenCalledExactlyOnceWith("/work/saga/docs/page.html");
+    expect(openFile).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(link);
+    });
+    expect(notices()).toEqual([]);
+  });
 });
 
 describe("a plain click on a file link", () => {
@@ -406,6 +426,7 @@ describe("a plain click on a file link", () => {
     await renderLinks("[spec](.specs/AB-1.md)");
 
     fireEvent.click(screen.getByRole("link"));
+    await microtasks();
 
     expect(openFile).toHaveBeenCalledExactlyOnceWith("/work/saga/.specs/AB-1.md", undefined);
   });
@@ -438,6 +459,16 @@ describe("an item that fails", () => {
       item: "Open in editor",
       fails: () => vi.mocked(openFile).mockRejectedValue(new FileActionError("The app refused.", 404)),
       notice: { title: "Tasma cannot open the file.", line: "The file does not exist.", words: ["/work/saga/src/a.ts"] },
+    },
+    {
+      text: "[page](page.html)",
+      item: "Open in browser",
+      fails: () => vi.mocked(browseFile).mockRejectedValue(new FileActionError("The app refused.", 500)),
+      notice: {
+        title: "Tasma cannot open the file.",
+        line: "Try again. If the file does not open, restart Tasma.",
+        words: ["/work/saga/page.html"],
+      },
     },
     {
       text: "[spec](.specs/AB-1.md)",

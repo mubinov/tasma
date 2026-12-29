@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { appAvailable } from "../../src/api/app";
-import { openFile } from "../../src/api/files";
+import { browseFileOutsideRepository, openFile } from "../../src/api/files";
 import { codeColorClient } from "../../src/lib/shiki-client";
 import type { PanelTarget } from "../../src/lib/side-panel-targets";
 import { useNoticeStore } from "../../src/store/notices";
@@ -25,6 +25,7 @@ vi.mock(import("../../src/api/app"), () => ({ appAvailable: vi.fn() }));
 vi.mock(import("../../src/api/files"), async (importOriginal) => ({
   ...await importOriginal(),
   openFile: vi.fn(),
+  browseFileOutsideRepository: vi.fn(),
 }));
 
 const PAGE = "/tasks/SAGA/SAGA-3";
@@ -42,6 +43,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   vi.mocked(appAvailable).mockReturnValue(true);
   vi.mocked(openFile).mockReset().mockResolvedValue();
+  vi.mocked(browseFileOutsideRepository).mockReset().mockResolvedValue(true);
   stubThreadDom();
   stubLayout();
   stubScrollIntoView();
@@ -259,6 +261,49 @@ describe("the check of a file link", () => {
 
     expect(openFile).toHaveBeenCalledExactlyOnceWith(CART, 2);
     expect(document.activeElement).toBe(element);
+  });
+
+  describe("to a page", () => {
+    const path = "/tmp/mockup.html";
+    const events = [userMessage("Where is the merge?"), textChunk(`In [the merge](src/cart.ts) on [the mockup](${path}).`), turnEnd()];
+    const options = {
+      log: { cursor: events.length, entries: chatEntries(events) },
+      replies: { [filePath(path)]: fileReply("<p>One</p>", "1"), [filePath(path, "1")]: unchangedReply("1") },
+    };
+
+    it("stays when the page opens in the browser", async () => {
+      const { router } = await open(CHAT_PAGE, options);
+      const element = await link("the mockup");
+      await click(element);
+      await stayed(router);
+
+      expect(browseFileOutsideRepository).toHaveBeenCalledExactlyOnceWith(path);
+      expect(document.activeElement).toBe(element);
+    });
+
+    it("moves when the page is in a repository", async () => {
+      vi.mocked(browseFileOutsideRepository).mockResolvedValue(false);
+      const { router } = await open(CHAT_PAGE, options);
+      await click(await link("the mockup"));
+      await moved(router);
+
+      expect(targets()).toEqual([{ kind: "file", tag: "SAGA", path }]);
+    });
+
+    it("stays after a key press before the answer that the page is in a repository", async () => {
+      let answer: (opened: boolean) => void = () => {};
+      vi.mocked(browseFileOutsideRepository).mockReturnValue(new Promise((resolve) => {
+        answer = resolve;
+      }));
+      const { router, user } = await open(CHAT_PAGE, options);
+      await click(await link("the mockup"));
+      await user.keyboard("a");
+      await act(async () => {
+        answer(false);
+      });
+
+      await stayed(router);
+    });
   });
 
   it("moves for a picture, which its tab shows", async () => {

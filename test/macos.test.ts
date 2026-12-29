@@ -13,6 +13,7 @@ import { TASK_LINK_PREFIX } from "../apps/daemon/src/http/task-link.js";
 import {
   APP_PATH_PREFIX,
   APP_SCHEME,
+  BROWSE_FILE_ROUTE,
   BROWSERS_ROUTE,
   DAEMON_PATH_PREFIX,
   DOCK_ROUTE,
@@ -214,9 +215,10 @@ describe("the macOS shell", () => {
     expect(rustConstant("editors.rs", "PATH")).toBe(EDITORS_ROUTE);
   });
 
-  it("answers the routes the board asks to open a file and to show it in Finder", () => {
+  it("answers the routes the board asks to open a file, to show it in Finder and to open a page in the browser", () => {
     expect(rustConstant("files.rs", "OPEN_PATH")).toBe(OPEN_FILE_ROUTE);
     expect(rustConstant("files.rs", "REVEAL_PATH")).toBe(REVEAL_FILE_ROUTE);
+    expect(rustConstant("files.rs", "BROWSE_PATH")).toBe(BROWSE_FILE_ROUTE);
   });
 
   it("installs an update only of its own bundle identifier", () => {

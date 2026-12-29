@@ -5,7 +5,7 @@ import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown"
 import remarkGfm from "remark-gfm";
 import { appAvailable } from "../api/app";
 import { chatItemMark } from "../lib/chat-place";
-import { fileUrl, openFileLink } from "../lib/file-link";
+import { fileUrl, openFileLink, openPageOfClick } from "../lib/file-link";
 import { WarningIcon } from "../lib/icons";
 import { linkKind } from "../lib/link-kind";
 import {
@@ -35,7 +35,10 @@ type MarkdownProps = TaskHeadingsOptions & {
   diagrams?: boolean;
   /** The folder that a relative file link resolves against. */
   folder?: string | undefined;
-  /** The tag of the project of the text. With it, a file link opens in the side panel, where one can open. */
+  /**
+   * The tag of the project of the text. With it, a file link that does not open in the browser opens in the side panel,
+   * where one can open.
+   */
   tag?: string | undefined;
 };
 
@@ -74,9 +77,15 @@ type LinkedFile = { path: string; line: number | undefined };
 
 type FileLinkProps = ComponentProps<"a"> & {
   file: LinkedFile;
-  /** Opens the file, from its link. By default, in the editor. */
+  /** Opens the file, from its link. By default, an HTML page can open in the browser, and other files in the editor. */
   open?: ((link: HTMLElement) => void) | undefined;
 };
+
+async function openClickedLink({ path, line }: LinkedFile): Promise<void> {
+  if (!await openPageOfClick(path, line)) {
+    await openFileLink(path, line, reopenNotice);
+  }
+}
 
 /**
  * Opens the file with no navigation. `onClick` is the handler of the tooltip and the menu trigger; a click it prevents
@@ -94,7 +103,7 @@ function FileLink({ file, open, onClick, ...props }: FileLinkProps): ReactNode {
         }
         event.preventDefault();
         if (open === undefined) {
-          void openFileLink(file.path, file.line, reopenNotice);
+          void openClickedLink(file);
         } else {
           open(event.currentTarget);
         }
@@ -103,7 +112,10 @@ function FileLink({ file, open, onClick, ...props }: FileLinkProps): ReactNode {
   );
 }
 
-/** A file link of a text that names its project. It opens the file in the side panel, where one can open. */
+/**
+ * A file link of a text that names its project. Where a side panel can open, it opens the file there, or a page in the
+ * browser.
+ */
 function ProjectFileLink({ tag, file, ...props }: Omit<FileLinkProps, "open"> & { tag: string }): ReactNode {
   const opener = useTargetOpener();
   // A closed thought does not hold its links, so an equal link in the text of the message has another key.
@@ -299,8 +311,9 @@ const sourceComponents: Components = { ...components, pre: (props) => <CodeBlock
 /**
  * Renders the markdown of a task body, a comment body or a file: GitHub-flavoured,
  * raw HTML shown as source, a single newline shown as a line break, task links
- * opened in the app, file links opened in the side panel or the editor and other
- * links outside the app, no image loaded, Mermaid blocks drawn as diagrams.
+ * opened in the app, file links opened in the browser, the side panel or the
+ * editor and other links outside the app, no image loaded, Mermaid blocks drawn as
+ * diagrams.
  */
 export function Markdown({ text, base, title, diagrams = true, folder, tag }: MarkdownProps): ReactNode {
   return (

@@ -306,8 +306,8 @@ describe("a file link", () => {
     const link = screen.getByRole("link", { name });
     fireEvent.click(link);
 
-    expect(openFile).toHaveBeenCalledExactlyOnceWith(`/repos/saga/docs/${name}.md`, 2);
     expect(itemNames(await linkMenu(link))).toEqual(["Open in editor", "Show in Finder", "Copy path"]);
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(`/repos/saga/docs/${name}.md`, 2);
   });
 });
 

@@ -8,7 +8,7 @@ import { openInBrowser, type Browser } from "../api/browsers";
 import { browsersQuery } from "../api/queries";
 import { opensHere, tagOf } from "../lib/board";
 import { NO_CONTEXT_SELECT_MARK } from "../lib/context-select";
-import { openFileLink, revealFileLink } from "../lib/file-link";
+import { browseFileLink, isHtmlPage, openFileLink, revealFileLink } from "../lib/file-link";
 import { hasLinkMenu, isLinkMenuKey, LINK_MENU_MARK, MENU_RISE, openBelow, sentByOpenBelow } from "../lib/link-menu";
 import { useMainChat } from "../lib/main-chat";
 import { menuBrowsers } from "../lib/menu-browsers";
@@ -167,6 +167,16 @@ function OpenFileItems({ file, onOpenTab, fail }: OpenFileItemsProps): ReactNode
           className={MENU_ITEM_CLASS}
         >
           Open in side panel
+        </ContextMenu.Item>
+      )}
+      {isHtmlPage(path) && (
+        <ContextMenu.Item
+          onClick={() => {
+            void browseFileLink(path, fail);
+          }}
+          className={MENU_ITEM_CLASS}
+        >
+          Open in browser
         </ContextMenu.Item>
       )}
       <ContextMenu.Item

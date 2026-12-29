@@ -1,8 +1,9 @@
 import { createClient, type TransportReply } from "@tasma/protocol";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { appAvailable } from "../../src/api/app";
 import { createAppQueryClient } from "../../src/api/client";
-import { FileActionError, openFile } from "../../src/api/files";
-import { openCheckedFile, openFileInPanel } from "../../src/lib/open-file-in-panel";
+import { browseFileOutsideRepository, FileActionError, openFile } from "../../src/api/files";
+import { openCheckedFile, openClickedFile, openFileInPanel } from "../../src/lib/open-file-in-panel";
 import type { FileTarget } from "../../src/lib/side-panel-targets";
 import { FILE_OPEN_FAILURE_KEY } from "../../src/lib/write-failure";
 import { useNoticeStore } from "../../src/store/notices";
@@ -11,10 +12,18 @@ import { filePath, fileRefusal, fileReply, pictureReply } from "../file-daemon";
 import { readsOf, stubTransport } from "../helpers";
 import { MAIN } from "../side-panel-fixtures";
 
-vi.mock(import("../../src/api/files"), async (importOriginal) => ({ ...await importOriginal(), openFile: vi.fn() }));
+vi.mock(import("../../src/api/app"), () => ({ appAvailable: vi.fn() }));
+
+vi.mock(import("../../src/api/files"), async (importOriginal) => ({
+  ...await importOriginal(),
+  openFile: vi.fn(),
+  browseFileOutsideRepository: vi.fn(),
+}));
 
 const PATH = "/repos/saga/src/cart.ts";
 const TARGET = { kind: "file", tag: "SAGA", path: PATH, line: 42 } as const;
+const PAGE = "/repos/saga/docs/page.html";
+const PAGE_TARGET = { kind: "file", tag: "SAGA", path: PAGE } as const;
 
 const open = vi.fn<(target: FileTarget) => void>();
 
@@ -24,7 +33,9 @@ function setUp(reply: TransportReply | Promise<TransportReply>) {
 }
 
 beforeEach(() => {
+  vi.mocked(appAvailable).mockReturnValue(true);
   vi.mocked(openFile).mockReset().mockResolvedValue();
+  vi.mocked(browseFileOutsideRepository).mockReset().mockResolvedValue(true);
   open.mockClear();
 });
 
@@ -130,4 +141,49 @@ it("shows the notice of the editor when it fails", async () => {
   expect(useNoticeStore.getState().notices).toMatchObject([
     { key: FILE_OPEN_FAILURE_KEY, line: "The file does not exist.", words: [PATH] },
   ]);
+});
+
+describe("a page", () => {
+  function setUpPage() {
+    const app = setUp(fileReply("a", "1"));
+    app.stub.replies[filePath(PAGE)] = fileReply("<p>One</p>", "1");
+    return app;
+  }
+
+  it("that opens in the browser at a click opens no tab, and is not read", async () => {
+    const { stub, context } = setUpPage();
+
+    await openClickedFile(context, { ...PAGE_TARGET, path: "/repos/saga/linked/../docs/page.html" }, open);
+
+    expect(browseFileOutsideRepository).toHaveBeenCalledExactlyOnceWith(PAGE);
+    expect(stub.paths).toEqual([]);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("that does not open in the browser at a click opens its tab", async () => {
+    vi.mocked(browseFileOutsideRepository).mockResolvedValue(false);
+    const { context } = setUpPage();
+
+    await openClickedFile(context, PAGE_TARGET, open);
+
+    expect(open).toHaveBeenCalledExactlyOnceWith(PAGE_TARGET);
+  });
+
+  it("with a line opens its tab at a click, with no browser", async () => {
+    const { context } = setUpPage();
+
+    await openClickedFile(context, { ...PAGE_TARGET, line: 12 }, open);
+
+    expect(browseFileOutsideRepository).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledExactlyOnceWith({ ...PAGE_TARGET, line: 12 });
+  });
+
+  it("opens its tab with no click on a link, with no browser", async () => {
+    const { context } = setUpPage();
+
+    await openCheckedFile(context, PAGE_TARGET, open);
+
+    expect(browseFileOutsideRepository).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledExactlyOnceWith(PAGE_TARGET);
+  });
 });

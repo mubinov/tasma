@@ -45,5 +45,8 @@ export const OPEN_FILE_ROUTE = "/files/open";
 /** The route under `APP_PATH_PREFIX` that shows a file in Finder. */
 export const REVEAL_FILE_ROUTE = "/files/reveal";
 
+/** The route under `APP_PATH_PREFIX` that opens an HTML page in the browser the link settings choose. */
+export const BROWSE_FILE_ROUTE = "/files/browse";
+
 /** The event the macOS app dispatches on the window when the update changes. */
 export const UPDATE_EVENT = "tasma:update";

@@ -1,5 +1,5 @@
 import { appAvailable } from "./app";
-import { APP_PATH_PREFIX, EDITORS_ROUTE, OPEN_FILE_ROUTE, REVEAL_FILE_ROUTE } from "./paths";
+import { APP_PATH_PREFIX, BROWSE_FILE_ROUTE, EDITORS_ROUTE, OPEN_FILE_ROUTE, REVEAL_FILE_ROUTE } from "./paths";
 
 /** A code editor installed on this Mac. `id` is its bundle id. */
 export type Editor = { id: string; name: string };
@@ -17,6 +17,8 @@ export class FileActionError extends Error {
     this.status = status;
   }
 }
+
+const BROWSE_PURPOSE = "request to open a page in the browser";
 
 const UNKNOWN_LIST = "The app answered the editor list request with a reply it does not send.";
 
@@ -60,7 +62,9 @@ export async function listEditors(): Promise<Editor[]> {
   return body;
 }
 
-async function send(route: string, body: { path: string; line?: number }, purpose: string): Promise<void> {
+type FileRequest = { path: string; line?: number; outsideRepository?: true };
+
+async function send(route: string, body: FileRequest, purpose: string): Promise<void> {
   const response = await request(route, { method: "POST", body: JSON.stringify(body) }, purpose);
 
   if (response.status !== 204) {
@@ -76,4 +80,25 @@ export function openFile(path: string, line?: number): Promise<void> {
 /** Shows the file at the absolute `path` in Finder. */
 export function revealFile(path: string): Promise<void> {
   return send(REVEAL_FILE_ROUTE, { path }, "request to show a file in Finder");
+}
+
+/** Opens the HTML page at the absolute `path` in the browser. A file that the app does not open shows in Finder. */
+export function browseFile(path: string): Promise<void> {
+  return send(BROWSE_FILE_ROUTE, { path }, BROWSE_PURPOSE);
+}
+
+/**
+ * Opens the HTML page at the absolute `path` in the browser. False when nothing opened: the page is in a git
+ * repository, the browser cannot open it, or it does not exist.
+ */
+export async function browseFileOutsideRepository(path: string): Promise<boolean> {
+  try {
+    await send(BROWSE_FILE_ROUTE, { path, outsideRepository: true }, BROWSE_PURPOSE);
+    return true;
+  } catch (error) {
+    if (error instanceof FileActionError && (error.status === 404 || error.status === 409)) {
+      return false;
+    }
+    throw error;
+  }
 }

@@ -41,8 +41,8 @@ const EDITOR_SCHEMES: [&str; 5] = ["vscode", "vscode-insiders", "cursor", "vscod
 const NO_FILE: &str = "an editor link names no file";
 const UNGUARDED: &str = "an editor link names a file that another account can replace";
 
-/// The bytes an editor link encodes in its path.
-const EDITOR_PATH: &AsciiSet = &NON_ALPHANUMERIC
+/// The bytes that a link to a file encodes in its path.
+pub(crate) const FILE_PATH: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'/')
     .remove(b'-')
     .remove(b'_')
@@ -103,7 +103,7 @@ fn editor_target(url: &Url) -> Result<Url, &'static str> {
 pub(crate) fn file_link(scheme: &str, real: &str, position: &str) -> Option<Url> {
     // Safety: `getuid` reads the calling process and changes nothing.
     let me = unsafe { libc::getuid() };
-    let encoded = utf8_percent_encode(real, EDITOR_PATH);
+    let encoded = utf8_percent_encode(real, FILE_PATH);
     let position = kept_position(real, position, me);
 
     Url::parse(&format!("{scheme}://file{encoded}{position}")).ok()
@@ -188,13 +188,13 @@ fn entry_guarded(
         || (trusted(folder_uid) && sticky && trusted(entry_uid))
 }
 
-/// Whether only `me`, root and the administrators can add an entry to a folder.
-/// The owner of a folder can change its mode, and the sticky bit does not stop
-/// a new name.
-pub(crate) fn closed(folder_uid: u32, folder_gid: u32, folder_mode: u32, me: u32) -> bool {
-    (folder_uid == me || folder_uid == ROOT)
-        && folder_mode & 0o002 == 0
-        && (folder_mode & 0o020 == 0 || ADMINISTRATORS.contains(&folder_gid))
+/// Whether only `me`, root and the administrators can write in a file or add an
+/// entry to a folder. The owner can change the mode, and the sticky bit of a
+/// folder does not stop a new name.
+pub(crate) fn closed(uid: u32, gid: u32, mode: u32, me: u32) -> bool {
+    (uid == me || uid == ROOT)
+        && mode & 0o002 == 0
+        && (mode & 0o020 == 0 || ADMINISTRATORS.contains(&gid))
 }
 
 /// Why a link did not open, or `None` once `launch` opened it. An editor link
@@ -472,7 +472,7 @@ mod tests {
     }
 
     fn scheme_link(scheme: &str, directory: &Path, rest: &str) -> Url {
-        let directory = utf8_percent_encode(directory.to_str().unwrap(), EDITOR_PATH);
+        let directory = utf8_percent_encode(directory.to_str().unwrap(), FILE_PATH);
 
         url(&format!("{scheme}://file{directory}/{rest}"))
     }
@@ -1137,7 +1137,7 @@ mod tests {
         let directory = directory("external-held-back");
         std::fs::write(directory.join("a.ts"), "").unwrap();
         let shared = folder_with_mode(&directory, "shared", 0o777);
-        let encoded = utf8_percent_encode(directory.to_str().unwrap(), EDITOR_PATH);
+        let encoded = utf8_percent_encode(directory.to_str().unwrap(), FILE_PATH);
 
         for (link, reason) in [
             (editor_link(&directory, "missing.ts"), NO_FILE),

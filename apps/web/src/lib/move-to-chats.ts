@@ -3,7 +3,7 @@ import type { ChatPlace } from "../api/queries";
 import { useUiStore } from "../store/ui";
 import type { ChatItemPlace } from "./chat-place";
 import type { TaskPageChat } from "./main-chat";
-import { openCheckedFile } from "./open-file-in-panel";
+import { openClickedFile } from "./open-file-in-panel";
 import type { FileTarget, PanelTarget } from "./side-panel-targets";
 import { latestOnTask } from "./step-action";
 import { watchInput } from "./watch-input";
@@ -54,9 +54,10 @@ export function moveToChats(router: RegisteredRouter, chat: TaskPageChat, target
 }
 
 /**
- * The move of a file link, after the check of `openCheckedFile`. A key press or
- * a pointer press during the check stops the move, and so does a click with
- * neither, which a screen reader makes. It never rejects.
+ * The move of a file link, after the checks of `openClickedFile`. A page that
+ * opens in the browser makes no move. A key press or a pointer press during the
+ * checks stops the move, and so does a click with neither, which a screen reader
+ * makes. It never rejects.
  */
 export async function moveFileToChats(
   router: RegisteredRouter,
@@ -69,7 +70,7 @@ export async function moveFileToChats(
     stopped = true;
   });
 
-  await openCheckedFile(router.options.context, target, (checked) => {
+  await openClickedFile(router.options.context, target, (checked) => {
     if (!stopped) {
       moveToChats(router, chat, checked, measure);
     }

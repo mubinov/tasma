@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { Client } from "@tasma/protocol";
 import { projectFileQuery, type ChatPlace } from "../api/queries";
 import { reopenNotice } from "../store/notices";
-import { openFileLink } from "./file-link";
+import { openFileLink, openPageOfClick } from "./file-link";
 import { openInSidePanel } from "./open-in-side-panel";
 import type { FileTarget } from "./side-panel-targets";
 
@@ -38,6 +38,20 @@ export async function openCheckedFile(
     await openFileLink(path, target.line, reopenNotice);
   } else {
     open({ ...target, path });
+  }
+}
+
+/**
+ * A click on a file link: `openPageOfClick` with the path that a tab would show, and then `openCheckedFile`. It never
+ * rejects.
+ */
+export async function openClickedFile(
+  clients: Clients,
+  target: FileTarget,
+  open: (target: FileTarget) => void,
+): Promise<void> {
+  if (!await openPageOfClick(withoutParentSegments(target.path), target.line)) {
+    await openCheckedFile(clients, target, open);
   }
 }
 

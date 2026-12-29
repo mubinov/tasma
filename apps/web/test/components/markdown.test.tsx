@@ -445,9 +445,9 @@ describe("a file link", () => {
     return render(<Markdown text={text} base={2} folder={folder} />).container.firstElementChild as HTMLElement;
   }
 
-  function opening() {
+  function opening(browse = 204) {
     const fetch = vi.fn<(input: string, init?: RequestInit) => Promise<Response>>(
-      () => Promise.resolve(new Response(null, { status: 204 })),
+      (input) => Promise.resolve(new Response(null, { status: input === "/app/files/browse" ? browse : 204 })),
     );
     vi.stubGlobal("fetch", fetch);
     return fetch;
@@ -474,17 +474,39 @@ describe("a file link", () => {
       expect(classOf(link)).toBe("underline underline-offset-2");
     });
 
-    it("opens the file through the app on a click, with no navigation", () => {
+    it("opens the file through the app on a click, with no navigation", async () => {
       const fetch = opening();
       renderInFolder("[spec](.specs/AB-1.md)", FOLDER);
 
       const navigates = fireEvent.click(screen.getByRole("link"));
 
       expect(navigates).toBe(false);
-      expect(fetch).toHaveBeenCalledExactlyOnceWith(
-        "/app/files/open",
-        { method: "POST", body: JSON.stringify({ path: "/work/saga/.specs/AB-1.md" }) },
-      );
+      await waitFor(() => {
+        expect(fetch).toHaveBeenCalledExactlyOnceWith(
+          "/app/files/open",
+          { method: "POST", body: JSON.stringify({ path: "/work/saga/.specs/AB-1.md" }) },
+        );
+      });
+    });
+
+    it.each([
+      { name: "a page in the browser", browse: 204, opened: [] },
+      {
+        name: "a page in a repository as each other file",
+        browse: 409,
+        opened: [["/app/files/open", JSON.stringify({ path: "/work/saga/page.html" })]],
+      },
+    ])("opens $name", async ({ browse, opened }) => {
+      const user = userEvent.setup();
+      const fetch = opening(browse);
+      renderInFolder("[the mockup](page.html)", FOLDER);
+
+      await user.click(screen.getByRole("link"));
+
+      expect(fetch.mock.calls.map(([route, init]) => [route, init?.body])).toEqual([
+        ["/app/files/browse", JSON.stringify({ path: "/work/saga/page.html", outsideRepository: true })],
+        ...opened,
+      ]);
     });
 
     it("opens the file at the line of its #L<n> fragment", async () => {

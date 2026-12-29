@@ -44,6 +44,38 @@ pub(crate) fn with_id(id: &str) -> Option<(Retained<NSURL>, PathBuf)> {
         .find_map(|url| installed_at(&url).map(|real| (url, real)))
 }
 
+/// Whether an `Info.plist` holds `value`, in any case, in the list `field` of
+/// an entry of the list `key`.
+pub(crate) fn declares(info: &plist::Value, key: &str, field: &str, value: &str) -> bool {
+    fn list<'a>(value: &'a plist::Value, key: &str) -> Option<&'a Vec<plist::Value>> {
+        value.as_dictionary()?.get(key)?.as_array()
+    }
+
+    list(info, key)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| list(entry, field))
+        .flatten()
+        .any(|declared| {
+            declared
+                .as_string()
+                .is_some_and(|declared| declared.eq_ignore_ascii_case(value))
+        })
+}
+
+/// Whether the app bundle at `app` declares that it opens Unix executables. A
+/// terminal does, and a browser does not.
+pub(crate) fn opens_executables(app: &Path) -> bool {
+    plist::Value::from_file(app.join("Contents/Info.plist")).is_ok_and(|info| {
+        declares(
+            &info,
+            "CFBundleDocumentTypes",
+            "LSItemContentTypes",
+            "public.unix-executable",
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use objc2::rc::autoreleasepool;
@@ -130,5 +162,16 @@ mod tests {
             );
             assert!(with_id("com.example.not-installed").is_none());
         });
+    }
+
+    #[test]
+    fn a_terminal_declares_that_it_opens_unix_executables() {
+        for (app, opens) in [
+            ("/System/Applications/Utilities/Terminal.app", true),
+            ("/System/Applications/TextEdit.app", false),
+            ("/System/Applications/Missing.app", false),
+        ] {
+            assert_eq!(opens_executables(Path::new(app)), opens, "{app}");
+        }
     }
 }

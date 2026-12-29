@@ -1,7 +1,7 @@
 //! `POST /app/files/open`, which opens a file in the app that the link
-//! settings choose and a folder in Finder, and `POST /app/files/reveal`, which
-//! selects a file or a folder in Finder. Neither route runs a file or an app
-//! bundle.
+//! settings choose and a folder in Finder, `POST /app/files/reveal`, which
+//! selects a file or a folder in Finder, and `POST /app/files/browse`, which
+//! opens an HTML page in the browser. No route runs a file or an app bundle.
 
 use std::ffi::CString;
 use std::fs::Metadata;
@@ -17,22 +17,24 @@ use objc2_foundation::{
     NSArray, NSBundle, NSDirectoryEnumerationOptions, NSFileManager, NSNumber, NSURL,
     NSURLIsAliasFileKey, NSURLIsPackageKey, NSURLResourceKey,
 };
+use percent_encoding::percent_encode;
 use serde_json::Value;
 use tauri::http::{Method, Response, StatusCode};
 use tauri::{AppHandle, Runtime, Url};
 
 use crate::apps::{self, App};
-use crate::browsers;
+use crate::browsers::{self, Browser};
 use crate::editors::{self, Selected};
 use crate::external;
-use crate::links;
+use crate::links::{self, Settings};
 use crate::log;
 use crate::update::plain;
 
-/// The routes under `/app`. Held to `OPEN_FILE_ROUTE` and `REVEAL_FILE_ROUTE`
-/// in `apps/web` by a repo test.
+/// The routes under `/app`. Held to `OPEN_FILE_ROUTE`, `REVEAL_FILE_ROUTE` and
+/// `BROWSE_FILE_ROUTE` in `apps/web` by a repo test.
 pub(crate) const OPEN_PATH: &str = "/files/open";
 pub(crate) const REVEAL_PATH: &str = "/files/reveal";
+pub(crate) const BROWSE_PATH: &str = "/files/browse";
 
 const PREFIX: &str = "/files";
 
@@ -75,8 +77,9 @@ const RUNS_EXTENSIONS: [&str; 28] = [
     "prj",
 ];
 
-/// Default apps that run, install or forward the file they open. Finder opens
-/// the target of a location file.
+/// Apps that run, install or forward the file they open. Finder opens the
+/// target of a location file. Some terminals are also in the list of browsers:
+/// they declare the `https` scheme.
 pub(crate) const RUNNER_APPS: [&str; 16] = [
     "com.apple.Terminal",
     "com.googlecode.iterm2",
@@ -100,6 +103,8 @@ pub(crate) const RUNNER_APPS: [&str; 16] = [
 /// declare the bundle id of Finder, so the path tells them apart.
 const FINDER: &str = "/System/Library/CoreServices/Finder.app";
 
+const PAGE_EXTENSIONS: [&str; 2] = ["html", "htm"];
+
 /// The most entries of a folder that are read to choose the one to select. A full
 /// listing of a large folder takes seconds.
 const ENTRIES_READ: usize = 1_000;
@@ -108,6 +113,8 @@ const ENTRIES_READ: usize = 1_000;
 enum Request {
     Open(PathBuf, Option<u64>),
     Reveal(PathBuf),
+    /// With `true`, a page in a git repository does not open.
+    Browse(PathBuf, bool),
 }
 
 /// What the route read about a resolved path.
@@ -123,17 +130,22 @@ struct File {
     /// the open, or write in it when it is a folder. An account that can write
     /// in a folder can make it an app bundle.
     guarded: bool,
+    /// Whether no other account can write in the file or the folder itself.
+    closed: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Action {
-    /// Opens the link in the app: the selected editor or the default app.
+    /// Opens the link in the app: the selected editor, the default app or a
+    /// browser.
     Open(Url, App),
     /// Shows the content of a folder in Finder, by a selection of an entry in
     /// it. Finder starts a bundle that it gets to open, and a folder can
     /// become one after the checks. A selection starts nothing.
     ShowContent,
     Reveal,
+    /// Opens nothing and answers 409.
+    Refuse,
 }
 
 pub(crate) fn handles(path: &str) -> bool {
@@ -143,11 +155,9 @@ pub(crate) fn handles(path: &str) -> bool {
 
 /// The request, or the status that refuses it.
 fn read(method: &Method, path: &str, body: &[u8]) -> Result<Request, StatusCode> {
-    let open = match path {
-        OPEN_PATH => true,
-        REVEAL_PATH => false,
-        _ => return Err(StatusCode::NOT_FOUND),
-    };
+    if ![OPEN_PATH, REVEAL_PATH, BROWSE_PATH].contains(&path) {
+        return Err(StatusCode::NOT_FOUND);
+    }
 
     if *method != Method::POST {
         return Err(StatusCode::METHOD_NOT_ALLOWED);
@@ -159,25 +169,27 @@ fn read(method: &Method, path: &str, body: &[u8]) -> Result<Request, StatusCode>
     let Some(Value::String(file)) = fields.get("path") else {
         return Err(StatusCode::BAD_REQUEST);
     };
-    let line = match fields.get("line") {
-        Some(line) if open => Some(
-            line.as_u64()
-                .filter(|line| *line >= 1)
-                .ok_or(StatusCode::BAD_REQUEST)?,
-        ),
-        _ => None,
-    };
 
     let file = PathBuf::from(file);
     if !file.is_absolute() {
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    Ok(if open {
-        Request::Open(file, line)
-    } else {
-        Request::Reveal(file)
+    Ok(match path {
+        OPEN_PATH => Request::Open(file, fields.get("line").map(line).transpose()?),
+        BROWSE_PATH => {
+            let outside_repository = fields.get("outsideRepository") == Some(&Value::Bool(true));
+            Request::Browse(file, outside_repository)
+        }
+        _ => Request::Reveal(file),
     })
+}
+
+fn line(value: &Value) -> Result<u64, StatusCode> {
+    value
+        .as_u64()
+        .filter(|line| *line >= 1)
+        .ok_or(StatusCode::BAD_REQUEST)
 }
 
 /// Whether the default app of a file can run it, from its resolved path, its
@@ -235,6 +247,86 @@ fn action(
             Url::from_file_path(path).map_or(Action::Reveal, |link| Action::Open(link, app))
         }
         _ => Action::Reveal,
+    }
+}
+
+/// Whether a folder above the resolved path has an entry `.git`: a folder in a
+/// clone, and a file in a worktree or a submodule.
+fn in_repository(resolved: &Path) -> bool {
+    resolved
+        .ancestors()
+        .skip(1)
+        .any(|folder| std::fs::symlink_metadata(folder.join(".git")).is_ok())
+}
+
+/// The file URL of a page, as a link for `external::open_in`. It encodes the
+/// characters that `Url::from_file_path` keeps and `NSURL::URLWithString` does
+/// not accept, for example `[`: for one of these, macOS encodes the full link a
+/// second time.
+fn page_link(resolved: &Path) -> Url {
+    let path = percent_encode(resolved.as_os_str().as_bytes(), external::FILE_PATH);
+
+    Url::parse(&format!("file://{path}")).expect("an encoded absolute path is a URL")
+}
+
+/// The browser that a page opens in: that of the settings, or else the macOS
+/// default browser, and never an app that runs files. `installed_at` gives the
+/// path of the app with a bundle id, or `None` when it is not in macOS or in an
+/// Applications folder.
+fn browser(
+    link: &Url,
+    settings: &Settings,
+    installed: &[Browser],
+    installed_at: impl Fn(&str) -> Option<PathBuf>,
+) -> Option<App> {
+    let app = |browser: &Browser| {
+        if RUNNER_APPS.contains(&browser.id.as_str()) {
+            return None;
+        }
+
+        installed_at(&browser.id)
+            .filter(|path| !apps::opens_executables(path))
+            .map(|path| App {
+                id: browser.id.clone(),
+                path,
+            })
+    };
+
+    browsers::choose(link, settings, installed)
+        .and_then(app)
+        .or_else(|| {
+            installed
+                .iter()
+                .find(|browser| browser.default)
+                .and_then(app)
+        })
+}
+
+/// What the browse route does with a resolved path. `browser` gives the browser
+/// for the link of the page.
+fn browse(
+    resolved: &Path,
+    file: File,
+    outside_repository: bool,
+    browser: impl FnOnce(&Url) -> Option<App>,
+) -> Action {
+    let is_page = resolved.extension().is_some_and(|extension| {
+        PAGE_EXTENSIONS
+            .iter()
+            .any(|page| extension.eq_ignore_ascii_case(page))
+    });
+    let opens = file.regular
+        && !file.alias
+        && file.guarded
+        && file.closed
+        && is_page
+        && !(outside_repository && in_repository(resolved));
+    let link = page_link(resolved);
+
+    match opens.then(|| browser(&link)).flatten() {
+        Some(app) => Action::Open(link, app),
+        None if outside_repository => Action::Refuse,
+        None => Action::Reveal,
     }
 }
 
@@ -330,16 +422,33 @@ fn not_opened(resolved: &Path, app: &App, cause: &str) -> String {
     )
 }
 
+/// What the route reads about the resolved path of `target`.
+fn file_at(resolved: &Path, stats: &Metadata, target: &NSURL) -> File {
+    // Safety: `getuid` reads the calling process and changes nothing.
+    let me = unsafe { libc::getuid() };
+    let folder = stats.is_dir();
+    let closed = external::closed(stats.uid(), stats.gid(), stats.mode(), me);
+
+    File {
+        regular: stats.is_file(),
+        folder: folder && !is_package(target),
+        mode: stats.mode(),
+        alias: is_alias(target),
+        guarded: external::is_guarded(resolved, me) && (!folder || closed),
+        closed,
+    }
+}
+
 /// The status of a request, or the log line of an open that failed. `reveal`
 /// selects the file or the folder in Finder, and `open` opens a link in an
 /// app.
 fn run(
     request: Request,
-    file_app: &str,
+    settings: &Settings,
     reveal: impl FnOnce(&NSURL),
     open: impl FnOnce(&Url, &App) -> Result<(), String>,
 ) -> Result<StatusCode, String> {
-    let (Request::Open(path, _) | Request::Reveal(path)) = &request;
+    let (Request::Open(path, _) | Request::Reveal(path) | Request::Browse(path, _)) = &request;
     let Some((resolved, stats)) = resolve(path) else {
         return Ok(StatusCode::NOT_FOUND);
     };
@@ -350,22 +459,20 @@ fn run(
         let chosen = match request {
             Request::Reveal(_) => Action::Reveal,
             Request::Open(_, line) => {
-                // Safety: `getuid` reads the calling process and changes nothing.
-                let me = unsafe { libc::getuid() };
-                let folder = stats.is_dir();
-                let file = File {
-                    regular: stats.is_file(),
-                    folder: folder && !is_package(&target),
-                    mode: stats.mode(),
-                    alias: is_alias(&target),
-                    guarded: external::is_guarded(&resolved, me)
-                        && (!folder
-                            || external::closed(stats.uid(), stats.gid(), stats.mode(), me)),
-                };
-                let editor = editors::selected(file_app);
+                let file = file_at(&resolved, &stats, &target);
+                let editor = editors::selected(&settings.file_app);
 
                 action(&resolved, file, line, editor.as_ref(), || {
                     default_app(&target)
+                })
+            }
+            Request::Browse(_, outside_repository) => {
+                let file = file_at(&resolved, &stats, &target);
+
+                browse(&resolved, file, outside_repository, |link| {
+                    browser(link, settings, &browsers::installed(), |id| {
+                        apps::with_id(id).map(|(_, path)| path)
+                    })
                 })
             }
         };
@@ -379,6 +486,7 @@ fn run(
                 reveal(&target);
                 Ok(StatusCode::NO_CONTENT)
             }
+            Action::Refuse => Ok(StatusCode::CONFLICT),
             Action::Open(link, app) => open(&link, &app)
                 .map(|()| StatusCode::NO_CONTENT)
                 .map_err(|cause| not_opened(&resolved, &app, &cause)),
@@ -403,8 +511,9 @@ fn open(link: &Url, app: &App) -> Result<(), String> {
         .unwrap_or_else(|_| Err(NO_ANSWER.to_string()))
 }
 
-/// `POST /app/files/open` and `POST /app/files/reveal`. The answer of an open
-/// comes once the app has the file.
+/// `POST /app/files/open`, `POST /app/files/reveal` and
+/// `POST /app/files/browse`. The answer of an open comes once the app has the
+/// file.
 pub(crate) async fn serve<R: Runtime>(
     app: &AppHandle<R>,
     method: &Method,
@@ -415,12 +524,12 @@ pub(crate) async fn serve<R: Runtime>(
         Ok(request) => request,
         Err(status) => return plain(status),
     };
-    let file_app = links::settings(app).file_app;
+    let settings = links::settings(app);
 
     // Off the async runtime's workers, so a file on a volume that hangs, or an
     // editor that starts slowly, holds none.
     let answer =
-        tauri::async_runtime::spawn_blocking(move || run(request, &file_app, reveal, open))
+        tauri::async_runtime::spawn_blocking(move || run(request, &settings, reveal, open))
             .await
             .unwrap_or(Ok(StatusCode::INTERNAL_SERVER_ERROR));
 
@@ -451,6 +560,13 @@ mod tests {
     const LINE: Option<u64> = Some(42);
     const VIEWER: &str = "com.example.viewer";
     const EDITOR: &str = "com.example.editor";
+    const BROWSER: &str = "com.example.browser";
+    const DEV_BROWSER: &str = "com.example.dev-browser";
+    const DEFAULT_BROWSER: &str = "com.example.default-browser";
+    const SAFARI: &str = "com.apple.Safari";
+
+    /// The group of all local accounts.
+    const STAFF: u32 = 20;
 
     fn served(method: Method, path: &str, body: &[u8]) -> StatusCode {
         let app = tauri::test::mock_app();
@@ -470,6 +586,7 @@ mod tests {
             mode,
             alias: false,
             guarded: true,
+            closed: true,
         }
     }
 
@@ -542,10 +659,23 @@ mod tests {
         file_app: &str,
         result: Result<(), String>,
     ) -> (Result<StatusCode, String>, Option<Handed>) {
+        let settings = Settings {
+            file_app: file_app.to_string(),
+            ..Settings::default()
+        };
+
+        ran_with(request, &settings, result)
+    }
+
+    fn ran_with(
+        request: Request,
+        settings: &Settings,
+        result: Result<(), String>,
+    ) -> (Result<StatusCode, String>, Option<Handed>) {
         let handed = RefCell::new(None);
         let answer = run(
             request,
-            file_app,
+            settings,
             |target| {
                 let path = target.path().unwrap().to_string();
                 handed.replace(Some(Handed::Shown(path)));
@@ -631,7 +761,13 @@ mod tests {
 
     #[test]
     fn another_path_under_the_routes_is_not_found() {
-        for path in ["/files", "/files/x", "/files/open/x", "/files/reveal/"] {
+        for path in [
+            "/files",
+            "/files/x",
+            "/files/open/x",
+            "/files/reveal/",
+            "/files/browse/x",
+        ] {
             assert_eq!(
                 served(Method::POST, path, &body("/x/a.ts")),
                 StatusCode::NOT_FOUND,
@@ -642,7 +778,7 @@ mod tests {
 
     #[test]
     fn a_method_other_than_post_is_not_allowed() {
-        for path in [OPEN_PATH, REVEAL_PATH] {
+        for path in [OPEN_PATH, REVEAL_PATH, BROWSE_PATH] {
             for method in [Method::GET, Method::PUT, Method::DELETE] {
                 assert_eq!(
                     served(method.clone(), path, &body("/x/a.ts")),
@@ -655,7 +791,7 @@ mod tests {
 
     #[test]
     fn a_body_that_names_no_absolute_path_is_a_bad_request() {
-        for path in [OPEN_PATH, REVEAL_PATH] {
+        for path in [OPEN_PATH, REVEAL_PATH, BROWSE_PATH] {
             for sent in [
                 "{path".to_string(),
                 String::new(),
@@ -711,6 +847,32 @@ mod tests {
     }
 
     #[test]
+    fn a_browse_reads_its_path_and_the_repository_rule_only_for_true() {
+        for (rule, outside_repository) in [
+            (json!(true), true),
+            (json!(false), false),
+            (json!("true"), false),
+            (json!(1), false),
+            (Value::Null, false),
+        ] {
+            let sent = json!({ "path": "/x/page.html", "line": 0, "outsideRepository": rule });
+
+            assert_eq!(
+                read(&Method::POST, BROWSE_PATH, sent.to_string().as_bytes()),
+                Ok(Request::Browse(
+                    PathBuf::from("/x/page.html"),
+                    outside_repository
+                )),
+                "{rule}"
+            );
+        }
+        assert_eq!(
+            read(&Method::POST, BROWSE_PATH, &body("/x/page.html")),
+            Ok(Request::Browse(PathBuf::from("/x/page.html"), false))
+        );
+    }
+
+    #[test]
     fn a_path_that_cannot_be_resolved_is_not_found() {
         let directory = directory("files-not-found");
         std::os::unix::fs::symlink(directory.join("missing"), directory.join("broken")).unwrap();
@@ -721,7 +883,7 @@ mod tests {
             directory.join("broken"),
             directory.join("a.ts/b.ts"),
         ] {
-            for route in [OPEN_PATH, REVEAL_PATH] {
+            for route in [OPEN_PATH, REVEAL_PATH, BROWSE_PATH] {
                 assert_eq!(
                     served(Method::POST, route, &body(path.to_str().unwrap())),
                     StatusCode::NOT_FOUND,
@@ -1289,5 +1451,303 @@ mod tests {
                 "{form:?} {line:?}"
             );
         }
+    }
+
+    /// The answer of a browse of `path` with Safari in the settings. Safari is
+    /// on every Mac.
+    fn browsed(
+        path: &Path,
+        outside_repository: bool,
+    ) -> (Result<StatusCode, String>, Option<Handed>) {
+        ran_with(
+            Request::Browse(path.to_path_buf(), outside_repository),
+            &in_safari(),
+            Ok(()),
+        )
+    }
+
+    fn in_safari() -> Settings {
+        Settings {
+            browser: SAFARI.to_string(),
+            ..Settings::default()
+        }
+    }
+
+    fn safari() -> App {
+        let (_, path) = autoreleasepool(|_| apps::with_id(SAFARI)).expect("Safari is installed");
+
+        App {
+            id: SAFARI.to_string(),
+            path,
+        }
+    }
+
+    /// The answer of a browse that opens the page at `path` in Safari.
+    fn opened(path: &Path) -> (Result<StatusCode, String>, Option<Handed>) {
+        let link = page_link(&std::fs::canonicalize(path).unwrap());
+
+        (
+            Ok(StatusCode::NO_CONTENT),
+            Some(Handed::Opened(link, safari())),
+        )
+    }
+
+    fn shown(path: &Path) -> (Result<StatusCode, String>, Option<Handed>) {
+        (Ok(StatusCode::NO_CONTENT), Some(Handed::Shown(real(path))))
+    }
+
+    fn refused() -> (Result<StatusCode, String>, Option<Handed>) {
+        (Ok(StatusCode::CONFLICT), None)
+    }
+
+    #[test]
+    fn a_browse_opens_a_page_in_any_case_and_with_any_mode() {
+        let directory = directory("files-browse");
+
+        for (name, mode) in [
+            ("page.html", 0o644),
+            ("page.htm", 0o644),
+            ("PAGE.HTML", 0o644),
+            ("program.html", 0o755),
+            ("notes (copy).Html", 0o644),
+        ] {
+            let page = directory.join(name);
+            write(&page, mode);
+
+            for outside_repository in [true, false] {
+                assert_eq!(
+                    browsed(&page, outside_repository),
+                    opened(&page),
+                    "{name} {outside_repository}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_in_a_repository_opens_only_without_the_repository_rule() {
+        let directory = directory("files-browse-repository");
+
+        for (repository, folder, is_folder) in [
+            ("clone", "clone", true),
+            ("deep-clone", "deep-clone/docs/en", true),
+            ("worktree", "worktree", false),
+            ("deep-worktree", "deep-worktree/docs/en", false),
+        ] {
+            std::fs::create_dir_all(directory.join(folder)).unwrap();
+            let git = directory.join(repository).join(".git");
+            if is_folder {
+                std::fs::create_dir(git).unwrap();
+            } else {
+                write(&git, 0o644);
+            }
+            let page = directory.join(folder).join("page.html");
+            write(&page, 0o644);
+
+            assert_eq!(browsed(&page, true), refused(), "{folder}");
+            assert_eq!(browsed(&page, false), opened(&page), "{folder}");
+        }
+    }
+
+    #[test]
+    fn a_link_to_a_page_in_a_repository_is_in_the_repository() {
+        let directory = directory("files-browse-linked");
+        std::fs::create_dir_all(directory.join("proj/.git")).unwrap();
+        write(&directory.join("proj/page.html"), 0o644);
+        let link = directory.join("page.html");
+        std::os::unix::fs::symlink(directory.join("proj/page.html"), &link).unwrap();
+
+        assert_eq!(browsed(&link, true), refused());
+        assert_eq!(browsed(&link, false), opened(&link));
+    }
+
+    #[test]
+    fn a_browse_opens_only_a_guarded_regular_page() {
+        let directory = directory("files-browse-refused");
+        write(&directory.join("notes.txt"), 0o644);
+        write(&directory.join("html"), 0o644);
+        std::os::unix::fs::symlink(directory.join("notes.txt"), directory.join("page.html"))
+            .unwrap();
+        std::fs::create_dir(directory.join("folder.html")).unwrap();
+        make_alias(&directory.join("notes.txt"), &directory.join("alias.html"));
+        std::fs::create_dir(directory.join("shared")).unwrap();
+        write(&directory.join("shared/page.html"), 0o644);
+        std::fs::set_permissions(
+            directory.join("shared"),
+            std::fs::Permissions::from_mode(0o777),
+        )
+        .unwrap();
+        for (name, mode) in [("group.html", 0o664), ("all.html", 0o666)] {
+            let page = directory.join(name);
+            write(&page, mode);
+            // A new file gets the group of its folder, which can be `wheel`.
+            std::os::unix::fs::chown(&page, None, Some(STAFF)).unwrap();
+        }
+
+        for name in [
+            "notes.txt",
+            "html",
+            "page.html",
+            "folder.html",
+            "alias.html",
+            "shared/page.html",
+            "group.html",
+            "all.html",
+        ] {
+            let path = directory.join(name);
+
+            assert_eq!(browsed(&path, true), refused(), "{name}");
+            assert_eq!(browsed(&path, false), shown(&path), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_page_with_no_browser_does_not_open() {
+        for (outside_repository, decided) in [(true, Action::Refuse), (false, Action::Reveal)] {
+            assert_eq!(
+                browse(
+                    Path::new("/x/page.html"),
+                    regular(0o644),
+                    outside_repository,
+                    |_| None
+                ),
+                decided
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_that_the_browser_does_not_open_is_a_failure_with_its_line() {
+        let page = directory("files-browse-not-opened").join("page.html");
+        write(&page, 0o644);
+        let cause = "the app quit".to_string();
+
+        assert_eq!(
+            ran_with(
+                Request::Browse(page.clone(), true),
+                &in_safari(),
+                Err(cause.clone())
+            )
+            .0,
+            Err(not_opened(Path::new(&real(&page)), &safari(), &cause))
+        );
+    }
+
+    #[test]
+    fn the_link_of_a_page_leads_to_its_file() {
+        let page = directory("files-browse-link").join("my report [v2] #1 é.html");
+        write(&page, 0o644);
+        let page = std::fs::canonicalize(page).unwrap();
+        let link = page_link(&page);
+
+        let read = autoreleasepool(|_| {
+            // As `external::launch` reads a link.
+            NSURL::URLWithString(&NSString::from_str(link.as_str()))
+                .and_then(|link| link.to_file_path())
+        });
+
+        // `NSURL` gives the name in another Unicode form.
+        assert_eq!(std::fs::canonicalize(read.unwrap()).unwrap(), page);
+    }
+
+    /// The browser of `settings` for a page, on a Mac with the browsers
+    /// `BROWSER`, `DEV_BROWSER` and `DEFAULT_BROWSER`. `accepted` holds the ids
+    /// of those that are in macOS or in an Applications folder.
+    fn browser_of(settings: &Settings, accepted: &[&str]) -> Option<String> {
+        let installed = [BROWSER, DEV_BROWSER, DEFAULT_BROWSER].map(|id| Browser {
+            id: id.to_string(),
+            name: id.to_string(),
+            default: id == DEFAULT_BROWSER,
+        });
+        let link = page_link(Path::new("/x/page.html"));
+
+        browser(&link, settings, &installed, |id| {
+            accepted
+                .contains(&id)
+                .then(|| PathBuf::from(format!("/Applications/{id}.app")))
+        })
+        .map(|app| {
+            assert_eq!(
+                app.path,
+                PathBuf::from(format!("/Applications/{}.app", app.id))
+            );
+            app.id
+        })
+    }
+
+    #[test]
+    fn a_page_opens_in_the_browser_of_the_settings_or_in_the_default_browser() {
+        let all = [BROWSER, DEV_BROWSER, DEFAULT_BROWSER];
+        let with = |browser: &str| Settings {
+            browser: browser.to_string(),
+            dev_browser: DEV_BROWSER.to_string(),
+            ..Settings::default()
+        };
+
+        for (setting, accepted, chosen) in [
+            (BROWSER, &all[..], Some(BROWSER)),
+            ("", &all[..], Some(DEFAULT_BROWSER)),
+            ("com.example.not-installed", &all[..], Some(DEFAULT_BROWSER)),
+            (BROWSER, &all[1..], Some(DEFAULT_BROWSER)),
+            (BROWSER, &all[1..2], None),
+            ("", &all[..2], None),
+        ] {
+            assert_eq!(
+                browser_of(&with(setting), accepted).as_deref(),
+                chosen,
+                "{setting} {accepted:?}"
+            );
+        }
+    }
+
+    /// Checks that no page opens in the app `runner` at `path`, as the browser
+    /// of the settings and as the macOS default browser.
+    fn gets_no_page(runner: &str, path: &Path) {
+        for (setting, default, chosen) in [
+            (runner, DEFAULT_BROWSER, Some(DEFAULT_BROWSER)),
+            (BROWSER, runner, Some(BROWSER)),
+            ("", runner, None),
+            (runner, runner, None),
+        ] {
+            let installed = [BROWSER, DEFAULT_BROWSER, runner].map(|id| Browser {
+                id: id.to_string(),
+                name: id.to_string(),
+                default: id == default,
+            });
+            let settings = Settings {
+                browser: setting.to_string(),
+                ..Settings::default()
+            };
+            let link = page_link(Path::new("/x/page.html"));
+
+            let app = browser(&link, &settings, &installed, |id| {
+                Some(if id == runner {
+                    path.to_path_buf()
+                } else {
+                    PathBuf::from(format!("/Applications/{id}.app"))
+                })
+            });
+
+            assert_eq!(
+                app.map(|app| app.id).as_deref(),
+                chosen,
+                "{runner}: {setting} {default}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_never_opens_in_an_app_that_runs_files() {
+        for runner in RUNNER_APPS {
+            gets_no_page(runner, Path::new("/Applications/Example.app"));
+        }
+    }
+
+    #[test]
+    fn a_page_never_opens_in_an_app_that_opens_unix_executables() {
+        gets_no_page(
+            "com.example.terminal",
+            Path::new("/System/Applications/Utilities/Terminal.app"),
+        );
     }
 }
